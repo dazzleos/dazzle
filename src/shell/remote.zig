@@ -66,6 +66,16 @@
 //!                                   a custom server, and its key (as
 //!                                   Settings' Software source page sets)
 //!
+//!
+//! And one POST:
+//!
+//!     /run[?args=]                  runs the program in the request's body
+//!                                   (with the arguments, space separated),
+//!                                   for up to a minute, and answers with
+//!                                   its exit status and output; the shell
+//!                                   waits for it (to time programs, the
+//!                                   screen is still meanwhile)
+//!
 //! A wrong code (or none) gets 403. The shell carries out each command
 //! (`Server.accept` gives it), and answers (`Request.respond`).
 
@@ -180,6 +190,10 @@ pub const Server = struct {
             if (linux.errno(n) != .SUCCESS or n == 0) break;
             len += n;
         }
+        if (std.mem.startsWith(u8, out.buf[0..len], "POST ")) {
+            runUploaded(out, out.buf[0..len], s.code orelse 0);
+            return false;
+        }
         switch (parse(out.buf[0..len], s.code orelse 0, &out.text_buf)) {
             .command => |c| {
                 out.command = c;
@@ -192,6 +206,129 @@ pub const Server = struct {
         return false;
     }
 };
+
+/// Where an uploaded program is kept while it runs.
+const run_path = sys.system.user_dir ++ "/.remote-run";
+/// How long an uploaded program may run, and how much of its output is kept.
+const run_seconds = 60;
+const run_max_output = 1 << 20;
+
+/// POST /run: saves the request's body (after `head`, the text read so far)
+/// as a program, runs it, and answers with its exit status and output.
+fn runUploaded(r: *Request, head: []const u8, code: u32) void {
+    const line_end = std.mem.indexOf(u8, head, "\r\n") orelse return r.respond("400 Bad Request", "text/plain", "Not a request this understands\n");
+    var parts = std.mem.tokenizeScalar(u8, head[0..line_end], ' ');
+    _ = parts.next();
+    const target = parts.next() orelse "";
+    const q = std.mem.indexOfScalar(u8, target, '?');
+    const path = target[0 .. q orelse target.len];
+    const query = if (q) |i| target[i + 1 ..] else "";
+    const given = std.fmt.parseInt(u32, param(query, "code") orelse "", 10) catch 0;
+    if (code == 0 or given != code) return r.respond("403 Forbidden", "text/plain", "The code is wrong\n");
+    if (!std.mem.eql(u8, path, "/run")) return r.respond("404 Not Found", "text/plain", "No such command\n");
+
+    const body_at = (std.mem.indexOf(u8, head, "\r\n\r\n") orelse return r.respond("400 Bad Request", "text/plain", "No body\n")) + 4;
+    const length = contentLength(head[0..body_at]) orelse return r.respond("411 Length Required", "text/plain", "No Content-Length\n");
+
+    // the program, as sent
+    _ = linux.unlink(run_path);
+    const file_rc = linux.open(run_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o755);
+    if (linux.errno(file_rc) != .SUCCESS) return r.respond("500 Internal Server Error", "text/plain", "Cannot save the program\n");
+    const file: linux.fd_t = @intCast(file_rc);
+    defer _ = linux.unlink(run_path);
+    var written: usize = @min(head.len - body_at, length);
+    writeAll(file, head[body_at..][0..written]);
+    var chunk: [16384]u8 = undefined;
+    while (written < length) {
+        const n = linux.read(r.fd, &chunk, @min(chunk.len, length - written));
+        if (linux.errno(n) != .SUCCESS or n == 0) break;
+        writeAll(file, chunk[0..n]);
+        written += n;
+    }
+    sys.close(file);
+    if (written < length) return r.respond("400 Bad Request", "text/plain", "The program was cut short\n");
+
+    // its arguments
+    var args_buf: [1024]u8 = undefined;
+    const args = decode(param(query, "args") orelse "", &args_buf) orelse return r.respond("400 Bad Request", "text/plain", "Arguments too long\n");
+    var arg_store: [1024 + 64]u8 = undefined;
+    var argv: [32:null]?[*:0]const u8 = @splat(null);
+    argv[0] = run_path;
+    var argc: usize = 1;
+    var at: usize = 0;
+    var words = std.mem.tokenizeScalar(u8, args, ' ');
+    while (words.next()) |w| {
+        if (argc + 1 >= argv.len) break;
+        @memcpy(arg_store[at..][0..w.len], w);
+        arg_store[at + w.len] = 0;
+        argv[argc] = @ptrCast(&arg_store[at]);
+        argc += 1;
+        at += w.len + 1;
+    }
+
+    var pipe_fds: [2]linux.fd_t = undefined;
+    if (linux.errno(linux.pipe2(&pipe_fds, .{ .CLOEXEC = true })) != .SUCCESS) return r.respond("500 Internal Server Error", "text/plain", "No pipe\n");
+    const pid_rc = linux.fork();
+    if (linux.errno(pid_rc) != .SUCCESS) {
+        sys.close(pipe_fds[0]);
+        sys.close(pipe_fds[1]);
+        return r.respond("500 Internal Server Error", "text/plain", "Cannot fork\n");
+    }
+    if (pid_rc == 0) {
+        _ = linux.dup2(pipe_fds[1], 1);
+        _ = linux.dup2(pipe_fds[1], 2);
+        const envp = [_:null]?[*:0]const u8{"HOME=/"};
+        _ = linux.execve(run_path, &argv, &envp);
+        linux.exit(127);
+    }
+    const pid: linux.pid_t = @intCast(pid_rc);
+    sys.close(pipe_fds[1]);
+
+    // its output, until it ends or its time is up
+    var output: std.ArrayList(u8) = .empty;
+    defer output.deinit(std.heap.page_allocator);
+    const deadline = sys.nowNs() + run_seconds * std.time.ns_per_s;
+    var timed_out = false;
+    while (true) {
+        const now = sys.nowNs();
+        if (now >= deadline) {
+            timed_out = true;
+            break;
+        }
+        var pfd = [_]linux.pollfd{.{ .fd = pipe_fds[0], .events = linux.POLL.IN, .revents = 0 }};
+        const wait_ms: i32 = @intCast(@min((deadline - now) / std.time.ns_per_ms + 1, 1000));
+        if (linux.poll(&pfd, 1, wait_ms) == 0) continue;
+        const n = linux.read(pipe_fds[0], &chunk, chunk.len);
+        if (linux.errno(n) != .SUCCESS or n == 0) break;
+        if (output.items.len < run_max_output)
+            output.appendSlice(std.heap.page_allocator, chunk[0..@min(n, run_max_output - output.items.len)]) catch {};
+    }
+    sys.close(pipe_fds[0]);
+    if (timed_out) _ = linux.kill(pid, linux.SIG.KILL);
+    var status: u32 = 0;
+    _ = linux.wait4(pid, @ptrCast(&status), 0, null);
+
+    var summary_buf: [64]u8 = undefined;
+    const summary = if (timed_out)
+        "timed out\n"
+    else if (linux.W.IFEXITED(status))
+        std.fmt.bufPrint(&summary_buf, "exit {d}\n", .{linux.W.EXITSTATUS(status)}) catch ""
+    else
+        std.fmt.bufPrint(&summary_buf, "signal {d}\n", .{linux.W.TERMSIG(status)}) catch "";
+    output.insertSlice(std.heap.page_allocator, 0, summary) catch {};
+    r.respond("200 OK", "text/plain; charset=utf-8", output.items);
+}
+
+/// The Content-Length of a request's head.
+fn contentLength(head: []const u8) ?usize {
+    var lines = std.mem.splitSequence(u8, head, "\r\n");
+    while (lines.next()) |line| {
+        const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
+        if (!std.ascii.eqlIgnoreCase(std.mem.trim(u8, line[0..colon], " "), "content-length")) continue;
+        return std.fmt.parseInt(usize, std.mem.trim(u8, line[colon + 1 ..], " "), 10) catch null;
+    }
+    return null;
+}
 
 fn listen() !linux.fd_t {
     const fd: linux.fd_t = @intCast(try sys.check(linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0)));
@@ -427,4 +564,9 @@ test "text is typed with US keys" {
     try testing.expectEqual(@as(u32, 52), keyFor('.').?.code);
     try testing.expectEqual(@as(u32, 9), keyFor('*').?.code);
     try testing.expect(keyFor(0x7f) == null);
+}
+
+test "a request's Content-Length" {
+    try testing.expectEqual(@as(?usize, 1234), contentLength("POST /run?code=1 HTTP/1.1\r\nHost: pi\r\ncontent-length: 1234\r\n\r\n"));
+    try testing.expectEqual(@as(?usize, null), contentLength("POST /run HTTP/1.1\r\nHost: pi\r\n\r\n"));
 }
