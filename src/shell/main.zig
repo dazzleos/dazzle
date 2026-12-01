@@ -1061,12 +1061,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                         .button => |b| if (b.code == evdev.btn_left) {
                             power.panel.pointerButton(.{ @floatCast(pointer.x), @floatCast(pointer.y) }, b.pressed);
                         },
-                        .touch => |t| if (t.kind != .motion) {
-                            const on = renderer.turn.toScreen(t.x, t.y);
-                            const at: [2]f32 = .{ @floatCast(on[0] * @as(f64, @floatFromInt(renderer.width - 1))), @floatCast(on[1] * @as(f64, @floatFromInt(renderer.height - 1))) };
-                            power.panel.pointerMotion(at);
-                            power.panel.pointerButton(at, t.kind == .down);
-                        },
+                        .touch => |t| panelTouch(power.panel, t, touchOnScreen(t, &renderer)),
                         else => {},
                     }
                     // What a press picked takes effect at the next frame.
@@ -1095,6 +1090,11 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                             lock.panel.pointerButton(lockLocal(pointer.x, pointer.y, &renderer), b.pressed);
                             break :blk lockAfterInput(&lock, &parental, &locked, &quick, &renderer);
                         } else false,
+                        .touch => |t| blk: {
+                            const on = touchOnScreen(t, &renderer);
+                            panelTouch(lock.panel, t, lockLocal(on[0], on[1], &renderer));
+                            break :blk lockAfterInput(&lock, &parental, &locked, &quick, &renderer);
+                        },
                         else => false,
                     };
                     if (changed) {
@@ -2315,6 +2315,24 @@ fn applyParental(p: sys.system.Parental, have: *sys.system.Parental, locked: *bo
     if (!changed and !locked.*) return false;
     if (locked.*) drawLock(lock, p, renderer);
     return true;
+}
+
+/// Where touch `t` is on the screen (pixels); a touch coming up says
+/// nowhere (0, 0).
+fn touchOnScreen(t: anytype, renderer: *const render.Renderer) [2]f64 {
+    const on = renderer.turn.toScreen(t.x, t.y);
+    return .{ on[0] * @as(f64, @floatFromInt(renderer.width - 1)), on[1] * @as(f64, @floatFromInt(renderer.height - 1)) };
+}
+
+/// A touch on a kete panel, at `at` (in it): as touches go to an app's
+/// widgets (a tap presses a button).
+fn panelTouch(panel: *kete_panel.Panel, t: anytype, at: anytype) void {
+    const pos: [2]f32 = .{ @floatCast(at[0]), @floatCast(at[1]) };
+    switch (t.kind) {
+        .down => panel.touchDown(t.id, pos),
+        .motion => panel.touchMotion(t.id, pos),
+        .up => panel.touchUp(t.id),
+    }
 }
 
 /// Draws the power menu, over the whole screen.

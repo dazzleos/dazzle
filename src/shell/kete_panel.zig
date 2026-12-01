@@ -319,6 +319,21 @@ pub const Panel = struct {
         p.ui.handleInput(.{ .button = .{ .pos = pos, .button = .left, .pressed = pressed } });
     }
 
+    /// A touch (`id` while it lasts) went down at `pos` in the panel,
+    /// moved there, or came up: kete's widgets take touches as an app's
+    /// do (a tap presses a button).
+    pub fn touchDown(p: *Panel, id: i32, pos: [2]f32) void {
+        p.ui.handleInput(.{ .touch_down = .{ .id = id, .pos = pos } });
+    }
+
+    pub fn touchMotion(p: *Panel, id: i32, pos: [2]f32) void {
+        p.ui.handleInput(.{ .touch_motion = .{ .id = id, .pos = pos } });
+    }
+
+    pub fn touchUp(p: *Panel, id: i32) void {
+        p.ui.handleInput(.{ .touch_up = id });
+    }
+
     /// Whether it wants drawing again (something changed, or animates).
     pub fn needsFrame(p: *const Panel) bool {
         return p.ui.needs_frame;
