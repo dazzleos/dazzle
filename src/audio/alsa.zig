@@ -438,7 +438,10 @@ pub const PcmOutput = struct {
 
         const period_iv = hw.interval(SNDRV_PCM_HW_PARAM_PERIOD_SIZE).*;
         const want_period = std.math.clamp(rate * timing.period_ms / 1000, @max(period_iv.min, 64), @max(period_iv.min, @min(period_iv.max, 2048)));
-        hw.setInterval(SNDRV_PCM_HW_PARAM_PERIOD_SIZE, SndInterval.range(@max(period_iv.min, want_period / 2), @max(period_iv.min, @min(period_iv.max, want_period))));
+        // The period asked for (the kernel takes the least it is allowed),
+        // or as near as the card has.
+        const period = std.math.clamp(want_period, period_iv.min, @max(period_iv.min, period_iv.max));
+        hw.setInterval(SNDRV_PCM_HW_PARAM_PERIOD_SIZE, SndInterval.range(period, period));
 
         const buf_iv = hw.interval(SNDRV_PCM_HW_PARAM_BUFFER_SIZE).*;
         const want_buf = std.math.clamp(want_period * timing.periods, @max(buf_iv.min, 128), @max(buf_iv.min, @min(buf_iv.max, 16384)));
