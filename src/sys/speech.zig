@@ -33,7 +33,7 @@ pub const sample_rate = 22050;
 /// none.
 pub fn voiceFor(code: []const u8) ?[]const u8 {
     const voices = [_]struct { []const u8, []const u8 }{
-        .{ "pt-BR", "pt_br" }, .{ "pt", "pt_pt" }, .{ "en", "en_us" }, .{ "es", "es" }, .{ "fr", "fr" },
+        .{ "pt-BR", "pt_br" }, .{ "pt", "pt_pt" }, .{ "en", "en_us" }, .{ "es", "es" },  .{ "fr", "fr" },
         .{ "de", "de" },       .{ "ar", "ar" },    .{ "ja", "ja" },    .{ "zh", "cmn" },
     };
     for (voices) |v| {
