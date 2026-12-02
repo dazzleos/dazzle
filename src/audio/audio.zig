@@ -308,6 +308,15 @@ pub const Player = struct {
         };
     }
 
+    /// Opens an in-memory `.wav` to play on the active output (as the sound
+    /// settings have it). `bytes` must stay as they are while it plays.
+    pub fn openMemory(bytes: []const u8) ?Player {
+        var p = openBytes(bytes) orelse return null;
+        p.settings = loadSettings();
+        p.openHardware();
+        return p;
+    }
+
     /// Opens a synthesized two-note chime (C5 -> G5, 400 ms at 48 kHz) for the
     /// Settings "Test sound" button.
     pub fn openTestTone(settings: Settings) Player {
