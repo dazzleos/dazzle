@@ -711,7 +711,7 @@ const FrameCallback = struct { client: *Client, id: u32 };
 const PresentationFeedback = struct { client: *Client, id: u32, surface: ?*Surface = null };
 
 /// The process at the other end of a Unix socket.
-fn peerPid(fd: linux.fd_t) ?linux.pid_t {
+pub fn peerPid(fd: linux.fd_t) ?linux.pid_t {
     const Ucred = extern struct { pid: i32, uid: u32, gid: u32 };
     var cred: Ucred = undefined;
     var len: linux.socklen_t = @sizeOf(Ucred);
@@ -1632,6 +1632,21 @@ pub const Server = struct {
                 k += 1;
             }
         }
+    }
+
+    /// Whether the client with process `pid` has a window shown.
+    pub fn hasWindow(s: *const Server, pid: linux.pid_t) bool {
+        for (s.toplevels.items) |t| {
+            if (t.shown() and t.xdg.surface != null and t.xdg.surface.?.client.pid == pid) return true;
+        }
+        return false;
+    }
+
+    /// The process whose window is the top one, if any.
+    pub fn topPid(s: *const Server) ?linux.pid_t {
+        const t = s.topWindow() orelse return null;
+        const surf = t.xdg.surface orelse return null;
+        return surf.client.pid;
     }
 
     /// The top window, which has the keyboard.

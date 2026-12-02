@@ -28,6 +28,8 @@ const linux = std.os.linux;
 
 pub const renderer = @import("renderer.zig");
 pub const window = @import("window.zig");
+/// What the screen reader says of the app's windows (see `sys.reader`).
+pub const reader = @import("reader.zig");
 /// `fmt` (a format, in British English) in the system's language (see
 /// `locale.text`), with `args`, in the frame's arena: `cx.fmt`, translated.
 pub fn textf(cx: *kete.BuildContext, comptime fmt: []const u8, args: anytype) []const u8 {
@@ -60,6 +62,8 @@ pub const Host = struct {
     renderer: Renderer,
     app: *kete.App,
     theme_watch: ThemeWatch,
+    /// The windows read out, by the shell's screen reader.
+    reader: reader.Reader,
 
     pub const Options = struct {
         /// The name the shell knows the app by.
@@ -94,6 +98,7 @@ pub const Host = struct {
         errdefer h.renderer.deinit();
         if (options.pipelined) _ = h.renderer.setPipelined(true);
         h.display.renderer = &h.renderer;
+        h.reader = .{};
         var font_buf: [256]u8 = undefined;
         var emoji_buf: [256]u8 = undefined;
         var cjk_buf: [256]u8 = undefined;
@@ -106,6 +111,7 @@ pub const Host = struct {
             .fallback_font_paths = &.{ sys.fontFile(&cjk_buf, dazzle_font.cjk_font_file), sys.fontFile(&arabic_buf, dazzle_font.arabic_font_file) },
             .display = h.display.display(),
             .on_last_window_closed = options.on_last_window_closed,
+            .accessibility = h.reader.sink(),
         });
         h.app.shared.attachRenderer(h.renderer.renderer(), false);
         followThemeOf(h);
@@ -116,6 +122,7 @@ pub const Host = struct {
     pub fn deinit(h: *Host) void {
         h.theme_watch.deinit();
         h.app.deinit();
+        h.reader.close();
         h.renderer.deinit();
         h.dev.close();
     }
@@ -290,4 +297,5 @@ test {
     _ = @import("keyboard_picture.zig");
     _ = @import("key_light.zig");
     _ = @import("timezone_map.zig");
+    _ = reader;
 }

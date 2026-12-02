@@ -53,6 +53,7 @@ const ime_mod = @import("ime.zig");
 const keyboard = @import("keyboard.zig");
 const screenshot = @import("screenshot.zig");
 const remote_mod = @import("remote.zig");
+const reader_mod = @import("reader.zig");
 const audio = @import("audio");
 const build_info = @import("build_info");
 const store = @import("store");
@@ -383,6 +384,9 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
         print(sys.log_warning ++ "dazzle-shell: cannot listen on {s}: {s}\n", .{ sys.shell.socket_path, @errorName(err) });
         break :blk null;
     } else null;
+    // The screen reader, saying what apps tell it (while it is on).
+    var reader = reader_mod.Reader.init(gpa, runtime_dir == null);
+    defer reader.deinit();
 
     // The pointer starts in the middle of the screen.
     var devices: input.Devices = .{};
@@ -453,7 +457,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
         // Wait for clients, input, the display (a page flip completing), or
         // the next clock tick; or not at all if a frame is due and can be
         // drawn.
-        var fds: [10 + 2 * max_clients + input.max_devices]linux.pollfd = undefined;
+        var fds: [10 + 2 * max_clients + input.max_devices + reader_mod.max_fds]linux.pollfd = undefined;
         fds[0] = .{ .fd = listener, .events = linux.POLL.IN, .revents = 0 };
         fds[1] = .{ .fd = renderer.dev.fd, .events = linux.POLL.IN, .revents = 0 };
         const n_clients = @min(server.clients.items.len, max_clients);
@@ -494,6 +498,8 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
         }
         var wake = next_tick;
         if (notice.wakeAt(now)) |due| wake = @min(wake, due);
+        // What the screen reader is saying, played on.
+        if (reader.wakeAt(now)) |due| wake = @min(wake, due);
         if (dock.tooltipDue()) |due| wake = @min(wake, due);
         // A key pressed on the on-screen keyboard (what it typed, or Hide):
         // dealt with at once, not when something next wakes the shell.
@@ -533,7 +539,12 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
         // socket is still open elsewhere.
         const exits = fds[hotplug_index + 1 ..][0..n_clients];
         for (server.clients.items[0..n_clients], exits) |c, *f| f.* = .{ .fd = c.pidfd orelse -1, .events = linux.POLL.IN, .revents = 0 };
-        _ = linux.poll(&fds, hotplug_index + 1 + n_clients, timeout);
+        const reader_index = hotplug_index + 1 + n_clients;
+        const n_reader = reader.pollFds(fds[reader_index..]);
+        _ = linux.poll(&fds, reader_index + n_reader, timeout);
+        reader.service(fds[reader_index..][0..n_reader], &server);
+        reader.step(sys.nowNs());
+        reader.follow(server.topWindow());
         frame_times.wakes += 1;
         if (sys.nowNs() >= next_tick) frame_times.ticks += 1;
         // A keyboard or mouse plugged in (or handed to the user).
@@ -778,7 +789,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                     .status => {
                         var out: std.ArrayList(u8) = .empty;
                         defer out.deinit(gpa);
-                        remoteStatus(gpa, &out, &server, apps, &renderer, &pointer) catch {};
+                        remoteStatus(gpa, &out, &server, apps, &renderer, &pointer, &reader) catch {};
                         out.print(gpa, "wakes {d} (the tick {d})\nframes:\n  composited {f}\n  shown directly {f}\n", .{ frame_times.wakes, frame_times.ticks, frame_times.composited, frame_times.direct }) catch {};
                         panelStatus(gpa, &out, &renderer, &.{
                             .{ .dock, dock.panel },
@@ -1136,6 +1147,12 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                         continue;
                     }
                     if (e.key.pressed and (server.modifiers.depressed() & keyboard.mod4) != 0) {
+                        // Super+Alt+S: the screen reader on, or off.
+                        if (e.key.code == evdev.key_s and (server.modifiers.depressed() & keyboard.mod1) != 0) {
+                            shortcut_key = e.key.code;
+                            reader.toggle();
+                            continue;
+                        }
                         if (e.key.code == evdev.key_i) {
                             shortcut_key = e.key.code;
                             perf_shown = !perf_shown;
@@ -2222,7 +2239,7 @@ fn takeQueued(queue: []input.Event, len: *usize, out: []input.Event) []const inp
 
 /// What remote control's /status says: the screen, the pointer, the
 /// windows (top first) and the apps.
-fn remoteStatus(gpa: std.mem.Allocator, out: *std.ArrayList(u8), server: *const server_mod.Server, apps: []const dock_mod.App, renderer: *const render.Renderer, pointer: *const Pointer) !void {
+fn remoteStatus(gpa: std.mem.Allocator, out: *std.ArrayList(u8), server: *const server_mod.Server, apps: []const dock_mod.App, renderer: *const render.Renderer, pointer: *const Pointer, reader: *const reader_mod.Reader) !void {
     try out.print(gpa, "build {s}\nscreen {d}x{d}\npointer {d:.0} {d:.0}\nwindows (top first):\n", .{ build_info.commit, renderer.width, renderer.height, pointer.x, pointer.y });
     var i = server.toplevels.items.len;
     while (i > 0) {
@@ -2244,6 +2261,9 @@ fn remoteStatus(gpa: std.mem.Allocator, out: *std.ArrayList(u8), server: *const 
         if (a.pid) |pid| if (perf_mod.drmMemoryOf(pid)) |b| try out.print(gpa, ", {d} MB of video memory", .{b / (1024 * 1024)});
         try out.print(gpa, "\n", .{});
     }
+    // The screen reader, and what it last said.
+    try out.print(gpa, "screen reader {s}\n", .{if (reader.on) "on" else "off"});
+    if (reader.on) try out.print(gpa, "  said \"{s}\"\n", .{reader.lastSaid()});
 }
 
 /// What the screen's frames have cost: composited (the GPU drawing the
