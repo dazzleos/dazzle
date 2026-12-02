@@ -18,6 +18,8 @@
 //!                                               HTTPS trusts (Mozilla's)
 //!     /os/backgrounds/<name>.etc1               the built-in desktop
 //!                                               backgrounds (and CREDITS.txt)
+//!     /os/speech/                               the speech service
+//!                                               (--program=, --file=)
 //!     /os/sockets/                              (empty)
 //!     /etc/resolv.conf                          (empty; the user's: the
 //!                                               network manager writes it)
@@ -25,9 +27,9 @@
 //!
 //! The shell's own apps (dazzle-settings, dazzle-setup), which cannot be
 //! removed, go beside it: --shell=<binary>. Other files are given as
-//! --file=<path in the archive>=<file>.
+//! --file=<path in the archive>=<file>, or --program=... for a program.
 //!
-//! Usage: mkinitramfs <output.cpio> <init-binary> <shell-binary> <font> <font-license> [--shell=<binary> | --file=<path>=<file>]...
+//! Usage: mkinitramfs <output.cpio> <init-binary> <shell-binary> <font> <font-license> [--shell=<binary> | --file=<path>=<file> | --program=<path>=<file>]...
 
 const std = @import("std");
 
@@ -82,7 +84,7 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len < 6) {
-        std.debug.print("usage: {s} <output.cpio> <init-binary> <shell-binary> <font> <font-license> [--shell=<binary> | --file=<path>=<file>]...\n", .{args[0]});
+        std.debug.print("usage: {s} <output.cpio> <init-binary> <shell-binary> <font> <font-license> [--shell=<binary> | --file=<path>=<file> | --program=<path>=<file>]...\n", .{args[0]});
         std.process.exit(2);
     }
     const arena = init.arena.allocator();
@@ -120,9 +122,10 @@ pub fn main(init: std.process.Init) !void {
     });
     for (args[6..]) |path| {
         // Another file: --file=<path in the archive>=<file>, its
-        // directories made as needed.
-        if (std.mem.startsWith(u8, path, "--file=")) {
-            const spec = path["--file=".len..];
+        // directories made as needed; --program=... for a program.
+        const program = std.mem.startsWith(u8, path, "--program=");
+        if (program or std.mem.startsWith(u8, path, "--file=")) {
+            const spec = path[std.mem.indexOfScalar(u8, path, '=').? + 1 ..];
             const eq = std.mem.indexOfScalar(u8, spec, '=') orelse return error.BadFileArgument;
             const dest = spec[0..eq];
             var parent: usize = 0;
@@ -133,7 +136,7 @@ pub fn main(init: std.process.Init) !void {
                 } else try entries.append(arena, .{ .name = dir, .mode = S_IFDIR | 0o755 });
             }
             const data = try cwd.readFileAlloc(io, spec[eq + 1 ..], arena, .limited(16 * 1024 * 1024));
-            try entries.append(arena, .{ .name = dest, .mode = S_IFREG | 0o644, .data = data });
+            try entries.append(arena, .{ .name = dest, .mode = S_IFREG | @as(u32, if (program) 0o755 else 0o644), .data = data });
             continue;
         }
         // One of the shell's own apps, beside it.

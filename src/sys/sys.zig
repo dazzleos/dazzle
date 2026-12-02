@@ -7,6 +7,7 @@
 //! * `network`: the network manager's protocol, shared by init, setup, settings and the shell
 //! * `system`: the system manager's protocol, shared by init, setup and settings
 //! * `media`: the media manager's protocol, shared by init and files
+//! * `speech`: the speech service's protocol (Reo's reo-speech, which init runs)
 //! * `log`: reading the system log, shared by settings and the log server
 //! * `apps`: reading and managing installed apps in /data/apps
 //! * `gpio`, `i2c`, `serial`: Linux character device interfaces for the 40-pin header
@@ -22,6 +23,7 @@ const linux = std.os.linux;
 pub const network = @import("network.zig");
 pub const system = @import("system.zig");
 pub const media = @import("media.zig");
+pub const speech = @import("speech.zig");
 pub const log = @import("log.zig");
 pub const apps = @import("apps.zig");
 pub const gpio = @import("gpio.zig");
@@ -39,6 +41,7 @@ test {
     _ = network;
     _ = system;
     _ = media;
+    _ = speech;
     _ = log;
     _ = apps;
     _ = gpio;

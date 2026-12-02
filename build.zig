@@ -1545,7 +1545,16 @@ pub fn build(b: *std.Build) void {
     run_mkinitramfs.addPrefixedFileArg("--file=os/fonts/NotoSansArabic-LICENSE.txt=", b.path("fonts/NotoSansArabic-LICENSE.txt"));
     // The third-party software built into the system's programs, and its
     // licences (each app has its own: see below).
-    addNotices(b, run_mkinitramfs, "os/NOTICES", "Dazzle's system programs", &.{"MaterialIcons"});
+    addNotices(b, run_mkinitramfs, "os/NOTICES", "Dazzle's system programs", &.{ "MaterialIcons", "Reo" });
+    // The speech service: Reo's reo-speech (GPL, so a program of its own;
+    // see src/sys/speech.zig), with its dictionaries (English's is built in).
+    if (b.lazyDependency("reo", .{ .target = target, .optimize = .ReleaseFast })) |reo| {
+        const service = reo.artifact("reo-speech");
+        service.root_module.strip = true;
+        run_mkinitramfs.addPrefixedArtifactArg("--program=os/speech/reo-speech=", service);
+        for ([_][]const u8{ "es", "fr", "de", "pt", "ar", "ja", "cmn" }) |name|
+            run_mkinitramfs.addPrefixedFileArg(b.fmt("--file=os/speech/{s}_dict=", .{name}), reo.path(b.fmt("data/{s}_dict", .{name})));
+    }
     // The Wi-Fi chips' firmware, for the kernel to load.
     run_mkinitramfs.step.dependOn(fetchWifiFirmware(b));
     for (wifi_firmware) |f| {

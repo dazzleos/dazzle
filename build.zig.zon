@@ -12,6 +12,14 @@
             .url = "git+https://github.com/robert-ancell/kete#683610f84912ec8d8d4264f1396c0e86b4ca27ed",
             .hash = "kete-0.1.0-tp3h6oXMVACD_KZCpgUyol1I6u6bFJGxzDvVJUVGDUWj",
         },
+        // The speech synthesiser, run as the speech service (a program of
+        // its own: it is GPL licensed). Only the system's image needs it.
+        // To build with a Reo checkout beside Dazzle's: --fork=../reo.
+        .reo = .{
+            .url = "git+https://github.com/dazzleos/reo#0cb72e623b9cc15a03d31d31830813c69c44dc10",
+            .hash = "reo-0.1.0-qeb0E77XPwBGGMWeJyOZUl9C79XSa4oGe68JsuH1KX0t",
+            .lazy = true,
+        },
     },
     .paths = .{
         "build.zig",
