@@ -1,7 +1,8 @@
 //! The dock's quick settings: a popup above the status box (shown when it
 //! is clicked) with the volume (a slider, and its icon to mute), how the
-//! computer is connected, whether there are updates (clicked: Settings'
-//! Software page), and a button for the power menu (see power.zig). In a
+//! computer is connected, whether the screen reader is on (only then),
+//! whether there are updates (clicked: Settings' Software page), and a
+//! button for the power menu (see power.zig). In a
 //! see-through box like the dock's.
 
 const std = @import("std");
@@ -140,13 +141,20 @@ const date_row = 22;
 /// The slider's track, and the knob on it.
 const track_height = 6;
 const knob_radius = 9;
-/// The highest it gets: two network rows and the updates.
-const max_height = pad + time_row + date_row + section_gap + volume_row + section_gap + 2 * network_row + updates_gap + updates_row + section_gap + power_row + pad;
+/// The highest it gets: two network rows, the screen reader's and the
+/// updates.
+const max_height = pad + time_row + date_row + section_gap + volume_row + section_gap + 3 * network_row + updates_gap + updates_row + section_gap + power_row + pad;
 /// Between it and the dock.
 const gap_above_dock = 8;
 
 /// The slider's colour.
 const accent = 0xff3f7ee8;
+
+// The screen reader's line's icon (given to `iconRow`, where kete's icon
+// scan does not see it).
+comptime {
+    _ = &[_]kete.IconName{.record_voice_over};
+}
 
 pub const Quick = struct {
     /// Where it is drawn (kete's).
@@ -160,6 +168,8 @@ pub const Quick = struct {
     theme: dock.Theme = .dark,
     volume: dock.VolumeStatus = .{},
     network: NetworkSummary = .{},
+    /// The screen reader is on (see reader.zig): a line says so.
+    screen_reader: bool = false,
     /// The time zone, and the time shown (as `draw` last drew it).
     zone: clock.TimeZone = .utc,
     time: ?clock.Time = null,
@@ -201,6 +211,8 @@ pub const Quick = struct {
         volume_y: f32,
         network_y: f32,
         network_rows: u32,
+        /// The screen reader's line, if it is on.
+        reader_y: ?f32,
         divider_ys: [3]f32,
         updates: ?Rect,
         power: Rect,
@@ -229,6 +241,11 @@ pub const Quick = struct {
         const network_y = y;
         const rows = q.networkRows();
         y += @as(f32, @floatFromInt(rows)) * network_row * s;
+        var reader_y: ?f32 = null;
+        if (q.screen_reader) {
+            reader_y = y;
+            y += network_row * s;
+        }
         var updates: ?Rect = null;
         if (q.updates != .none) {
             y += updates_gap * s;
@@ -244,6 +261,7 @@ pub const Quick = struct {
             .volume_y = volume_y,
             .network_y = network_y,
             .network_rows = rows,
+            .reader_y = reader_y,
             .divider_ys = .{ time_divider, first_divider, second_divider },
             .updates = updates,
             .power = power,
@@ -433,6 +451,8 @@ pub const Quick = struct {
                 const y = l.network_y + @as(f32, @floatFromInt(i)) * network_row * s;
                 layers.append(a, placed(cx, pad * s, y, w - 2 * pad * s, network_row * s, iconRow(cx, s, line.icon, line.text, argb(c.dot), null))) catch {};
             }
+            // The screen reader, while it is on.
+            if (l.reader_y) |y| layers.append(a, placed(cx, pad * s, y, w - 2 * pad * s, network_row * s, iconRow(cx, s, .record_voice_over, locale.text("Screen reader on"), argb(c.dot), null))) catch {};
             // Updates, if there are any: clicked, Settings' Software page.
             if (l.updates) |r| layers.append(a, placed(cx, r.x, r.y, r.w, r.h, cx.make(kete.RoundedBox{
                 .color = argb(if (q.hover == .updates) c.hover_background else 0),

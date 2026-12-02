@@ -393,6 +393,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
     // The screen reader, saying what apps tell it (while it is on).
     var reader = reader_mod.Reader.init(gpa, runtime_dir == null);
     defer reader.deinit();
+    quick.screen_reader = reader.on;
 
     // The pointer starts in the middle of the screen.
     var devices: input.Devices = .{};
@@ -1178,6 +1179,8 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                         if (e.key.code == evdev.key_r) {
                             shortcut_key = e.key.code;
                             reader.toggle();
+                            quick.screen_reader = reader.on;
+                            quick_dirty = true;
                             continue;
                         }
                         if (e.key.code == evdev.key_i) {
