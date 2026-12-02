@@ -316,6 +316,7 @@ pub const Capability = enum(u5) {
     sys_admin = 21,
     sys_boot = 22,
     sys_time = 25,
+    sys_nice = 23,
 };
 
 /// For a server: a client that hangs up before it has its answer must not

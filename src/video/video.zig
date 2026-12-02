@@ -2767,14 +2767,13 @@ pub const Player = struct {
     /// Why hardware decoding could not start, if `decoder == null`.
     hw_unavailable: bool = false,
     /// Audio playback state when `stream.audio_track` is present.
-    pcm: ?audio.alsa.PcmOutput = null,
-    audio_settings: audio.Settings = .{},
+    /// Its sound, to the sound manager (mixed, at the settings' volume).
+    sound: ?audio.Stream = null,
     aac_decoder: ?*audio.aac.Decoder = null,
     audio_pkt_buf: []u8 = &.{},
     audio_frames: [4096][2]i16 = undefined,
     audio_frames_len: usize = 0,
     audio_frames_pos: usize = 0,
-    audio_resample_frac: u32 = 0,
     next_audio_pkt: usize = 0,
 
     pub fn open(gpa: std.mem.Allocator, fd: linux.fd_t, file_size: u64, owns_fd: bool, now_ns: u64) !*Player {
@@ -2810,7 +2809,7 @@ pub const Player = struct {
     }
 
     pub fn destroy(p: *Player) void {
-        if (p.pcm) |*pcm| pcm.close();
+        if (p.sound) |*o| o.close();
         if (p.aac_decoder) |aac_dec| p.gpa.destroy(aac_dec);
         if (p.audio_pkt_buf.len > 0) p.gpa.free(p.audio_pkt_buf);
         if (p.pending) |f| if (p.decoder) |*d| d.queueCapture(f.index) catch {};
@@ -2824,19 +2823,18 @@ pub const Player = struct {
     fn initAudio(p: *Player) void {
         const at = &(p.stream.audio_track orelse return);
         if (at.packets.len == 0 or at.max_packet_size == 0) return;
-        p.audio_settings = audio.loadSettings();
-        p.pcm = audio.openOutput(at.sample_rate, p.audio_settings) orelse return;
+        p.sound = audio.Stream.open(at.sample_rate) orelse return;
         p.audio_pkt_buf = p.gpa.alloc(u8, at.max_packet_size) catch {
-            if (p.pcm) |*pcm| pcm.close();
-            p.pcm = null;
+            if (p.sound) |*o| o.close();
+            p.sound = null;
             return;
         };
         if (at.codec == .aac) {
             const dec = p.gpa.create(audio.aac.Decoder) catch {
                 p.gpa.free(p.audio_pkt_buf);
                 p.audio_pkt_buf = &.{};
-                if (p.pcm) |*pcm| pcm.close();
-                p.pcm = null;
+                if (p.sound) |*o| o.close();
+                p.sound = null;
                 return;
             };
             dec.* = audio.aac.Decoder.init(at.aac_config);
@@ -2845,10 +2843,9 @@ pub const Player = struct {
     }
 
     fn resetAudioAt(p: *Player, target_us: u64) void {
-        if (p.pcm) |*pcm| pcm.drop();
+        if (p.sound) |*o| o.drop();
         p.audio_frames_pos = 0;
         p.audio_frames_len = 0;
-        p.audio_resample_frac = 0;
         if (p.aac_decoder) |aac_dec| aac_dec.reset();
         if (p.stream.audio_track) |*at| {
             p.next_audio_pkt = at.packetAtOrAfter(target_us);
@@ -2856,12 +2853,12 @@ pub const Player = struct {
     }
 
     fn feedAudio(p: *Player) void {
-        const pcm = &(p.pcm orelse return);
+        const sound = &(p.sound orelse return);
         const at = &(p.stream.audio_track orelse return);
 
         if (p.audio_frames_pos < p.audio_frames_len) {
             const rem = p.audio_frames[p.audio_frames_pos..p.audio_frames_len];
-            const written = pcm.writeStereoFrames(rem, p.audio_settings.volume, p.audio_settings.muted);
+            const written = sound.write(rem);
             p.audio_frames_pos += written;
             if (p.audio_frames_pos < p.audio_frames_len) return;
         }
@@ -2890,27 +2887,12 @@ pub const Player = struct {
             // IMDCT overlap window before `position_us`, don't queue its PCM.
             if (at.codec == .aac and pkt.pts_us + 20_000 < p.position_us) continue;
 
-            if (at.sample_rate == pcm.rate) {
-                @memcpy(p.audio_frames[0..decoded], raw_frames[0..decoded]);
-                p.audio_frames_len = decoded;
-            } else {
-                const res = audio.alsa.resampleLinear(
-                    raw_frames[0..decoded],
-                    at.sample_rate,
-                    &p.audio_frames,
-                    pcm.rate,
-                    &p.audio_resample_frac,
-                );
-                p.audio_frames_len = res.produced;
-            }
+            // At the track's rate: the sound manager makes it the card's.
+            @memcpy(p.audio_frames[0..decoded], raw_frames[0..decoded]);
+            p.audio_frames_len = decoded;
             p.audio_frames_pos = 0;
-            if (p.audio_frames_len == 0) continue;
 
-            const written = pcm.writeStereoFrames(
-                p.audio_frames[0..p.audio_frames_len],
-                p.audio_settings.volume,
-                p.audio_settings.muted,
-            );
+            const written = sound.write(p.audio_frames[0..p.audio_frames_len]);
             p.audio_frames_pos = written;
             if (p.audio_frames_pos < p.audio_frames_len) break;
         }
@@ -3003,7 +2985,6 @@ pub const Player = struct {
             p.playing = false;
             p.finished = true;
             p.position_us = p.stream.duration_us;
-            if (p.pcm) |*pcm| pcm.drop();
             changed = true;
         }
         return changed;
@@ -3018,7 +2999,7 @@ pub const Player = struct {
             break :blk @max(wait_us * std.time.ns_per_us, 1 * std.time.ns_per_ms);
         } else 8 * std.time.ns_per_ms;
 
-        if (p.pcm != null) {
+        if (p.sound != null) {
             if (p.stream.audio_track) |at| {
                 if (p.next_audio_pkt < at.packets.len or p.audio_frames_pos < p.audio_frames_len) {
                     return @min(video_wake, 12 * std.time.ns_per_ms);
@@ -3045,10 +3026,6 @@ pub const Player = struct {
         p.playing = true;
         p.start_ns = now_ns;
         p.base_us = p.position_us;
-        p.audio_settings = audio.loadSettings();
-        if (p.pcm) |*pcm| {
-            pcm.hw_volume = audio.alsa.setCardVolume(pcm.card, p.audio_settings.volume, p.audio_settings.muted);
-        }
         p.feedAudio();
     }
 

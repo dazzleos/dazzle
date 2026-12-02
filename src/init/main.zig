@@ -45,6 +45,7 @@ const network = @import("network.zig");
 const devices = @import("devices.zig");
 const media = @import("media.zig");
 const speech = @import("speech.zig");
+const sound = @import("sound.zig");
 const storage = @import("storage.zig");
 const system = @import("system.zig");
 const trial = @import("trial.zig");
@@ -85,6 +86,8 @@ pub fn main() void {
     const devices_pid = devices.start();
     grantGpuAccess();
     const media_pid = media.start();
+    // Sound: every app's, mixed (the one program with the sound card).
+    const sound_pid = sound.start();
     // Speech, for the apps that speak (Reo, a program of its own).
     const speech_pid = speech.start();
     // Until setup has finished, the shell runs the setup app (and nothing
@@ -107,7 +110,7 @@ pub fn main() void {
             shutdown.now(.restart, null);
         }
     }
-    reapForever(shell.pid, network_pid, devices_pid, media_pid, speech_pid, system_pid, log_server_pid, card, &watchdog);
+    reapForever(shell.pid, network_pid, devices_pid, media_pid, sound_pid, speech_pid, system_pid, log_server_pid, card, &watchdog);
 }
 
 fn mountPseudoFilesystems() void {
@@ -358,11 +361,12 @@ fn startShell(setup: bool) Started {
 /// Waits for child processes, logging how the shell ends and restarting it.
 /// Processes whose parent exits are re-parented to init, so this also
 /// collects those.
-fn reapForever(first_shell_pid: ?linux.pid_t, first_network_pid: ?linux.pid_t, first_devices_pid: ?linux.pid_t, first_media_pid: ?linux.pid_t, first_speech_pid: ?linux.pid_t, first_system_pid: ?linux.pid_t, log_server_pid: ?linux.pid_t, card: storage.Boot, watchdog: *?trial.Watchdog) noreturn {
+fn reapForever(first_shell_pid: ?linux.pid_t, first_network_pid: ?linux.pid_t, first_devices_pid: ?linux.pid_t, first_media_pid: ?linux.pid_t, first_sound_pid: ?linux.pid_t, first_speech_pid: ?linux.pid_t, first_system_pid: ?linux.pid_t, log_server_pid: ?linux.pid_t, card: storage.Boot, watchdog: *?trial.Watchdog) noreturn {
     var shell_pid = first_shell_pid;
     var network_pid = first_network_pid;
     var devices_pid = first_devices_pid;
     var media_pid = first_media_pid;
+    var sound_pid = first_sound_pid;
     var speech_pid = first_speech_pid;
     var system_pid = first_system_pid;
     while (true) {
@@ -395,6 +399,12 @@ fn reapForever(first_shell_pid: ?linux.pid_t, first_network_pid: ?linux.pid_t, f
             print("dazzle: media manager stopped (status 0x{x}); restarting it in 5 s\n", .{status});
             sys.sleepMs(5000);
             media_pid = media.start();
+            continue;
+        }
+        if (pid == sound_pid) {
+            print("dazzle: sound manager stopped (status 0x{x}); restarting it in 1 s\n", .{status});
+            sys.sleepMs(1000);
+            sound_pid = sound.start();
             continue;
         }
         if (pid == speech_pid) {
@@ -443,6 +453,7 @@ test {
     _ = @import("devices.zig");
     _ = @import("media.zig");
     _ = @import("speech.zig");
+    _ = @import("sound.zig");
     _ = @import("volume.zig");
     _ = @import("nl80211.zig");
     _ = @import("nat.zig");

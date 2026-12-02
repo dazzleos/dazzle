@@ -11,6 +11,11 @@ const sys = @import("sys");
 pub const wav = @import("wav.zig");
 pub const alsa = @import("alsa.zig");
 pub const aac = @import("aac.zig");
+/// Playing sound, through the sound manager (apps play at once, mixed).
+pub const stream = @import("stream.zig");
+pub const Stream = stream.Stream;
+/// The sound manager's mixing.
+pub const mixer = @import("mixer.zig");
 
 pub const settings_file = sys.system.apps_dir ++ "/.sound";
 pub const max_devices = 8;
@@ -276,9 +281,10 @@ pub const Player = struct {
     fed_frame: u64 = 0,
     /// Monotonic timestamp (ns) corresponding to frame 0 of the current play run.
     start_ns: i128 = 0,
-    pcm: ?alsa.PcmOutput = null,
+    /// Its sound, to the sound manager (which mixes it with others', at
+    /// the volume the settings say).
+    out: ?Stream = null,
     settings: Settings = .{},
-    resample_frac: u32 = 0,
 
     /// Opens a `.wav` file descriptor for streaming playback.
     pub fn open(fd: linux.fd_t) ?Player {
@@ -340,13 +346,13 @@ pub const Player = struct {
     }
 
     fn openHardware(p: *Player) void {
-        p.pcm = openOutput(p.header.sample_rate, p.settings);
+        p.out = Stream.open(p.header.sample_rate);
     }
 
     pub fn close(p: *Player) void {
-        if (p.pcm) |*pcm| {
-            pcm.close();
-            p.pcm = null;
+        if (p.out) |*o| {
+            o.close();
+            p.out = null;
         }
         if (p.owns_fd and p.fd >= 0) {
             sys.close(p.fd);
@@ -354,20 +360,9 @@ pub const Player = struct {
         }
     }
 
-    /// Reloads or updates sound settings on a running player.
+    /// Takes new sound settings (the sound manager follows them itself).
     pub fn updateSettings(p: *Player, new_settings: Settings) void {
-        const output_changed = !std.mem.eql(u8, p.settings.output(), new_settings.output());
         p.settings = new_settings;
-        if (output_changed) {
-            if (p.pcm) |*pcm| {
-                pcm.close();
-                p.pcm = null;
-            }
-            p.fed_frame = p.current_frame;
-            p.openHardware();
-        } else if (p.pcm) |*pcm| {
-            pcm.hw_volume = alsa.setCardVolume(pcm.card, p.settings.volume, p.settings.muted);
-        }
     }
 
     pub fn durationMs(p: *const Player) u64 {
@@ -396,14 +391,13 @@ pub const Player = struct {
             p.ended = false;
             p.playing = true;
             p.start_ns = 0;
-            p.resample_frac = 0;
-            if (p.pcm) |*pcm| pcm.drop();
+            if (p.out) |*o| o.drop();
             return;
         }
         p.playing = !p.playing;
         p.start_ns = 0;
         if (!p.playing) {
-            if (p.pcm) |*pcm| pcm.drop();
+            if (p.out) |*o| o.drop();
             p.fed_frame = p.current_frame;
         }
     }
@@ -417,8 +411,7 @@ pub const Player = struct {
         p.ended = target_frame >= total;
         if (p.ended) p.playing = false;
         p.start_ns = 0;
-        p.resample_frac = 0;
-        if (p.pcm) |*pcm| pcm.drop();
+        if (p.out) |*o| o.drop();
     }
 
     pub fn seekRelativeMs(p: *Player, delta_ms: i64) void {
@@ -427,8 +420,8 @@ pub const Player = struct {
         p.seekMs(next);
     }
 
-    /// Advances audio playback according to monotonic clock `now_ns`, feeding
-    /// decoded PCM frames into the ALSA ring buffer. Returns the number of
+    /// Advances audio playback according to monotonic clock `now_ns`, sending
+    /// decoded frames to the sound manager. Returns the number of
     /// milliseconds until the next wakeup, or `null` when paused or finished.
     pub fn step(p: *Player, now_ns: i128) ?u32 {
         if (!p.playing) return null;
@@ -442,19 +435,13 @@ pub const Player = struct {
         const frame_ns: i128 = @divTrunc(std.time.ns_per_s, @as(i128, p.header.sample_rate));
         if (p.start_ns == 0) {
             p.start_ns = now_ns - @as(i128, p.current_frame) * frame_ns;
-            p.settings = loadSettings();
-            if (p.pcm) |*pcm| {
-                pcm.hw_volume = alsa.setCardVolume(pcm.card, p.settings.volume, p.settings.muted);
-            }
         }
 
         const elapsed_ns = @max(@as(i128, 0), now_ns - p.start_ns);
         const wall_frame: u64 = @intCast(@divTrunc(elapsed_ns, @max(frame_ns, 1)));
         p.current_frame = @min(wall_frame, total);
 
-        if (p.pcm != null) {
-            p.feedHardware();
-        }
+        if (p.out != null) p.feed();
 
         if (p.current_frame >= total) {
             p.current_frame = total;
@@ -466,49 +453,25 @@ pub const Player = struct {
         return 16;
     }
 
-    fn feedHardware(p: *Player) void {
-        const pcm = &(p.pcm orelse return);
+    /// Sends what is next to the sound manager: as far ahead of where it is
+    /// as the stream takes (the manager keeps it only a little ahead of
+    /// what is heard), and no further than `lookahead_ms`.
+    fn feed(p: *Player) void {
+        const out = &(p.out orelse return);
         const total = p.header.totalFrames();
-        if (p.fed_frame >= total) return;
-
-        // Keep up to ~120 ms of audio ahead of wall-clock position in the ring buffer.
-        const lookahead_frames: u64 = (p.header.sample_rate * 120) / 1000;
-        const max_target = @min(total, p.current_frame + lookahead_frames);
-
-        var src_frames: [512][2]i16 = undefined;
-        var dst_frames: [1024][2]i16 = undefined;
-
-        var rounds: usize = 0;
-        while (p.fed_frame < max_target and rounds < 8) : (rounds += 1) {
-            const want = @min(@as(usize, @intCast(max_target - p.fed_frame)), src_frames.len);
-            const decoded = p.readSourceFrames(p.fed_frame, src_frames[0..want]);
+        const lookahead_ms = 120;
+        const max_target = @min(total, p.current_frame + (p.header.sample_rate * lookahead_ms) / 1000);
+        var frames: [512][2]i16 = undefined;
+        while (p.fed_frame < max_target) {
+            const want = @min(@as(usize, @intCast(max_target - p.fed_frame)), frames.len);
+            const decoded = p.readSourceFrames(p.fed_frame, frames[0..want]);
             if (decoded == 0) {
                 p.fed_frame = total;
                 break;
             }
-
-            if (p.header.sample_rate == pcm.rate) {
-                const written = pcm.writeStereoFrames(src_frames[0..decoded], p.settings.volume, p.settings.muted);
-                p.fed_frame += written;
-                if (written < decoded) break;
-            } else {
-                const res = alsa.resampleLinear(
-                    src_frames[0..decoded],
-                    p.header.sample_rate,
-                    &dst_frames,
-                    pcm.rate,
-                    &p.resample_frac,
-                );
-                if (res.produced == 0) break;
-                const written = pcm.writeStereoFrames(dst_frames[0..res.produced], p.settings.volume, p.settings.muted);
-                if (written == res.produced) {
-                    p.fed_frame += res.consumed;
-                } else {
-                    const consumed_est = (res.consumed * written) / @max(res.produced, 1);
-                    p.fed_frame += consumed_est;
-                    break;
-                }
-            }
+            const written = out.write(frames[0..decoded]);
+            p.fed_frame += written;
+            if (written < decoded) break;
         }
     }
 
@@ -576,6 +539,8 @@ const testing = std.testing;
 test {
     _ = wav;
     _ = alsa;
+    _ = stream;
+    _ = mixer;
     _ = aac;
 }
 

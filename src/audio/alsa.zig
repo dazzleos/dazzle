@@ -365,12 +365,27 @@ pub const PcmOutput = struct {
     channels: u16 = 2,
     rate: u32 = 48000,
     buffer_frames: u32 = 4096,
+    /// Frames the card takes at a time (its fd is writable when it can
+    /// take this many).
+    period_frames: u32 = 1024,
     /// IEC958 block frame counter (`0..191`) for `vc4-hdmi` S/PDIF subframes.
     iec958_frame: u8 = 0,
     /// Whether the card has its own hardware volume control.
     hw_volume: bool = false,
 
+    /// How long the card's buffer is: its periods (each written as one),
+    /// and how many.
+    pub const Timing = struct {
+        period_ms: u32 = 20,
+        periods: u32 = 4,
+    };
+
     pub fn open(card: u8, device: u8, preferred_rate: u32) ?PcmOutput {
+        return openWith(card, device, preferred_rate, .{});
+    }
+
+    /// As `open`, with the buffer `timing` says (or as near as the card has).
+    pub fn openWith(card: u8, device: u8, preferred_rate: u32, timing: Timing) ?PcmOutput {
         var path_buf: [32]u8 = undefined;
         const path = std.mem.printSentinel(&path_buf, "/dev/snd/pcmC{d}D{d}p", .{ card, device }, 0) catch return null;
         const fd = sys.open(path, .{ .ACCMODE = .RDWR, .NONBLOCK = true, .CLOEXEC = true }) catch return null;
@@ -422,12 +437,13 @@ pub const PcmOutput = struct {
         _ = linux.ioctl(fd, SNDRV_PCM_IOCTL_HW_REFINE, @intFromPtr(&hw));
 
         const period_iv = hw.interval(SNDRV_PCM_HW_PARAM_PERIOD_SIZE).*;
-        const want_period = std.math.clamp(rate / 50, @max(period_iv.min, 256), @max(period_iv.min, @min(period_iv.max, 2048)));
-        hw.setInterval(SNDRV_PCM_HW_PARAM_PERIOD_SIZE, SndInterval.range(period_iv.min, @max(period_iv.min, @min(period_iv.max, want_period * 2))));
+        const want_period = std.math.clamp(rate * timing.period_ms / 1000, @max(period_iv.min, 64), @max(period_iv.min, @min(period_iv.max, 2048)));
+        hw.setInterval(SNDRV_PCM_HW_PARAM_PERIOD_SIZE, SndInterval.range(@max(period_iv.min, want_period / 2), @max(period_iv.min, @min(period_iv.max, want_period))));
 
         const buf_iv = hw.interval(SNDRV_PCM_HW_PARAM_BUFFER_SIZE).*;
-        const want_buf = std.math.clamp(want_period * 4, @max(buf_iv.min, 1024), @max(buf_iv.min, @min(buf_iv.max, 16384)));
-        hw.setInterval(SNDRV_PCM_HW_PARAM_BUFFER_SIZE, SndInterval.range(@min(buf_iv.max, want_buf / 2), @max(buf_iv.min, @min(buf_iv.max, want_buf * 2))));
+        const want_buf = std.math.clamp(want_period * timing.periods, @max(buf_iv.min, 128), @max(buf_iv.min, @min(buf_iv.max, 16384)));
+        // No more than asked for: the kernel takes the most it is allowed.
+        hw.setInterval(SNDRV_PCM_HW_PARAM_BUFFER_SIZE, SndInterval.range(@min(buf_iv.max, want_buf / 2), @max(buf_iv.min, @min(buf_iv.max, want_buf))));
 
         if (linux.errno(linux.ioctl(fd, SNDRV_PCM_IOCTL_HW_PARAMS, @intFromPtr(&hw))) != .SUCCESS) {
             // Retry with unconstrained period/buffer sizes.
@@ -449,6 +465,7 @@ pub const PcmOutput = struct {
 
         const actual_rate = hw.interval(SNDRV_PCM_HW_PARAM_RATE).min;
         const actual_buf = hw.interval(SNDRV_PCM_HW_PARAM_BUFFER_SIZE).min;
+        const actual_period = hw.interval(SNDRV_PCM_HW_PARAM_PERIOD_SIZE).min;
 
         return .{
             .fd = fd,
@@ -457,7 +474,8 @@ pub const PcmOutput = struct {
             .format = format,
             .channels = channels,
             .rate = if (actual_rate >= 4000 and actual_rate <= 384_000) actual_rate else rate,
-            .buffer_frames = if (actual_buf >= 256 and actual_buf <= 65536) actual_buf else 4096,
+            .buffer_frames = if (actual_buf >= 64 and actual_buf <= 65536) actual_buf else 4096,
+            .period_frames = if (actual_period >= 16 and actual_period <= actual_buf) actual_period else 1024,
         };
     }
 
