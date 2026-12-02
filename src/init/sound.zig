@@ -17,7 +17,7 @@ const audio = @import("audio");
 
 const alsa = audio.alsa;
 const mixer = audio.mixer;
-const print = std.debug.print;
+const print = sys.print;
 
 const max_clients = 16;
 /// The card's buffer: periods of `period_ms`, `periods` of them.
@@ -75,6 +75,8 @@ const Manager = struct {
     settings_at: u64 = 0,
     /// When the last stream ended (the card is let go a while after).
     quiet_since: ?u64 = null,
+    /// When the card last could not be opened (tried again a second after).
+    failed_at: ?u64 = null,
     /// A period mixed and not yet all taken by the card.
     pending: [2048][2]i16 = undefined,
     pending_pos: usize = 0,
@@ -97,7 +99,7 @@ const Manager = struct {
             }
             const now = sys.nowNs();
             var timeout: i32 = @intCast(settings_ns / std.time.ns_per_ms);
-            if (m.out == null and m.anyPlaying()) timeout = 0;
+            if (m.out == null and m.anyPlaying()) timeout = if (m.failed_at) |t| @intCast((t + std.time.ns_per_s -| now) / std.time.ns_per_ms + 1) else 0;
             if (m.quiet_since) |t| timeout = @min(timeout, @as(i32, @intCast((t + idle_ns -| now) / std.time.ns_per_ms + 1)));
             _ = linux.poll(&fds, fds.len, timeout);
 
@@ -107,7 +109,11 @@ const Manager = struct {
                 if (f.revents != 0) m.read(c);
             }
             m.followSettings();
-            if (m.out == null and m.anyPlaying()) m.openCard();
+            if (m.out == null and m.anyPlaying()) {
+                if (m.failed_at) |t| {
+                    if (sys.nowNs() - t >= std.time.ns_per_s) m.openCard();
+                } else m.openCard();
+            }
             // The card gone (a USB one pulled out): opened again when it
             // is next wanted.
             if (fds[1].revents & (linux.POLL.ERR | linux.POLL.HUP | linux.POLL.NVAL) != 0) {
@@ -213,11 +219,17 @@ const Manager = struct {
 
     fn openCard(m: *Manager) void {
         const devices = audio.listDevices();
-        const dev = audio.activeDevice(&devices, &m.settings) orelse return;
-        var out = alsa.PcmOutput.openWith(dev.card, dev.pcm_device, card_rate, timing) orelse {
-            print(sys.log_warning ++ "dazzle: sound: cannot open {s}\n", .{dev.id()});
+        const dev = audio.activeDevice(&devices, &m.settings) orelse {
+            if (m.failed_at == null) print(sys.log_warning ++ "dazzle: sound: no sound card\n", .{});
+            m.failed_at = sys.nowNs();
             return;
         };
+        var out = alsa.PcmOutput.openWith(dev.card, dev.pcm_device, card_rate, timing) orelse {
+            if (m.failed_at == null) print(sys.log_warning ++ "dazzle: sound: cannot open {s}\n", .{dev.id()});
+            m.failed_at = sys.nowNs();
+            return;
+        };
+        m.failed_at = null;
         out.hw_volume = alsa.setCardVolume(dev.card, m.settings.volume, m.settings.muted);
         print("dazzle: sound: playing on {s} at {d} Hz, {d} frames a period, {d} in all\n", .{ dev.id(), out.rate, out.period_frames, out.buffer_frames });
         m.out = out;

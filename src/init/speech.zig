@@ -5,7 +5,7 @@ const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys");
 const proto = sys.speech;
-const print = std.debug.print;
+const print = sys.print;
 
 /// Starts the service; its PID, or null if it could not be started.
 pub fn start() ?linux.pid_t {
