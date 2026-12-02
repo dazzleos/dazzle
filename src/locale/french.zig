@@ -6,6 +6,14 @@
 
 /// France's (and Canada's where it has none of its own).
 pub const france = [_][2][]const u8{
+    // --- The keyboard shortcuts (shown while Super is held) ---
+    .{ "Keyboard shortcuts", "Raccourcis clavier" },
+    .{ "Tap to see all the windows", "Appuyez pour voir toutes les fenêtres" },
+    .{ "Open the app at that place in the dock", "Ouvrir l’app à cette place du dock" },
+    .{ "Open Settings", "Ouvrir Paramètres" },
+    .{ "Turn the screen reader on or off", "Activer ou désactiver le lecteur d’écran" },
+    .{ "Show how fast the computer is going", "Voir la vitesse de l’ordinateur" },
+    .{ "Save a screenshot", "Enregistrer une capture d’écran" },
     // --- The screen reader's words (what it says of what is on the screen) ---
     .{ "alert", "alerte" },
     .{ "blank", "vide" },

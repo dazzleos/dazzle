@@ -12,6 +12,14 @@
 /// Latin America's (Mexico, Argentina, Colombia, Chile, Peru, the United
 /// States), and Spain's where it has none of its own.
 pub const latin_america = [_][2][]const u8{
+    // --- The keyboard shortcuts (shown while Super is held) ---
+    .{ "Keyboard shortcuts", "Atajos de teclado" },
+    .{ "Tap to see all the windows", "Presiónala para ver todas las ventanas" },
+    .{ "Open the app at that place in the dock", "Abrir la app de ese lugar del dock" },
+    .{ "Open Settings", "Abrir Configuración" },
+    .{ "Turn the screen reader on or off", "Activar o desactivar el lector de pantalla" },
+    .{ "Show how fast the computer is going", "Mostrar qué tan rápido va la computadora" },
+    .{ "Save a screenshot", "Guardar una captura de pantalla" },
     // --- The screen reader's words (what it says of what is on the screen) ---
     .{ "alert", "alerta" },
     .{ "blank", "vacío" },

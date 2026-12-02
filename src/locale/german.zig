@@ -7,6 +7,14 @@
 
 /// Germany's.
 pub const germany = [_][2][]const u8{
+    // --- The keyboard shortcuts (shown while Super is held) ---
+    .{ "Keyboard shortcuts", "Tastenkürzel" },
+    .{ "Tap to see all the windows", "Drücken, um alle Fenster zu sehen" },
+    .{ "Open the app at that place in the dock", "Die App an dieser Stelle im Dock öffnen" },
+    .{ "Open Settings", "Einstellungen öffnen" },
+    .{ "Turn the screen reader on or off", "Bildschirmleser ein- oder ausschalten" },
+    .{ "Show how fast the computer is going", "Zeigen, wie schnell der Computer ist" },
+    .{ "Save a screenshot", "Ein Bildschirmfoto speichern" },
     // --- The screen reader's words (what it says of what is on the screen) ---
     .{ "alert", "Warnung" },
     .{ "blank", "leer" },

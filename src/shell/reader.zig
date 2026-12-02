@@ -2,8 +2,8 @@
 //! apps tell it (what has the focus in the front window, what changes in
 //! it, what they announce), and the window's title when another comes to
 //! the front. It speaks with the speech service (`sys.speech`), in the
-//! system's language, and plays what it says itself. Super+Alt+S turns it
-//! on and off.
+//! system's language, and plays what it says itself. Super+R turns it on
+//! and off.
 
 const std = @import("std");
 const linux = std.os.linux;

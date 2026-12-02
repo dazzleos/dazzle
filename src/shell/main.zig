@@ -54,6 +54,7 @@ const keyboard = @import("keyboard.zig");
 const screenshot = @import("screenshot.zig");
 const remote_mod = @import("remote.zig");
 const reader_mod = @import("reader.zig");
+const shortcuts_mod = @import("shortcuts.zig");
 const audio = @import("audio");
 const build_info = @import("build_info");
 const store = @import("store");
@@ -206,6 +207,8 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
     var lock: lock_mod.Screen = .{ .panel = try kit.panel() };
     // The power menu: the power button, or the dock's, shows it.
     var power: power_mod.Menu = .{ .panel = try kit.gpuPanel() };
+    // The keyboard shortcuts: Super held down on its own shows them.
+    var shortcuts: shortcuts_mod.Card = .{ .panel = try kit.panel() };
     // The input method (emoji, pinyin, romaji), for the app with the
     // keyboard: it gets each key first, and its candidates show by the
     // text's cursor.
@@ -317,6 +320,9 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
     // Super is down, and nothing else has been pressed with it: let go, it
     // was tapped (which shows the overview, or ends it).
     var super_alone = false;
+    // When Super was pressed (held long enough on its own, the keyboard
+    // shortcuts show).
+    var super_down_ns: u64 = 0;
     var perf_frames: u32 = 0;
     var perf_gpu_ns: u64 = 0;
     // What the frames cost, for remote control's status.
@@ -500,6 +506,24 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
         if (notice.wakeAt(now)) |due| wake = @min(wake, due);
         // What the screen reader is saying, played on.
         if (reader.wakeAt(now)) |due| wake = @min(wake, due);
+        // Super held on its own: the keyboard shortcuts, once it has been
+        // a moment; let go (or another key pressed), gone.
+        if (super_alone and !shortcuts.shown) {
+            const due = super_down_ns + shortcuts_mod.hold_ns;
+            if (now >= due) {
+                const picture = shortcuts.draw(now);
+                if (!picture.isEmpty()) {
+                    renderer.setPanelAt(.shortcuts, picture, @intCast((renderer.width -| shortcuts_mod.Card.width) / 2), @intCast((renderer.height -| shortcuts_mod.Card.height) / 2));
+                    shortcuts.shown = true;
+                    panels_damaged = true;
+                    wake = now;
+                }
+            } else wake = @min(wake, due);
+        } else if (!super_alone and shortcuts.shown) {
+            shortcuts.shown = false;
+            panels_damaged = true;
+            wake = now;
+        }
         if (dock.tooltipDue()) |due| wake = @min(wake, due);
         // A key pressed on the on-screen keyboard (what it typed, or Hide):
         // dealt with at once, not when something next wakes the shell.
@@ -1126,10 +1150,13 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                 if (e == .key) {
                     if (e.key.code == evdev.key_leftmeta or e.key.code == evdev.key_rightmeta) {
                         if (e.key.pressed) {
+                            if (!super_alone) super_down_ns = sys.nowNs();
                             super_alone = true;
                         } else if (super_alone) {
                             super_alone = false;
-                            super_tapped = true;
+                            // Held until the shortcuts showed, it was not
+                            // a tap.
+                            super_tapped = !shortcuts.shown;
                         }
                     } else if (e.key.pressed) super_alone = false;
                 }
@@ -1147,8 +1174,8 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                         continue;
                     }
                     if (e.key.pressed and (server.modifiers.depressed() & keyboard.mod4) != 0) {
-                        // Super+Alt+S: the screen reader on, or off.
-                        if (e.key.code == evdev.key_s and (server.modifiers.depressed() & keyboard.mod1) != 0) {
+                        // Super+R: the screen reader on, or off.
+                        if (e.key.code == evdev.key_r) {
                             shortcut_key = e.key.code;
                             reader.toggle();
                             continue;
@@ -1659,6 +1686,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
             renderer.setPanelHidden(.dock, !dock_shown or dock.offScreen() or locked);
             renderer.setPanelHidden(.lock, !locked);
             renderer.setPanelHidden(.power, !power.shown);
+            renderer.setPanelHidden(.shortcuts, !shortcuts.shown);
             renderer.setPanelHidden(.tooltip, locked or !dock_shown or server.fullscreenTop() or dock.slide > 0 or dock.tooltip_shown == null);
             renderer.setPanelHidden(.perf, !perf_shown);
             renderer.setPanelHidden(.quick, !quick.shown);
@@ -2620,6 +2648,8 @@ test {
     _ = @import("notice.zig");
     _ = @import("lock.zig");
     _ = @import("power.zig");
+    _ = @import("shortcuts.zig");
+    _ = @import("reader.zig");
     _ = @import("emoji.zig");
     _ = @import("osk.zig");
     _ = @import("gesture.zig");

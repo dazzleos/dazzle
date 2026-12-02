@@ -6,6 +6,14 @@
 //! they are.
 
 pub const simplified = [_][2][]const u8{
+    // --- The keyboard shortcuts (shown while Super is held) ---
+    .{ "Keyboard shortcuts", "键盘快捷键" },
+    .{ "Tap to see all the windows", "按一下查看所有窗口" },
+    .{ "Open the app at that place in the dock", "打开程序坞中该位置的应用" },
+    .{ "Open Settings", "打开设置" },
+    .{ "Turn the screen reader on or off", "开启或关闭屏幕阅读器" },
+    .{ "Show how fast the computer is going", "显示电脑运行有多快" },
+    .{ "Save a screenshot", "保存截图" },
     // --- The screen reader's words (what it says of what is on the screen) ---
     .{ "alert", "警报" },
     .{ "blank", "空白" },

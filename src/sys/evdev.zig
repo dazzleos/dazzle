@@ -20,6 +20,7 @@ pub const key_0 = 11;
 pub const key_backspace = 14;
 pub const key_w = 17;
 pub const key_e = 18;
+pub const key_r = 19;
 pub const key_y = 21;
 pub const key_i = 23;
 pub const key_leftctrl = 29;

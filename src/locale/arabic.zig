@@ -7,6 +7,14 @@
 
 /// Arabic, as Egypt has it.
 pub const arabic = [_][2][]const u8{
+    // --- The keyboard shortcuts (shown while Super is held) ---
+    .{ "Keyboard shortcuts", "اختصارات لوحة المفاتيح" },
+    .{ "Tap to see all the windows", "اضغط لرؤية كل النوافذ" },
+    .{ "Open the app at that place in the dock", "فتح التطبيق في ذلك الموضع من شريط التطبيقات" },
+    .{ "Open Settings", "فتح الإعدادات" },
+    .{ "Turn the screen reader on or off", "تشغيل قارئ الشاشة أو إيقافه" },
+    .{ "Show how fast the computer is going", "عرض مدى سرعة الكمبيوتر" },
+    .{ "Save a screenshot", "حفظ لقطة شاشة" },
     // --- The screen reader's words (what it says of what is on the screen) ---
     .{ "alert", "تنبيه" },
     .{ "blank", "فارغ" },

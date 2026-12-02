@@ -6,6 +6,14 @@
 
 /// Brazil's (and Portugal's where it has none of its own).
 pub const brazil = [_][2][]const u8{
+    // --- The keyboard shortcuts (shown while Super is held) ---
+    .{ "Keyboard shortcuts", "Atalhos de teclado" },
+    .{ "Tap to see all the windows", "Toque para ver todas as janelas" },
+    .{ "Open the app at that place in the dock", "Abrir o app nessa posição do dock" },
+    .{ "Open Settings", "Abrir Configurações" },
+    .{ "Turn the screen reader on or off", "Ativar ou desativar o leitor de tela" },
+    .{ "Show how fast the computer is going", "Mostrar a velocidade do computador" },
+    .{ "Save a screenshot", "Salvar uma captura de tela" },
     // --- The screen reader's words (what it says of what is on the screen) ---
     .{ "alert", "alerta" },
     .{ "blank", "vazio" },
@@ -429,6 +437,9 @@ pub const brazil = [_][2][]const u8{
 
 /// Portugal's, where it differs.
 pub const portugal = [_][2][]const u8{
+    .{ "Turn the screen reader on or off", "Ativar ou desativar o leitor de ecrã" },
+    .{ "Save a screenshot", "Guardar uma captura de ecrã" },
+    .{ "Open the app at that place in the dock", "Abrir a app nessa posição da dock" },
     .{ "Screen reader on", "Leitor de ecrã ativado" },
     .{ "Screen reader off", "Leitor de ecrã desativado" },
     .{ "tab", "separador" },

@@ -1,6 +1,6 @@
 //! The screen reader: the shell says what is on the screen (with the
-//! speech service, see `speech`) while it is turned on (Super+Alt+S, as
-//! GNOME has it; kept in `settings_file`). Apps tell it what to say, as
+//! speech service, see `speech`) while it is turned on (Super+R; kept in
+//! `settings_file`). Apps tell it what to say, as
 //! kete_vc4 does from each window's accessibility tree: what has the
 //! focus, and what changes in it.
 //!

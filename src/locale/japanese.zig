@@ -6,6 +6,14 @@
 
 /// Japan's.
 pub const japan = [_][2][]const u8{
+    // --- The keyboard shortcuts (shown while Super is held) ---
+    .{ "Keyboard shortcuts", "キーボードショートカット" },
+    .{ "Tap to see all the windows", "押すとすべてのウインドウを表示" },
+    .{ "Open the app at that place in the dock", "Dock のその位置のアプリを開く" },
+    .{ "Open Settings", "設定を開く" },
+    .{ "Turn the screen reader on or off", "スクリーンリーダーのオン/オフ" },
+    .{ "Show how fast the computer is going", "コンピューターの速さを表示" },
+    .{ "Save a screenshot", "スクリーンショットを保存" },
     // --- The screen reader's words (what it says of what is on the screen) ---
     .{ "alert", "警告" },
     .{ "blank", "空白" },
