@@ -153,10 +153,18 @@ pub const KeyboardPicker = struct {
         }) catch &.{} });
     }
 
-    /// Whether `k`'s name or code has `q` in it (in any case).
+    /// Whether `k`'s name or code has `q` in it (in any case, and without
+    /// accents: "maori" finds Māori).
     pub fn matches(k: Keyboard, q: []const u8) bool {
         if (q.len == 0) return true;
-        return std.ascii.findIgnoreCase(k.name(), q) != null or std.ascii.findIgnoreCase(k.code(), q) != null;
+        const fold = @import("language_picker.zig").fold;
+        var qb: [64]u8 = undefined;
+        const folded_q = fold(q, &qb);
+        var buf: [64]u8 = undefined;
+        for ([_][]const u8{ k.name(), k.code() }) |field| {
+            if (std.mem.indexOf(u8, fold(field, &buf), folded_q) != null) return true;
+        }
+        return false;
     }
 };
 
@@ -167,6 +175,8 @@ test "keyboards found by their names and codes" {
     try testing.expect(KeyboardPicker.matches(.fr, "AZERTY"));
     try testing.expect(KeyboardPicker.matches(.gb, "gb"));
     try testing.expect(!KeyboardPicker.matches(.us, "azerty"));
+    try testing.expect(KeyboardPicker.matches(.mi, "maori"));
+    try testing.expect(KeyboardPicker.matches(.es, "espana"));
 }
 
 test "ANSI's shape, or ISO's" {

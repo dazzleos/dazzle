@@ -76,13 +76,12 @@ pub fn matches(l: Language, query: []const u8) bool {
 }
 
 /// `s` in lower case, its accented letters without their accents (á → a,
-/// ñ → n), into `buf`.
-fn fold(s: []const u8, buf: []u8) []const u8 {
+/// ñ → n, ā → a), into `buf`.
+pub fn fold(s: []const u8, buf: []u8) []const u8 {
     var n: usize = 0;
     var it = (std.unicode.Utf8View.init(s) catch return s).iterator();
     while (it.nextCodepoint()) |c| {
-        if (n == buf.len) break;
-        const plain: u8 = switch (c) {
+        const plain: ?u8 = switch (c) {
             'á', 'à', 'â', 'ä', 'ã', 'ā', 'Á', 'À', 'Â', 'Ä', 'Ã', 'Ā' => 'a',
             'é', 'è', 'ê', 'ë', 'ē', 'É', 'È', 'Ê', 'Ë', 'Ē' => 'e',
             'í', 'ì', 'î', 'ï', 'ī', 'Í', 'Ì', 'Î', 'Ï', 'Ī' => 'i',
@@ -90,10 +89,20 @@ fn fold(s: []const u8, buf: []u8) []const u8 {
             'ú', 'ù', 'û', 'ü', 'ū', 'Ú', 'Ù', 'Û', 'Ü', 'Ū' => 'u',
             'ñ', 'Ñ' => 'n',
             'ç', 'Ç' => 'c',
-            else => if (c < 0x80) std.ascii.toLower(@intCast(c)) else '?',
+            else => if (c < 0x80) std.ascii.toLower(@intCast(c)) else null,
         };
-        buf[n] = plain;
-        n += 1;
+        if (plain) |p| {
+            if (n == buf.len) break;
+            buf[n] = p;
+            n += 1;
+        } else {
+            // Another script's letters, as they are (日本語 finds 日本語).
+            var enc: [4]u8 = undefined;
+            const len = std.unicode.utf8Encode(c, &enc) catch continue;
+            if (n + len > buf.len) break;
+            @memcpy(buf[n..][0..len], enc[0..len]);
+            n += len;
+        }
     }
     return buf[0..n];
 }
@@ -112,6 +121,9 @@ test "languages found by their names, in any case and without accents" {
     try testing.expect(matches(.mi_nz, "maori"));
     try testing.expect(matches(.mi_nz, "Māori"));
     try testing.expect(matches(.mi_nz, "te reo"));
+    // Other scripts by their own letters, and only those.
+    try testing.expect(matches(.ja_jp, "日本"));
+    try testing.expect(!matches(.zh_cn, "日本"));
     try testing.expect(matches(.en_gb, ""));
     try testing.expect(matches(.es_pe, "peru"));
 }
