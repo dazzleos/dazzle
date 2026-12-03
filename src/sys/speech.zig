@@ -30,11 +30,14 @@ pub const dictionaries_dir = "/os/speech";
 pub const sample_rate = 22050;
 
 /// The voice for a language (a locale code, "pt-BR"), or null if there is
-/// none.
+/// none. New Zealand's English says Māori words in Māori; Britain's and
+/// Australia's are British English; the rest American.
 pub fn voiceFor(code: []const u8) ?[]const u8 {
     const voices = [_]struct { []const u8, []const u8 }{
-        .{ "pt-BR", "pt_br" }, .{ "pt", "pt_pt" }, .{ "en", "en_us" }, .{ "es", "es" },  .{ "fr", "fr" },
-        .{ "de", "de" },       .{ "ar", "ar" },    .{ "ja", "ja" },    .{ "zh", "cmn" },
+        .{ "en-NZ", "en_nz" }, .{ "en-GB", "en_gb" }, .{ "en-AU", "en_gb" }, .{ "en", "en_us" },
+        .{ "mi", "mi" },       .{ "pt-BR", "pt_br" }, .{ "pt", "pt_pt" },    .{ "es", "es" },
+        .{ "fr", "fr" },       .{ "de", "de" },       .{ "ar", "ar" },       .{ "ja", "ja" },
+        .{ "zh", "cmn" },
     };
     for (voices) |v| {
         const prefix, const voice = v;
@@ -179,7 +182,11 @@ pub const Client = struct {
 };
 
 test "voices" {
-    try std.testing.expectEqualStrings("en_us", voiceFor("en-NZ").?);
+    try std.testing.expectEqualStrings("en_nz", voiceFor("en-NZ").?);
+    try std.testing.expectEqualStrings("en_gb", voiceFor("en-GB").?);
+    try std.testing.expectEqualStrings("en_gb", voiceFor("en-AU").?);
+    try std.testing.expectEqualStrings("en_us", voiceFor("en-CA").?);
+    try std.testing.expectEqualStrings("mi", voiceFor("mi-NZ").?);
     try std.testing.expectEqualStrings("pt_br", voiceFor("pt-BR").?);
     try std.testing.expectEqualStrings("pt_pt", voiceFor("pt-PT").?);
     try std.testing.expectEqualStrings("cmn", voiceFor("zh-CN").?);
