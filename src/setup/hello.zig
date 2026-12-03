@@ -52,6 +52,10 @@ pub const words: []const Word = blk: {
 
 pub const max_words = 32;
 
+/// How much wider than tall the screen is, about (the words are spread
+/// over it, as it shows them).
+const wide = 1.6;
+
 /// When things happen (ns).
 const fade_in_after: u64 = 400 * std.time.ns_per_ms;
 /// Between one word starting to fade in and the next.
@@ -87,8 +91,9 @@ pub const State = struct {
     /// When the last was picked, or the arrow pressed.
     changed_ns: u64 = 0,
 
-    /// Places the words evenly (rows of three and two, by turns), each a
-    /// little off its place, and which word is where shuffled.
+    /// Places the words evenly (rows of c and c - 1 words by turns, c as
+    /// many as suit a wide screen), each a little off its place, and which
+    /// word is where shuffled.
     fn place(st: *State, seed: u64) void {
         var prng: std.Random.DefaultPrng = .init(seed);
         const r = prng.random();
@@ -96,9 +101,11 @@ pub const State = struct {
         var spots: [max_words][2]f32 = undefined;
         var rows: [max_words]usize = undefined;
         var n_rows: usize = 0;
+        // About as many across as down, on a screen 1.6 times as wide.
+        const c: usize = @max(3, @as(usize, @intFromFloat(@ceil(@sqrt(@as(f32, @floatFromInt(n)) * wide)))));
         var left = n;
         while (left > 0) : (n_rows += 1) {
-            const want: usize = if (n_rows % 2 == 0) 3 else 2;
+            const want: usize = if (n_rows % 2 == 0) c else c - 1;
             rows[n_rows] = @min(want, left);
             left -= rows[n_rows];
         }
@@ -108,7 +115,7 @@ pub const State = struct {
                 const across = (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(count));
                 const down = (@as(f32, @floatFromInt(row)) + 0.5) / @as(f32, @floatFromInt(n_rows));
                 // Within the middle of the screen, a little off.
-                spots[k] = .{ 0.12 + 0.76 * across + (r.float(f32) - 0.5) * 0.06, 0.12 + 0.76 * down + (r.float(f32) - 0.5) * 0.06 };
+                spots[k] = .{ 0.12 + 0.76 * across + (r.float(f32) - 0.5) * 0.03, 0.12 + 0.76 * down + (r.float(f32) - 0.5) * 0.03 };
                 k += 1;
             }
         }
@@ -325,7 +332,8 @@ test "words are placed apart, on the screen" {
     for (st.places[0..words.len], 0..) |p, i| {
         try testing.expect(p[0] > 0.05 and p[0] < 0.95 and p[1] > 0.05 and p[1] < 0.95);
         for (st.places[0..i]) |q| {
-            const dx = p[0] - q[0];
+            // As far apart as they look, on a screen 1.6 times as wide.
+            const dx = (p[0] - q[0]) * wide;
             const dy = p[1] - q[1];
             try testing.expect(dx * dx + dy * dy > 0.15 * 0.15);
         }

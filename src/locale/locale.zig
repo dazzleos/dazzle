@@ -39,6 +39,10 @@ pub const Language = enum {
     ar_eg,
     /// Māori (te reo Māori), as Aotearoa New Zealand speaks it.
     mi_nz,
+    /// Samoan (Gagana Sāmoa).
+    sm_ws,
+    /// Tongan (lea faka-Tonga).
+    to_to,
 
     /// Its code, as BCP 47 writes it: "en-GB".
     pub fn code(l: Language) []const u8 {
@@ -64,6 +68,8 @@ pub const Language = enum {
             .ja_jp => "ja-JP",
             .ar_eg => "ar-EG",
             .mi_nz => "mi-NZ",
+            .sm_ws => "sm-WS",
+            .to_to => "to-TO",
         };
     }
 
@@ -79,6 +85,8 @@ pub const Language = enum {
             .ja_jp => .japanese,
             .ar_eg => .arabic,
             .mi_nz => .maori,
+            .sm_ws => .samoan,
+            .to_to => .tongan,
         };
     }
 
@@ -121,6 +129,8 @@ pub const Language = enum {
             .ja_jp => "日本語",
             .ar_eg => "العربية (مصر)",
             .mi_nz => "Te reo Māori",
+            .sm_ws => "Gagana Sāmoa",
+            .to_to => "Lea faka-Tonga",
         };
     }
 
@@ -136,6 +146,8 @@ pub const Language = enum {
             .japanese => "こんにちは",
             .arabic => "مرحبا",
             .maori => "Kia ora",
+            .samoan => "Tālofa",
+            .tongan => "Mālō e lelei",
         };
     }
 
@@ -152,6 +164,8 @@ pub const Language = enum {
         .de_de,
         .ja_jp,
         .mi_nz,
+        .sm_ws,
+        .to_to,
     };
 
     /// Its name in English, for finding it by ("Spanish (Mexico)").
@@ -173,6 +187,8 @@ pub const Language = enum {
             .ja_jp => "Japanese",
             .ar_eg => "Arabic (Egypt)",
             .mi_nz => "Māori",
+            .sm_ws => "Samoan",
+            .to_to => "Tongan",
             else => l.name(),
         };
     }
@@ -202,6 +218,8 @@ pub const Language = enum {
             .ja_jp => "Asia/Tokyo",
             .ar_eg => "Africa/Cairo",
             .mi_nz => "Pacific/Auckland",
+            .sm_ws => "Pacific/Apia",
+            .to_to => "Pacific/Tongatapu",
         }) orelse .utc;
     }
 
@@ -224,6 +242,8 @@ pub const Language = enum {
             .ja_jp => &.{ .romaji, .us },
             .ar_eg => &.{ .ar, .us },
             .mi_nz => &.{ .mi, .us },
+            .sm_ws => &.{ .sm, .us },
+            .to_to => &.{ .to, .us },
         };
     }
 
@@ -240,6 +260,8 @@ pub const Language = enum {
             .ja_jp => .romaji,
             .ar_eg => .ar,
             .mi_nz => .mi,
+            .sm_ws => .sm,
+            .to_to => .to,
             // Canada's French keyboard is QWERTY: the US one, to start.
             else => .us,
         };
@@ -262,7 +284,7 @@ pub const Language = enum {
         return switch (l) {
             .en_gb, .es_es, .es_ar, .es_cl, .zh_cn, .fr_fr, .fr_ca, .de_de, .pt_br, .pt_pt, .ja_jp => .@"24_hour",
             .en_us, .en_ca => .@"12_hour_upper",
-            .en_au, .en_nz, .mi_nz => .@"12_hour_lower",
+            .en_au, .en_nz, .mi_nz, .sm_ws, .to_to => .@"12_hour_lower",
             .es_mx, .es_co, .es_pe, .es_us => .@"12_hour_spanish",
             .ar_eg => .@"12_hour_arabic",
         };
@@ -299,6 +321,11 @@ pub const Keyboard = enum {
     /// Māori: a US keyboard, AltGr and a vowel typing it with a macron (ā),
     /// with Shift too its capital (Ā), as XKB's "mao" does.
     mi,
+    /// Samoan and Tongan: a US keyboard whose apostrophe key types the
+    /// ʻokina (AltGr, the apostrophe), AltGr and a vowel typing it with a
+    /// macron, as Microsoft's are.
+    sm,
+    to,
 
     pub fn name(k: Keyboard) []const u8 {
         return switch (k) {
@@ -314,6 +341,8 @@ pub const Keyboard = enum {
             .romaji => "日本語（ローマ字）",
             .ar => "العربية",
             .mi => "Māori",
+            .sm => "Gagana Sāmoa",
+            .to => "Lea faka-Tonga",
         };
     }
 
@@ -323,7 +352,7 @@ pub const Keyboard = enum {
     pub fn iso(k: Keyboard) bool {
         return switch (k) {
             .gb, .es, .latam, .fr, .de, .br, .pt => true,
-            .us, .pinyin, .romaji, .ar, .mi => false,
+            .us, .pinyin, .romaji, .ar, .mi, .sm, .to => false,
         };
     }
 
@@ -360,6 +389,7 @@ pub const Keyboard = enum {
             .romaji => &us_keys,
             .ar => &ar_keys,
             .mi => &mi_keys,
+            .sm, .to => &polynesian_keys,
         };
     }
 
@@ -481,6 +511,17 @@ const mi_keys = blk: {
             k.altgr_shifted = m[1];
         }
     }
+    break :blk keys;
+};
+
+/// Samoan's and Tongan's keyboard: Māori's, the apostrophe key typing
+/// the ʻokina (fakauʻa in Tongan), and with AltGr the apostrophe.
+const polynesian_keys = blk: {
+    var keys = mi_keys;
+    for (&keys) |*k| if (k.code == 40) {
+        k.plain = 'ʻ';
+        k.altgr = '\'';
+    };
     break :blk keys;
 };
 
@@ -875,6 +916,8 @@ pub fn textIn(comptime l: Language, comptime s: []const u8) []const u8 {
         .japanese => lookup(&japanese.japan, s),
         .arabic => lookup(&arabic.arabic, s),
         .maori => lookup(&maori.maori, s),
+        .samoan => lookup(&samoan.samoan, s),
+        .tongan => lookup(&tongan.tongan, s),
     };
     return t orelse @compileError("no " ++ @tagName(l.family()) ++ " for \"" ++ s ++ "\" (see " ++ @tagName(l.family()) ++ ".zig)");
 }
@@ -904,9 +947,11 @@ pub const portuguese = @import("portuguese.zig");
 pub const japanese = @import("japanese.zig");
 pub const arabic = @import("arabic.zig");
 pub const maori = @import("maori.zig");
+pub const samoan = @import("samoan.zig");
+pub const tongan = @import("tongan.zig");
 
 /// The kinds of language, by their words and ways.
-pub const Family = enum { english, spanish, chinese, french, german, portuguese, japanese, arabic, maori };
+pub const Family = enum { english, spanish, chinese, french, german, portuguese, japanese, arabic, maori, samoan, tongan };
 
 /// American spelling, where it differs (Canada spells as Britain does).
 const us_spelling = [_][2][]const u8{
@@ -990,6 +1035,20 @@ const calendars = std.enums.directEnumArray(Family, Calendar, 0, .{
         .today = "Tēnei rā",
         .yesterday = "Inanahi",
     },
+    .samoan = .{
+        .months = .{ "Ian", "Fep", "Mat", "Ape", "Me", "Iun", "Iul", "Auk", "Set", "Oke", "Nov", "Tes" },
+        .months_long = .{ "Ianuari", "Fepuari", "Mati", "Aperila", "Me", "Iuni", "Iulai", "Aukuso", "Setema", "Oketopa", "Novema", "Tesema" },
+        .weekdays = .{ "Aso Sā", "Aso Gafua", "Aso Lua", "Aso Lulu", "Aso Tofi", "Aso Faraile", "Aso Toʻonaʻi" },
+        .today = "Aso nei",
+        .yesterday = "Ananafi",
+    },
+    .tongan = .{
+        .months = .{ "Sān", "Fēp", "Maʻa", "ʻEpe", "Mē", "Sun", "Siu", "ʻAok", "Sep", "ʻOka", "Nōv", "Tīs" },
+        .months_long = .{ "Sānuali", "Fēpueli", "Maʻasi", "ʻEpeleli", "Mē", "Sune", "Siulai", "ʻAokosi", "Sepitema", "ʻOkatopa", "Nōvema", "Tīsema" },
+        .weekdays = .{ "Sāpate", "Mōnite", "Tūsite", "Pulelulu", "Tuʻapulelulu", "Falaite", "Tokonaki" },
+        .today = "ʻAho ni",
+        .yesterday = "ʻAneafi",
+    },
 });
 
 fn calendar() *const Calendar {
@@ -1006,7 +1065,7 @@ pub fn weekdayName(d: u3) []const u8 {
 /// none in Chinese or German (whose translations say the word whole).
 pub fn plural(n: anytype) []const u8 {
     return switch (current.family()) {
-        .chinese, .german, .japanese, .arabic, .maori => "",
+        .chinese, .german, .japanese, .arabic, .maori, .samoan, .tongan => "",
         else => if (n == 1) "" else "s",
     };
 }
@@ -1137,6 +1196,10 @@ test "keyboards" {
     try testing.expectEqual(@as(?u21, 'ū'), Keyboard.mi.char(22, true, true, true));
     try testing.expectEqual(@as(?u21, 'w'), Keyboard.mi.char(17, false, false, false));
     try testing.expectEqual(@as(?u21, null), Keyboard.mi.char(17, false, false, true));
+    // Samoan and Tongan: the ʻokina on the apostrophe key.
+    try testing.expectEqual(@as(?u21, 'ʻ'), Keyboard.sm.char(40, false, false, false));
+    try testing.expectEqual(@as(?u21, '\''), Keyboard.to.char(40, false, false, true));
+    try testing.expectEqual(@as(?u21, 'Ē'), Keyboard.to.char(18, true, false, true));
     // UK.
     try testing.expectEqual(@as(?u21, '"'), Keyboard.gb.char(3, true, false, false));
     try testing.expectEqual(@as(?u21, '£'), Keyboard.gb.char(4, true, false, false));
@@ -1300,6 +1363,18 @@ test "languages" {
     try testing.expectEqual(Language.mi_nz, Language.fromCode("mi-NZ").?);
     try testing.expectEqual(Keyboard.mi, Language.mi_nz.keyboard());
     try testing.expectEqualStrings("Pacific/Auckland", Language.mi_nz.timeZone().name());
+}
+
+test "Samoan and Tongan: their words, months and days" {
+    defer current = .en_gb;
+    var buf: [48]u8 = undefined;
+    current = .sm_ws;
+    try testing.expectEqualStrings("Faatulagaga", text("Settings"));
+    try testing.expectEqualStrings("Aso Lulu, 7 Oketopa 2026", formatFullDate(&buf, 3, 7, 10, 2026));
+    current = .to_to;
+    try testing.expectEqualStrings("Ngaahi Fokotuʻutuʻu", text("Settings"));
+    try testing.expectEqualStrings("Pulelulu, 7 ʻOkatopa 2026", formatFullDate(&buf, 3, 7, 10, 2026));
+    try testing.expectEqualStrings("Pacific/Tongatapu", Language.to_to.timeZone().name());
 }
 
 test "Māori: its words, months and days" {
