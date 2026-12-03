@@ -504,6 +504,14 @@ pub fn fontFile(buf: []u8, name: []const u8) [:0]const u8 {
     return appFile(buf, name) catch shared;
 }
 
+/// The path of language pack `code`'s file `name` ("ja", "ja.dict"), if
+/// the pack is installed.
+pub fn packFile(buf: []u8, code: []const u8, name: []const u8) ?[:0]const u8 {
+    const path = std.mem.printSentinel(buf, "{s}/dazzle-language-{s}/{s}", .{ system.apps_dir, code, name }, 0) catch return null;
+    if (linux.errno(linux.access(path, linux.F_OK)) != .SUCCESS) return null;
+    return path;
+}
+
 /// The path of a file in the running program's own directory. Each app
 /// lives in a directory of its own with the assets it needs (besides the
 /// shared fonts in /os/fonts).

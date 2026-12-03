@@ -152,6 +152,18 @@ pub const Language = enum {
         };
     }
 
+    /// The language pack with what is too big for every computer to have
+    /// (every character to show, its speech dictionary), if it has one:
+    /// the code it is published by.
+    pub fn languagePack(l: Language) ?[]const u8 {
+        return switch (l) {
+            .zh_cn => "zh",
+            .ja_jp => "ja",
+            .ru_ru => "ru",
+            else => null,
+        };
+    }
+
     /// Spanish (of any country).
     pub fn spanish(l: Language) bool {
         return l.family() == .spanish;
@@ -540,10 +552,12 @@ pub const Keyboard = enum {
     }
 
     /// The language pack with its full input method (see the shell's
-    /// ime.zig), if it has one: the code it is published by.
+    /// ime.zig), or the characters its input method offers, if it has one:
+    /// the code it is published by.
     pub fn languagePack(k: Keyboard) ?[]const u8 {
         return switch (k) {
             .romaji => "ja",
+            .pinyin => "zh",
             else => null,
         };
     }
@@ -1483,6 +1497,29 @@ pub const Settings = struct {
     keyboard: Keyboard = .us,
     timezone: TimeZone = .utc,
 
+    /// The language packs the language and keyboard want (each once).
+    pub fn languagePacks(s: Settings) Packs {
+        var packs: Packs = .{};
+        if (s.language.languagePack()) |code| packs.add(code);
+        if (s.keyboard.languagePack()) |code| packs.add(code);
+        return packs;
+    }
+
+    pub const Packs = struct {
+        codes: [2][]const u8 = undefined,
+        len: usize = 0,
+
+        fn add(p: *Packs, code: []const u8) void {
+            for (p.slice()) |have| if (std.mem.eql(u8, have, code)) return;
+            p.codes[p.len] = code;
+            p.len += 1;
+        }
+
+        pub fn slice(p: *const Packs) []const []const u8 {
+            return p.codes[0..p.len];
+        }
+    };
+
     /// "language en-GB\nkeyboard gb\ntimezone Europe/London\n"; what is
     /// missing or not known stays as it is by default.
     pub fn parse(text_: []const u8) Settings {
@@ -2270,6 +2307,19 @@ test "Russian, Ukrainian, Turkish, Vietnamese, Indonesian, Italian and Persian" 
     try testing.expect(current.rightToLeft());
     try testing.expectEqualStrings("چهارشنبه 15 مهر 1405", formatFullDate(&buf, 3, 7, 10, 2026));
     try testing.expectEqualStrings("15 مهر", formatDate(&buf, 7, 10, 2026, false));
+}
+
+test "the language packs a language and keyboard want, each once" {
+    const none = (Settings{ .language = .en_gb, .keyboard = .gb }).languagePacks();
+    try testing.expectEqual(@as(usize, 0), none.len);
+    const ja = (Settings{ .language = .ja_jp, .keyboard = .romaji }).languagePacks();
+    try testing.expectEqual(@as(usize, 1), ja.len);
+    try testing.expectEqualStrings("ja", ja.slice()[0]);
+    // Russian's speech, and Chinese characters for pinyin's candidates
+    const both = (Settings{ .language = .ru_ru, .keyboard = .pinyin }).languagePacks();
+    try testing.expectEqual(@as(usize, 2), both.len);
+    try testing.expectEqualStrings("ru", both.slice()[0]);
+    try testing.expectEqualStrings("zh", both.slice()[1]);
 }
 
 test "the Solar Hijri calendar" {

@@ -38,11 +38,21 @@ pub const default_font_file = "FiraSans-Regular.ttf";
 /// The system colour emoji font in /os/fonts.
 pub const emoji_font_file = "TwemojiMozilla.ttf";
 
+/// The font for Chinese and Japanese that every computer has: Droid Sans
+/// Fallback cut down to the characters of Dazzle's own text (made by
+/// tools/subset_font.zig). The whole of it comes with their language packs.
+pub const cjk_font_file = "DroidSansFallbackDazzle.ttf";
+
+/// The whole of Droid Sans Fallback, in these language packs (the first of
+/// them installed is used, before the fonts in /os/fonts).
+pub const cjk_pack_font_file = "DroidSansFallbackFull.ttf";
+pub const cjk_packs = [_][]const u8{ "zh", "ja" };
+
 /// The fonts in /os/fonts that text falls back to after the emoji font,
-/// in order, for scripts Fira Sans lacks: Chinese and Japanese (and
-/// others), Arabic, and India's.
+/// in order, for scripts Fira Sans lacks: Chinese and Japanese, Arabic, and
+/// India's.
 pub const fallback_font_files = [_][]const u8{
-    "DroidSansFallbackFull.ttf",
+    cjk_font_file,
     "NotoSansArabic-Regular.ttf",
     "NotoSansDevanagari-Regular.ttf",
     "NotoSansBengali-Regular.ttf",

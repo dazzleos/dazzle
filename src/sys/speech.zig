@@ -22,9 +22,15 @@ const sys = @import("sys.zig");
 /// The service's socket.
 pub const socket_path = "/os/sockets/speech";
 
-/// The service's program, and the folder of its dictionaries.
+/// The service's program, and the folders of its dictionaries: the
+/// system's, and the language packs' with the big ones (found when they
+/// are installed).
 pub const program_path = "/os/speech/reo-speech";
-pub const dictionaries_dir = "/os/speech";
+pub const dictionaries_dirs = [_][:0]const u8{
+    "/os/speech",
+    sys.system.apps_dir ++ "/dazzle-language-ru",
+    sys.system.apps_dir ++ "/dazzle-language-zh",
+};
 
 /// Samples a second.
 pub const sample_rate = 22050;

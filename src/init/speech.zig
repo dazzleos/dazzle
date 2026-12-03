@@ -26,7 +26,11 @@ pub fn start() ?linux.pid_t {
         print(sys.log_warning ++ "dazzle: speech: cannot drop privileges ({s})\n", .{@errorName(err)});
         linux.exit(1);
     };
-    const argv = [_:null]?[*:0]const u8{ proto.program_path, proto.socket_path, proto.dictionaries_dir };
+    const dirs = proto.dictionaries_dirs;
+    var argv: [2 + dirs.len:null]?[*:0]const u8 = undefined;
+    argv[0] = proto.program_path;
+    argv[1] = proto.socket_path;
+    for (dirs, argv[2..]) |dir, *arg| arg.* = dir;
     const envp = [_:null]?[*:0]const u8{};
     const err = linux.errno(linux.execve(proto.program_path, &argv, &envp));
     print(sys.log_warning ++ "dazzle: speech: cannot run {s} ({s})\n", .{ proto.program_path, @tagName(err) });

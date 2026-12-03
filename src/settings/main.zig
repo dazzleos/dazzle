@@ -145,10 +145,13 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
     var server_url: []const u8 = store.loadServerUrl(&server_url_buf, build_info.apps_url);
     var subscribed_keys = store.loadKeys();
     var apps: store.Store = .init(gpa, server_url);
-    // The keyboard's language pack is wanted (its keyboard was picked, or
-    // Install pressed): installed once the catalogue has it.
+    // The language's and keyboard's language packs are wanted (they were
+    // picked): installed once the catalogue has them.
     var want_pack = false;
     var asked_catalogue = false;
+    // Which of the language packs wanted have been seen to (installed,
+    // asked for, or not offered).
+    var packs_done: [2]bool = .{ false, false };
     apps.check_os = true;
     var installed: [64]bool = undefined;
     var updatable: [64]bool = undefined;
@@ -394,32 +397,42 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
                     chosen = l;
                     locale.current = l.language;
                     window.setTitle(locale.text("Settings"));
-                    if (l.keyboard.languagePack() != null) want_pack = true;
+                    if (l.languagePacks().len > 0) {
+                        want_pack = true;
+                        packs_done = .{ false, false };
+                    }
                 }
             } else print(sys.log_warning ++ "dazzle-settings: the system did not answer\n", .{});
             dirty = true;
         }
-        // The keyboard's language pack (its full input method), wanted:
-        // installed, once the catalogue (downloaded if need be) has it.
-        if (want_pack) if (chosen.keyboard.languagePack()) |code| {
-            var name_buf: [64]u8 = undefined;
-            const name = std.fmt.bufPrint(&name_buf, "dazzle-language-{s}", .{code}) catch "";
-            if (store.isPackInstalled(store.apps_dir, name)) {
-                want_pack = false;
-            } else if (apps.busy() == null) {
-                if (apps.languagePack(code)) |pack| {
-                    apps.install(pack.name);
-                    want_pack = false;
+        // The language's and keyboard's language packs (what is too big
+        // for every computer: Japanese's input method, every Chinese
+        // character, Russian's speech), wanted: installed one at a time,
+        // once the catalogue (downloaded if need be) has them.
+        if (want_pack and apps.busy() == null) pack: {
+            const packs = chosen.languagePacks();
+            for (packs.slice(), 0..) |code, i| {
+                if (packs_done[i]) continue;
+                var name_buf: [64]u8 = undefined;
+                const name = std.fmt.bufPrint(&name_buf, "dazzle-language-{s}", .{code}) catch "";
+                if (store.isPackInstalled(store.apps_dir, name)) {
+                    packs_done[i] = true;
+                } else if (apps.languagePack(code)) |entry| {
+                    apps.install(entry.name);
+                    packs_done[i] = true;
                     dirty = true;
+                    break :pack;
                 } else if (!asked_catalogue) {
                     apps.refresh(false);
                     asked_catalogue = true;
                     dirty = true;
+                    break :pack;
+                } else {
+                    packs_done[i] = true; // not offered
                 }
             }
-        } else {
             want_pack = false;
-        };
+        }
         // Video memory chosen: the system manager has the next start use
         // it, and says what that now is.
         if (actions.video_memory) |mib| {

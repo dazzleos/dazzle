@@ -101,16 +101,27 @@ pub const Host = struct {
         h.reader = .{};
         var font_buf: [256]u8 = undefined;
         var emoji_buf: [256]u8 = undefined;
-        var fallback_bufs: [dazzle_font.fallback_font_files.len][256]u8 = undefined;
-        var fallbacks: [dazzle_font.fallback_font_files.len][]const u8 = undefined;
-        for (&fallbacks, &fallback_bufs, dazzle_font.fallback_font_files) |*p, *b, file| p.* = sys.fontFile(b, file);
+        // Every Chinese character and kanji first, if a language pack has
+        // them; then the fonts every computer has.
+        var fallback_bufs: [dazzle_font.fallback_font_files.len + 1][256]u8 = undefined;
+        var fallbacks: [dazzle_font.fallback_font_files.len + 1][]const u8 = undefined;
+        var n_fallbacks: usize = 0;
+        for (dazzle_font.cjk_packs) |code| if (sys.packFile(&fallback_bufs[0], code, dazzle_font.cjk_pack_font_file)) |path| {
+            fallbacks[0] = path;
+            n_fallbacks = 1;
+            break;
+        };
+        for (dazzle_font.fallback_font_files) |file| {
+            fallbacks[n_fallbacks] = sys.fontFile(&fallback_bufs[n_fallbacks], file);
+            n_fallbacks += 1;
+        }
         h.app = try kete.App.init(gpa, io, environ, .{
             .app_id = options.app_id,
             .font_path = sys.fontFile(&font_buf, dazzle_font.default_font_file),
             .emoji_font_path = sys.fontFile(&emoji_buf, dazzle_font.emoji_font_file),
             // Chinese, Japanese, Arabic, India's and other scripts Fira
             // Sans lacks.
-            .fallback_font_paths = &fallbacks,
+            .fallback_font_paths = fallbacks[0..n_fallbacks],
             .display = h.display.display(),
             .on_last_window_closed = options.on_last_window_closed,
             .accessibility = h.reader.sink(),

@@ -186,10 +186,21 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
     // The shell's UI is kete's: its panels share the font (and its
     // glyphs) and the renderers; the big ones are drawn on the GPU.
     // Chinese, Japanese, Arabic, India's and other scripts Fira Sans lacks.
-    var fallback_bufs: [font.fallback_font_files.len][256]u8 = undefined;
-    var fallbacks: [font.fallback_font_files.len][]const u8 = undefined;
-    for (&fallbacks, &fallback_bufs, font.fallback_font_files) |*p, *b, name| p.* = sys.fontFile(b, name);
-    const kit = try kete_panel.Kit.create(gpa, io, ui_font_data, emoji, &fallbacks);
+    // Every Chinese character and kanji first, if a language pack has
+    // them; then the fonts every computer has.
+    var fallback_bufs: [font.fallback_font_files.len + 1][256]u8 = undefined;
+    var fallbacks: [font.fallback_font_files.len + 1][]const u8 = undefined;
+    var n_fallbacks: usize = 0;
+    for (font.cjk_packs) |code| if (sys.packFile(&fallback_bufs[0], code, font.cjk_pack_font_file)) |path| {
+        fallbacks[0] = path;
+        n_fallbacks = 1;
+        break;
+    };
+    for (font.fallback_font_files) |file| {
+        fallbacks[n_fallbacks] = sys.fontFile(&fallback_bufs[n_fallbacks], file);
+        n_fallbacks += 1;
+    }
+    const kit = try kete_panel.Kit.create(gpa, io, ui_font_data, emoji, fallbacks[0..n_fallbacks]);
     kit.useGpu(renderer.dev) catch |err| print(sys.log_warning ++ "dazzle-shell: the panels are drawn on the CPU: {s}\n", .{@errorName(err)});
     var dock = try dock_mod.Dock.init(kit, apps, renderer.width, renderer.height);
     // The quick settings, over the status box when it is clicked: the

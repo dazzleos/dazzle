@@ -144,6 +144,10 @@ fn appArchives(b: *std.Build, d: *std.Build, apps: []const App, opts: struct { l
         pack.addPrefixedFileArg("version=", version_file);
         pack.addPrefixedFileArg("NOTICE=", b.path(b.fmt("languages/{s}/NOTICE", .{lp.code})));
         for (lp.files) |f| pack.addPrefixedFileArg(b.fmt("{s}=", .{f}), languageFile(b, lp.code, f));
+        for (lp.fonts) |f| pack.addPrefixedFileArg(b.fmt("{s}=", .{f}), b.path(b.fmt("fonts/{s}", .{f})));
+        if (lp.speech.len > 0) if (b.lazyDependency("reo", .{})) |reo| for (lp.speech) |f| {
+            pack.addPrefixedFileArg(b.fmt("{s}=", .{f}), reo.path(b.fmt("data/{s}", .{f})));
+        };
         const compress = b.addSystemCommand(&.{ "xz", "-9", "--block-size=4MiB", "-c" });
         compress.step.dependOn(&xz.step);
         compress.addFileArg(tar);
@@ -155,16 +159,27 @@ fn appArchives(b: *std.Build, d: *std.Build, apps: []const App, opts: struct { l
 }
 
 /// A language pack: data for a language that is too big for every
-/// computer to have, fetched with the language (see store.zig). Its files
-/// are in languages/<code>/, compressed (<file>.xz), with NOTICE.
+/// computer to have, fetched with the language or its keyboard (see
+/// store.zig and `locale.Language.languagePack`). Its own files are in
+/// languages/<code>/, compressed (<file>.xz), with NOTICE; it can have
+/// fonts (from fonts/) and speech dictionaries (Reo's) too.
 const LanguagePack = struct {
     code: []const u8,
-    files: []const []const u8,
+    files: []const []const u8 = &.{},
+    fonts: []const []const u8 = &.{},
+    speech: []const []const u8 = &.{},
 };
 
+const cjk_pack_fonts = [_][]const u8{ dazzle_font.cjk_pack_font_file, "DroidSansFallback-LICENSE.txt" };
+
 const language_packs = [_]LanguagePack{
-    // Made by tools/gen_japanese.zig.
-    .{ .code = "ja", .files = &.{ "ja.dict", "ja.conn" } },
+    // Made by tools/gen_japanese.zig; and every kanji to show.
+    .{ .code = "ja", .files = &.{ "ja.dict", "ja.conn" }, .fonts = &cjk_pack_fonts },
+    // Every Chinese character to show (for pinyin's candidates, and any
+    // text), and Mandarin's speech.
+    .{ .code = "zh", .fonts = &cjk_pack_fonts, .speech = &.{"cmn_dict"} },
+    // Russian's speech dictionary (9 MB).
+    .{ .code = "ru", .speech = &.{"ru_dict"} },
 };
 
 /// A language pack's file, uncompressed.
@@ -180,6 +195,18 @@ const IconFont = struct {
     ttf: std.Build.LazyPath,
     codepoints: std.Build.LazyPath,
 };
+
+/// Droid Sans Fallback cut down to the Chinese and Japanese of Dazzle's
+/// own text (see tools/subset_font.zig).
+fn addCjkFont(b: *std.Build) std.Build.LazyPath {
+    const tool = hostTool(b, "subset_font");
+    tool.root_module.addImport("font", b.createModule(.{ .root_source_file = b.path("src/font/font.zig"), .target = b.graph.host }));
+    const run = b.addRunArtifact(tool);
+    run.addFileArg(b.path("fonts/" ++ dazzle_font.cjk_pack_font_file));
+    const ttf = run.addOutputFileArg(dazzle_font.cjk_font_file);
+    for ([_][]const u8{ "src/locale/chinese.zig", "src/locale/japanese.zig", "src/locale/locale.zig" }) |f| run.addFileArg(b.path(f));
+    return ttf;
+}
 
 fn addIconFont(b: *std.Build) IconFont {
     const tool = hostTool(b, "subset_icons");
@@ -1540,8 +1567,12 @@ pub fn build(b: *std.Build) void {
     run_mkinitramfs.addFileArg(b.path("fonts/OFL.txt"));
     run_mkinitramfs.addPrefixedFileArg("--file=os/fonts/TwemojiMozilla.ttf=", b.path("fonts/TwemojiMozilla.ttf"));
     run_mkinitramfs.addPrefixedFileArg("--file=os/fonts/TwemojiMozilla-LICENSE.txt=", b.path("fonts/TwemojiMozilla-LICENSE.txt"));
+    // (Chinese's and Japanese's, cut down to Dazzle's own text: the whole
+    // font comes with their language packs.)
+    const cjk_font = addCjkFont(b);
     for (dazzle_font.fallback_font_files ++ dazzle_font.fallback_licence_files) |name| {
-        run_mkinitramfs.addPrefixedFileArg(b.fmt("--file=os/fonts/{s}=", .{name}), b.path(b.fmt("fonts/{s}", .{name})));
+        const path = if (std.mem.eql(u8, name, dazzle_font.cjk_font_file)) cjk_font else b.path(b.fmt("fonts/{s}", .{name}));
+        run_mkinitramfs.addPrefixedFileArg(b.fmt("--file=os/fonts/{s}=", .{name}), path);
     }
     // The third-party software built into the system's programs, and its
     // licences (each app has its own: see below).
@@ -1552,7 +1583,8 @@ pub fn build(b: *std.Build) void {
         const service = reo.artifact("reo-speech");
         service.root_module.strip = true;
         run_mkinitramfs.addPrefixedArtifactArg("--program=os/speech/reo-speech=", service);
-        for ([_][]const u8{ "mi", "es", "fr", "de", "pt", "ar", "ja", "cmn", "hi", "mr", "bn", "te", "ta", "ur", "ru", "uk", "tr", "vi", "id", "it", "fa" }) |name|
+        // (Russian's and Mandarin's, big, come with their language packs.)
+        for ([_][]const u8{ "mi", "es", "fr", "de", "pt", "ar", "ja", "hi", "mr", "bn", "te", "ta", "ur", "uk", "tr", "vi", "id", "it", "fa" }) |name|
             run_mkinitramfs.addPrefixedFileArg(b.fmt("--file=os/speech/{s}_dict=", .{name}), reo.path(b.fmt("data/{s}_dict", .{name})));
     }
     // The Wi-Fi chips' firmware, for the kernel to load.

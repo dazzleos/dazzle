@@ -2,10 +2,11 @@
 //! (the shell shows no dock while it runs). It asks for the language, the
 //! keyboard, the computer's name, the network and the time zone, a page at
 //! a time (see view.zig), while init's system manager makes the SD card's
-//! free space a place for files (see sys.system). Then, if the keyboard
-//! chosen has a language pack (Japanese's dictionary) and the computer is
-//! on a network, it installs that (and if it cannot, says nothing: Settings
-//! offers it too); then it tells the manager to finish, which names the
+//! free space a place for files (see sys.system). Then, if the language or
+//! keyboard chosen has a language pack (Japanese's dictionary, every
+//! Chinese character, Russian's speech) and the computer is on a network,
+//! it installs them (and if it cannot, says nothing: Settings offers them
+//! too); then it tells the manager to finish, which names the
 //! computer and marks setup done, and ends. Apps are installed from
 //! Settings. It lives in /os/shell with the shell:
 //! it cannot be removed.
@@ -118,8 +119,9 @@ fn run(init: std.process.Init) !void {
     var report: ?proto.Report = null;
     var net_report: ?net.Report = null;
     var finish_sent = false;
-    // The keyboard chosen (for its language pack), and the pack's install.
-    var keyboard = start_locale.keyboard;
+    // The language and keyboard chosen (for their language packs), and the
+    // packs' install.
+    var chosen = start_locale;
     var pack: Pack = .{};
     // Since when the computer has been on a network without the time.
     var waiting_for_time_since: ?u64 = null;
@@ -153,7 +155,7 @@ fn run(init: std.process.Init) !void {
             locale.current = l.language;
             window.setTitle(locale.text("Setup"));
             host.display.setKeyboard(l.keyboard);
-            keyboard = l.keyboard;
+            chosen = l;
             worker.setLocale(l);
             host.redraw();
         }
@@ -189,9 +191,10 @@ fn run(init: std.process.Init) !void {
                 .failed => actions.without_storage,
                 .preparing, .unprepared => false,
             };
-            // The keyboard's language pack first, if it can be got.
+            // The language's and keyboard's language packs first, if they
+            // can be got.
             const on_net = if (net_report) |r| r.connection.state == .connected or r.ethernetConnected() else false;
-            if (can and pack.step(keyboard, storage == .ready and on_net, sys.nowNs())) host.redraw();
+            if (can and pack.step(chosen.languagePacks(), storage == .ready and on_net, sys.nowNs())) host.redraw();
             if (can and pack.stage == .done and !finish_sent) {
                 finish_sent = true;
                 worker.finish(h);
@@ -218,26 +221,28 @@ fn run(init: std.process.Init) !void {
     }
 }
 
-/// Installing the keyboard's language pack, as setup finishes: the
-/// catalogue got, then the pack from it. Not done (nothing said) if there
-/// is no pack, no network or card, it is not in the catalogue, anything
-/// fails, or it takes too long.
+/// Installing the language's and keyboard's language packs, as setup
+/// finishes: the catalogue got, then the packs from it. Not done (nothing
+/// said) if there are none, no network or card, one is not in the
+/// catalogue, anything fails, or it takes too long.
 const Pack = struct {
     stage: enum { start, catalogue, installing, done } = .start,
     apps: store.Store = undefined,
     url_buf: [store.max_url_len]u8 = undefined,
-    code: []const u8 = "",
+    /// The packs to get, and the one being got.
+    packs: locale.Settings.Packs = .{},
+    next: usize = 0,
     give_up_at: u64 = 0,
 
     /// How long it may take, in all.
     const patience_ns = 3 * 60 * std.time.ns_per_s;
 
     /// On with it; whether what is shown changed.
-    fn step(p: *Pack, keyboard: locale.Keyboard, can: bool, now: u64) bool {
+    fn step(p: *Pack, packs: locale.Settings.Packs, can: bool, now: u64) bool {
         switch (p.stage) {
             .start => {
-                p.code = keyboard.languagePack() orelse "";
-                if (p.code.len == 0 or !can) {
+                p.packs = packs;
+                if (packs.len == 0 or !can) {
                     p.stage = .done;
                     return true;
                 }
@@ -245,28 +250,31 @@ const Pack = struct {
                 p.apps.refresh(true);
                 p.give_up_at = now + patience_ns;
                 p.stage = .catalogue;
-                print("dazzle-setup: getting the {s} language pack\n", .{p.code});
+                print("dazzle-setup: getting the language packs\n", .{});
                 return true;
             },
             .catalogue, .installing => {
                 _ = p.apps.poll();
                 if (now >= p.give_up_at) {
-                    print(sys.log_warning ++ "dazzle-setup: the language pack took too long: going on without it\n", .{});
+                    print(sys.log_warning ++ "dazzle-setup: the language packs took too long: going on without them\n", .{});
                     p.stage = .done;
                     return true;
                 }
                 if (p.apps.busy() != null) return false;
-                if (p.stage == .installing) {
-                    p.stage = .done;
+                if (p.stage == .installing) p.next += 1;
+                // The next that is offered.
+                while (p.next < p.packs.len) : (p.next += 1) {
+                    const code = p.packs.slice()[p.next];
+                    const entry = p.apps.languagePack(code) orelse {
+                        print(sys.log_warning ++ "dazzle-setup: no {s} language pack to install ({s})\n", .{ code, p.apps.message() });
+                        continue;
+                    };
+                    print("dazzle-setup: installing the {s} language pack\n", .{code});
+                    p.apps.install(entry.name);
+                    p.stage = .installing;
                     return true;
                 }
-                const entry = p.apps.languagePack(p.code) orelse {
-                    print(sys.log_warning ++ "dazzle-setup: no {s} language pack to install ({s})\n", .{ p.code, p.apps.message() });
-                    p.stage = .done;
-                    return true;
-                };
-                p.apps.install(entry.name);
-                p.stage = .installing;
+                p.stage = .done;
                 return true;
             },
             .done => return false,
@@ -599,15 +607,16 @@ fn ask(request: []const u8) ?proto.Report {
 }
 
 test "no language pack got without one, or without the network or card" {
-    // A keyboard without one: done at once.
+    // A language and keyboard without one: done at once.
     var p: Pack = .{};
-    try std.testing.expect(p.step(.gb, true, 0));
+    try std.testing.expect(p.step((locale.Settings{ .language = .en_gb, .keyboard = .gb }).languagePacks(), true, 0));
     try std.testing.expect(p.stage == .done);
     // Japanese's, but not on a network (or no card): done too, nothing got.
     p = .{};
-    _ = p.step(.romaji, false, 0);
+    const japanese = (locale.Settings{ .language = .ja_jp, .keyboard = .romaji }).languagePacks();
+    _ = p.step(japanese, false, 0);
     try std.testing.expect(p.stage == .done);
-    try std.testing.expect(!p.step(.romaji, true, 0));
+    try std.testing.expect(!p.step(japanese, true, 0));
 }
 
 test {
