@@ -81,6 +81,15 @@ pub const KeyboardPicture = struct {
                     text(cx, shifted, u * 0.36, t.on_surface_variant),
                     text(cx, plain, u * 0.44, t.on_surface),
                 }) catch &.{} });
+            // What AltGr types, small in its corner (Māori's macrons, the
+            // UK's €), as keyboards print it.
+            if (k.altgr) |third| label = cx.make(kete.Overlay{ .children = cx.arena.dupe(kete.Widget, &.{
+                label,
+                cx.make(kete.Align{ .alignment = .bottom_right, .child = cx.make(kete.Padding{
+                    .padding = .{ .right = u * 0.08, .bottom = u * 0.02 },
+                    .child = text(cx, shown(third), u * 0.32, t.primary),
+                }) }),
+            }) catch &.{} });
         }
         const glow = if (slot.code != 0 and slot.code < self.light.len) std.math.clamp(self.light[slot.code], 0, 1) else 0;
         const base = if (found != null or slot.code == 57) t.surface_container_highest else t.surface_container;
