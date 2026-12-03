@@ -30,7 +30,7 @@ fn generate(comptime k: locale.Keyboard) []const u8 {
         const letter = key.capsLetter();
         if (key.altgr != null) altgr = true;
         symbols = symbols ++ if (key.altgr) |third|
-            std.fmt.comptimePrint("    key <{s}> {{ type = \"{s}\", [ {s}, {s}, {s}, {s} ] }};\n", .{ keyName(key.code), if (letter) "FOUR_LEVEL_ALPHABETIC" else "FOUR_LEVEL", keysym(key.plain), keysym(key.shifted), keysym(third), keysym(third) })
+            std.fmt.comptimePrint("    key <{s}> {{ type = \"{s}\", [ {s}, {s}, {s}, {s} ] }};\n", .{ keyName(key.code), if (letter) "FOUR_LEVEL_ALPHABETIC" else "FOUR_LEVEL", keysym(key.plain), keysym(key.shifted), keysym(third), keysym(key.altgr_shifted orelse third) })
         else if (letter)
             std.fmt.comptimePrint("    key <{s}> {{ type = \"ALPHABETIC\", [ {s}, {s} ] }};\n", .{ keyName(key.code), keysym(key.plain), keysym(key.shifted) })
         else

@@ -83,11 +83,11 @@ fn fold(s: []const u8, buf: []u8) []const u8 {
     while (it.nextCodepoint()) |c| {
         if (n == buf.len) break;
         const plain: u8 = switch (c) {
-            'á', 'à', 'â', 'ä', 'ã', 'Á', 'À', 'Â', 'Ä', 'Ã' => 'a',
-            'é', 'è', 'ê', 'ë', 'É', 'È', 'Ê', 'Ë' => 'e',
-            'í', 'ì', 'î', 'ï', 'Í', 'Ì', 'Î', 'Ï' => 'i',
-            'ó', 'ò', 'ô', 'ö', 'õ', 'Ó', 'Ò', 'Ô', 'Ö', 'Õ' => 'o',
-            'ú', 'ù', 'û', 'ü', 'Ú', 'Ù', 'Û', 'Ü' => 'u',
+            'á', 'à', 'â', 'ä', 'ã', 'ā', 'Á', 'À', 'Â', 'Ä', 'Ã', 'Ā' => 'a',
+            'é', 'è', 'ê', 'ë', 'ē', 'É', 'È', 'Ê', 'Ë', 'Ē' => 'e',
+            'í', 'ì', 'î', 'ï', 'ī', 'Í', 'Ì', 'Î', 'Ï', 'Ī' => 'i',
+            'ó', 'ò', 'ô', 'ö', 'õ', 'ō', 'Ó', 'Ò', 'Ô', 'Ö', 'Õ', 'Ō' => 'o',
+            'ú', 'ù', 'û', 'ü', 'ū', 'Ú', 'Ù', 'Û', 'Ü', 'Ū' => 'u',
             'ñ', 'Ñ' => 'n',
             'ç', 'Ç' => 'c',
             else => if (c < 0x80) std.ascii.toLower(@intCast(c)) else '?',
@@ -108,6 +108,10 @@ test "languages found by their names, in any case and without accents" {
     try testing.expect(matches(.es_mx, "es-mx"));
     try testing.expect(!matches(.en_gb, "espa"));
     try testing.expect(matches(.en_gb, "kingdom"));
+    // Māori, with or without its macrons.
+    try testing.expect(matches(.mi_nz, "maori"));
+    try testing.expect(matches(.mi_nz, "Māori"));
+    try testing.expect(matches(.mi_nz, "te reo"));
     try testing.expect(matches(.en_gb, ""));
     try testing.expect(matches(.es_pe, "peru"));
 }
