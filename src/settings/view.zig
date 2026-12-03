@@ -654,9 +654,12 @@ test "everything is shown, and fits from the smallest window to the biggest" {
 
 test "no page needs the window wider than the least it can be" {
     var f = try kete.font.Font.init(@embedFile("FiraSans-Regular.ttf"));
-    // Arabic in its font, as on the device.
-    const arabic = try kete.font.Font.init(@embedFile("NotoSansArabic-Regular.ttf"));
-    f.fallback = &arabic;
+    // Arabic and India's scripts in their fonts, as on the device.
+    const names = @import("font").fallback_font_files[1..];
+    var fallbacks: [names.len]kete.font.Font = undefined;
+    inline for (&fallbacks, names) |*fb, name| fb.* = try kete.font.Font.init(@embedFile(name));
+    for (fallbacks[0 .. fallbacks.len - 1], fallbacks[1..]) |*fb, *after| fb.fallback = after;
+    f.fallback = &fallbacks[0];
     const u = try kete.ui.WindowUi.create(testing.allocator, testing.io, &f);
     defer u.destroy();
     const d = sample();
@@ -664,7 +667,7 @@ test "no page needs the window wider than the least it can be" {
     var n: u64 = 0;
     // In English, and in Spanish (longer).
     defer locale.current = .en_gb;
-    for ([_]locale.Language{ .en_gb, .es_es, .es_mx, .zh_cn, .fr_fr, .de_de, .pt_br, .pt_pt, .ja_jp, .ar_eg }) |lang| for (std.enums.values(Page)) |pg| {
+    for ([_]locale.Language{ .en_gb, .es_es, .es_mx, .zh_cn, .fr_fr, .de_de, .pt_br, .pt_pt, .ja_jp, .ar_eg, .hi_in, .mr_in, .bn_bd, .te_in, .ta_in, .ur_pk }) |lang| for (std.enums.values(Page)) |pg| {
         locale.current = lang;
         n += 1;
         u.frame(1000, 680, n, Settings{ .commit = "574d538", .system = &d.sys, .usage = d.usage, .network = &d.net, .manager = &wifi, .apps = sample_apps });

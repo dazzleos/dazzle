@@ -185,10 +185,11 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
     took.step(.apps);
     // The shell's UI is kete's: its panels share the font (and its
     // glyphs) and the renderers; the big ones are drawn on the GPU.
-    // Chinese, Japanese, Arabic, and other scripts Fira Sans lacks.
-    var cjk_buf: [256]u8 = undefined;
-    var arabic_buf: [256]u8 = undefined;
-    const kit = try kete_panel.Kit.create(gpa, io, ui_font_data, emoji, &.{ sys.fontFile(&cjk_buf, font.cjk_font_file), sys.fontFile(&arabic_buf, font.arabic_font_file) });
+    // Chinese, Japanese, Arabic, India's and other scripts Fira Sans lacks.
+    var fallback_bufs: [font.fallback_font_files.len][256]u8 = undefined;
+    var fallbacks: [font.fallback_font_files.len][]const u8 = undefined;
+    for (&fallbacks, &fallback_bufs, font.fallback_font_files) |*p, *b, name| p.* = sys.fontFile(b, name);
+    const kit = try kete_panel.Kit.create(gpa, io, ui_font_data, emoji, &fallbacks);
     kit.useGpu(renderer.dev) catch |err| print(sys.log_warning ++ "dazzle-shell: the panels are drawn on the CPU: {s}\n", .{@errorName(err)});
     var dock = try dock_mod.Dock.init(kit, apps, renderer.width, renderer.height);
     // The quick settings, over the status box when it is clicked: the

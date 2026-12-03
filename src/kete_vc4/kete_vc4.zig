@@ -101,14 +101,16 @@ pub const Host = struct {
         h.reader = .{};
         var font_buf: [256]u8 = undefined;
         var emoji_buf: [256]u8 = undefined;
-        var cjk_buf: [256]u8 = undefined;
-        var arabic_buf: [256]u8 = undefined;
+        var fallback_bufs: [dazzle_font.fallback_font_files.len][256]u8 = undefined;
+        var fallbacks: [dazzle_font.fallback_font_files.len][]const u8 = undefined;
+        for (&fallbacks, &fallback_bufs, dazzle_font.fallback_font_files) |*p, *b, file| p.* = sys.fontFile(b, file);
         h.app = try kete.App.init(gpa, io, environ, .{
             .app_id = options.app_id,
             .font_path = sys.fontFile(&font_buf, dazzle_font.default_font_file),
             .emoji_font_path = sys.fontFile(&emoji_buf, dazzle_font.emoji_font_file),
-            // Chinese, Japanese, Arabic, and other scripts Fira Sans lacks.
-            .fallback_font_paths = &.{ sys.fontFile(&cjk_buf, dazzle_font.cjk_font_file), sys.fontFile(&arabic_buf, dazzle_font.arabic_font_file) },
+            // Chinese, Japanese, Arabic, India's and other scripts Fira
+            // Sans lacks.
+            .fallback_font_paths = &fallbacks,
             .display = h.display.display(),
             .on_last_window_closed = options.on_last_window_closed,
             .accessibility = h.reader.sink(),

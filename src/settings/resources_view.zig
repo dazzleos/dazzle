@@ -194,7 +194,8 @@ fn gpuMemoryRow(self: *const Settings, b: Builder, page_state: *State) kete.Widg
     }
     return cx.make(kete.Row{ .cross_axis_alignment = .start, .spacing = 12, .children = &.{
         cx.make(kete.SizedBox{ .width = 150, .child = cx.make(kete.Row{ .cross_axis_alignment = .center, .spacing = 4, .children = &.{
-            cx.make(kete.Text{ .text = locale.text("GPU memory"), .style = .{ .size = 18, .color = t.on_surface_variant }, .wrap = false }),
+            // Wrapped if long (as Tamil's is), beside its menu.
+            cx.make(kete.Expanded{ .child = cx.make(kete.Text{ .text = locale.text("GPU memory"), .style = .{ .size = 18, .color = t.on_surface_variant } }) }),
             cx.make(VideoMemoryMenu{ .chosen = vm.next, .ram_mib = ram_mib, .actions = if (vm.next != null) self.actions else null, .page_state = page_state }),
         } }) }),
         cx.make(kete.Expanded{ .child = cx.make(kete.Column{ .cross_axis_alignment = .stretch, .fill = false, .spacing = 6, .children = col.items }) }),

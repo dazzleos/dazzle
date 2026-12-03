@@ -2,6 +2,7 @@ const std = @import("std");
 /// The icons apps can have in the dock (see `addApp`).
 pub const Icon = @import("src/icons/names.zig").Icon;
 const builtin_backgrounds = @import("src/appearance/backgrounds.zig");
+const dazzle_font = @import("src/font/font.zig");
 const kete_build = @import("kete");
 
 const Modules = struct {
@@ -1539,10 +1540,9 @@ pub fn build(b: *std.Build) void {
     run_mkinitramfs.addFileArg(b.path("fonts/OFL.txt"));
     run_mkinitramfs.addPrefixedFileArg("--file=os/fonts/TwemojiMozilla.ttf=", b.path("fonts/TwemojiMozilla.ttf"));
     run_mkinitramfs.addPrefixedFileArg("--file=os/fonts/TwemojiMozilla-LICENSE.txt=", b.path("fonts/TwemojiMozilla-LICENSE.txt"));
-    run_mkinitramfs.addPrefixedFileArg("--file=os/fonts/DroidSansFallbackFull.ttf=", b.path("fonts/DroidSansFallbackFull.ttf"));
-    run_mkinitramfs.addPrefixedFileArg("--file=os/fonts/DroidSansFallback-LICENSE.txt=", b.path("fonts/DroidSansFallback-LICENSE.txt"));
-    run_mkinitramfs.addPrefixedFileArg("--file=os/fonts/NotoSansArabic-Regular.ttf=", b.path("fonts/NotoSansArabic-Regular.ttf"));
-    run_mkinitramfs.addPrefixedFileArg("--file=os/fonts/NotoSansArabic-LICENSE.txt=", b.path("fonts/NotoSansArabic-LICENSE.txt"));
+    for (dazzle_font.fallback_font_files ++ dazzle_font.fallback_licence_files) |name| {
+        run_mkinitramfs.addPrefixedFileArg(b.fmt("--file=os/fonts/{s}=", .{name}), b.path(b.fmt("fonts/{s}", .{name})));
+    }
     // The third-party software built into the system's programs, and its
     // licences (each app has its own: see below).
     addNotices(b, run_mkinitramfs, "os/NOTICES", "Dazzle's system programs", &.{ "MaterialIcons", "Reo" });
@@ -1552,7 +1552,7 @@ pub fn build(b: *std.Build) void {
         const service = reo.artifact("reo-speech");
         service.root_module.strip = true;
         run_mkinitramfs.addPrefixedArtifactArg("--program=os/speech/reo-speech=", service);
-        for ([_][]const u8{ "mi", "es", "fr", "de", "pt", "ar", "ja", "cmn" }) |name|
+        for ([_][]const u8{ "mi", "es", "fr", "de", "pt", "ar", "ja", "cmn", "hi", "mr", "bn", "te", "ta", "ur" }) |name|
             run_mkinitramfs.addPrefixedFileArg(b.fmt("--file=os/speech/{s}_dict=", .{name}), reo.path(b.fmt("data/{s}_dict", .{name})));
     }
     // The Wi-Fi chips' firmware, for the kernel to load.
@@ -1638,8 +1638,11 @@ pub fn build(b: *std.Build) void {
     _ = addKete(b, host_shell, host, b.graph.host, test_optimize, "src/shell");
     const host_settings = addProgramModule(b, "src/settings/main.zig", b.graph.host, test_optimize, host, shaders, false);
     host_settings.addAnonymousImport("FiraSans-Regular.ttf", .{ .root_source_file = b.path("fonts/FiraSans-Regular.ttf") });
-    // Arabic is laid out in its own font, as on the device.
-    host_settings.addAnonymousImport("NotoSansArabic-Regular.ttf", .{ .root_source_file = b.path("fonts/NotoSansArabic-Regular.ttf") });
+    // Arabic and India's scripts are laid out in their own fonts, as on the
+    // device.
+    for (dazzle_font.fallback_font_files[1..]) |name| {
+        host_settings.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("fonts/{s}", .{name})) });
+    }
     _ = addKete(b, host_settings, host, b.graph.host, test_optimize, "src/settings");
     addBackgroundThumbnails(b, host_settings);
     const host_setup = addProgramModule(b, "src/setup/main.zig", b.graph.host, test_optimize, host, shaders, false);

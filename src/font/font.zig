@@ -38,12 +38,27 @@ pub const default_font_file = "FiraSans-Regular.ttf";
 /// The system colour emoji font in /os/fonts.
 pub const emoji_font_file = "TwemojiMozilla.ttf";
 
-/// The font in /os/fonts for Chinese characters (and other scripts Fira
-/// Sans lacks), which text falls back to after the emoji font.
-pub const cjk_font_file = "DroidSansFallbackFull.ttf";
+/// The fonts in /os/fonts that text falls back to after the emoji font,
+/// in order, for scripts Fira Sans lacks: Chinese and Japanese (and
+/// others), Arabic, and India's.
+pub const fallback_font_files = [_][]const u8{
+    "DroidSansFallbackFull.ttf",
+    "NotoSansArabic-Regular.ttf",
+    "NotoSansDevanagari-Regular.ttf",
+    "NotoSansBengali-Regular.ttf",
+    "NotoSansTelugu-Regular.ttf",
+    "NotoSansTamil-Regular.ttf",
+};
 
-/// The font in /os/fonts for Arabic, which text falls back to after that.
-pub const arabic_font_file = "NotoSansArabic-Regular.ttf";
+/// The fallback fonts' licences, beside them.
+pub const fallback_licence_files = [_][]const u8{
+    "DroidSansFallback-LICENSE.txt",
+    "NotoSansArabic-LICENSE.txt",
+    "NotoSansDevanagari-LICENSE.txt",
+    "NotoSansBengali-LICENSE.txt",
+    "NotoSansTelugu-LICENSE.txt",
+    "NotoSansTamil-LICENSE.txt",
+};
 
 test {
     _ = opentype;
