@@ -142,7 +142,7 @@ pub const ukrainian = [_][2][]const u8{
     .{ "Board", "Плата" },
     .{ "Software", "Програми" },
     .{ "Resources", "Ресурси" },
-    .{ "Debug", "Налагодження" },
+    .{ "Debug", "Діагностика" },
     .{ "Address", "Адреса" },
     .{ "Address/prefix", "Адреса/префікс" },
     .{ "Gateway", "Шлюз" },

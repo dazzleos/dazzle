@@ -141,7 +141,7 @@ pub const turkish = [_][2][]const u8{
     .{ "Board", "Kart" },
     .{ "Software", "Yazılım" },
     .{ "Resources", "Kaynaklar" },
-    .{ "Debug", "Hata ayıklama" },
+    .{ "Debug", "Ayıklama" },
     .{ "Address", "Adres" },
     .{ "Address/prefix", "Adres/önek" },
     .{ "Gateway", "Ağ geçidi" },
