@@ -507,6 +507,9 @@ pub const PcmOutput = struct {
         var encoded_buf: [1024 * 8]u8 = undefined;
         const max_chunk = @min(frames.len, 1024);
         const chunk = frames[0..max_chunk];
+        // HDMI's frames are numbered in blocks of 192: those the card does
+        // not take are encoded again next time, numbered as they were.
+        const block_start = p.iec958_frame;
         const byte_len = encodeFrames(
             p.format,
             p.channels,
@@ -525,21 +528,23 @@ pub const PcmOutput = struct {
             .frames = count,
         };
         const rc = linux.ioctl(p.fd, SNDRV_PCM_IOCTL_WRITEI_FRAMES, @intFromPtr(&xfer));
-        switch (linux.errno(rc)) {
-            .SUCCESS => return @intCast(@max(xfer.result, 0)),
-            .AGAIN => return 0,
-            .PIPE, .STRPIPE => {
+        const taken: usize = switch (linux.errno(rc)) {
+            .SUCCESS => @intCast(@max(xfer.result, 0)),
+            .AGAIN => 0,
+            .PIPE, .STRPIPE => blk: {
                 // Underrun or suspend: prepare and retry once.
                 p.underruns += 1;
                 _ = linux.ioctl(p.fd, SNDRV_PCM_IOCTL_PREPARE, 0);
                 xfer.result = 0;
                 if (linux.errno(linux.ioctl(p.fd, SNDRV_PCM_IOCTL_WRITEI_FRAMES, @intFromPtr(&xfer))) == .SUCCESS) {
-                    return @intCast(@max(xfer.result, 0));
+                    break :blk @intCast(@max(xfer.result, 0));
                 }
-                return 0;
+                break :blk 0;
             },
-            else => return 0,
-        }
+            else => 0,
+        };
+        p.iec958_frame = @intCast((@as(usize, block_start) + taken) % 192);
+        return taken;
     }
 };
 
