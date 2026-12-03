@@ -38,7 +38,9 @@ pub fn voiceFor(code: []const u8) ?[]const u8 {
         .{ "mi", "mi" },       .{ "pt-BR", "pt_br" }, .{ "pt", "pt_pt" },    .{ "es", "es" },
         .{ "fr", "fr" },       .{ "de", "de" },       .{ "ar", "ar" },       .{ "ja", "ja" },
         .{ "zh", "cmn" },      .{ "hi", "hi" },       .{ "mr", "mr" },       .{ "bn", "bn" },
-        .{ "te", "te" },       .{ "ta", "ta" },       .{ "ur", "ur" },
+        .{ "te", "te" },       .{ "ta", "ta" },       .{ "ur", "ur" },       .{ "ru", "ru" },
+        .{ "uk", "uk" },       .{ "tr", "tr" },       .{ "vi", "vi" },       .{ "id", "id" },
+        .{ "it", "it" },       .{ "fa", "fa" },
     };
     for (voices) |v| {
         const prefix, const voice = v;

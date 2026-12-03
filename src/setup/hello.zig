@@ -112,10 +112,12 @@ pub const State = struct {
         var k: usize = 0;
         for (rows[0..n_rows], 0..) |count, row| {
             for (0..count) |i| {
-                const across = (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(count));
-                const down = (@as(f32, @floatFromInt(row)) + 0.5) / @as(f32, @floatFromInt(n_rows));
-                // Within the middle of the screen, a little off.
-                spots[k] = .{ 0.12 + 0.76 * across + (r.float(f32) - 0.5) * 0.03, 0.12 + 0.76 * down + (r.float(f32) - 0.5) * 0.03 };
+                // Within the middle of the screen, each a little off its
+                // place (by up to a sixth of the space between them).
+                const step: [2]f32 = .{ 0.84 / @as(f32, @floatFromInt(count)), 0.84 / @as(f32, @floatFromInt(n_rows)) };
+                const across = (@as(f32, @floatFromInt(i)) + 0.5) * step[0];
+                const down = (@as(f32, @floatFromInt(row)) + 0.5) * step[1];
+                spots[k] = .{ 0.08 + across + (r.float(f32) - 0.5) * step[0] / 6, 0.08 + down + (r.float(f32) - 0.5) * step[1] / 6 };
                 k += 1;
             }
         }

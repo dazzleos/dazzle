@@ -56,6 +56,20 @@ pub const Language = enum {
     ta_in,
     /// Urdu (اردو), as Pakistan writes it.
     ur_pk,
+    /// Russian (Русский).
+    ru_ru,
+    /// Ukrainian (Українська).
+    uk_ua,
+    /// Turkish (Türkçe).
+    tr_tr,
+    /// Vietnamese (Tiếng Việt).
+    vi_vn,
+    /// Indonesian (Bahasa Indonesia).
+    id_id,
+    /// Italian (Italiano).
+    it_it,
+    /// Persian (فارسی), as Iran writes it.
+    fa_ir,
 
     /// Its code, as BCP 47 writes it: "en-GB".
     pub fn code(l: Language) []const u8 {
@@ -90,6 +104,13 @@ pub const Language = enum {
             .te_in => "te-IN",
             .ta_in => "ta-IN",
             .ur_pk => "ur-PK",
+            .ru_ru => "ru-RU",
+            .uk_ua => "uk-UA",
+            .tr_tr => "tr-TR",
+            .vi_vn => "vi-VN",
+            .id_id => "id-ID",
+            .it_it => "it-IT",
+            .fa_ir => "fa-IR",
         };
     }
 
@@ -113,12 +134,22 @@ pub const Language = enum {
             .te_in => .telugu,
             .ta_in => .tamil,
             .ur_pk => .urdu,
+            .ru_ru => .russian,
+            .uk_ua => .ukrainian,
+            .tr_tr => .turkish,
+            .vi_vn => .vietnamese,
+            .id_id => .indonesian,
+            .it_it => .italian,
+            .fa_ir => .persian,
         };
     }
 
     /// Written right to left (and its interface laid out so).
     pub fn rightToLeft(l: Language) bool {
-        return l.family() == .arabic or l.family() == .urdu;
+        return switch (l.family()) {
+            .arabic, .urdu, .persian => true,
+            else => false,
+        };
     }
 
     /// Spanish (of any country).
@@ -164,6 +195,13 @@ pub const Language = enum {
             .te_in => "తెలుగు",
             .ta_in => "தமிழ்",
             .ur_pk => "اردو",
+            .ru_ru => "Русский",
+            .uk_ua => "Українська",
+            .tr_tr => "Türkçe",
+            .vi_vn => "Tiếng Việt",
+            .id_id => "Bahasa Indonesia",
+            .it_it => "Italiano",
+            .fa_ir => "فارسی",
         };
     }
 
@@ -186,13 +224,21 @@ pub const Language = enum {
             .telugu => "నమస్కారం",
             .tamil => "வணக்கம்",
             .urdu => "السلام علیکم",
+            .russian => "Привет",
+            .ukrainian => "Привіт",
+            .turkish => "Merhaba",
+            .vietnamese => "Xin chào",
+            .indonesian => "Halo",
+            .italian => "Ciao",
+            .persian => "سلام",
         };
     }
 
     /// Every language, the most spoken first: languages by how many speak
     /// them (English, Chinese, Hindi, Spanish, Arabic, French, Bengali,
-    /// Portuguese, Urdu, German, Japanese, Marathi, Telugu, Tamil), and
-    /// each one's places by how many speak it there.
+    /// Portuguese, Russian, Indonesian, Urdu, German, Japanese, Marathi,
+    /// Telugu, Turkish, Vietnamese, Tamil, Persian, Italian, Ukrainian),
+    /// and each one's places by how many speak it there.
     pub const by_speakers = [_]Language{
         .en_us, .en_gb, .en_ca, .en_au, .en_nz,
         .zh_cn,
@@ -202,12 +248,19 @@ pub const Language = enum {
         .fr_fr, .fr_ca,
         .bn_bd, .bn_in,
         .pt_br, .pt_pt,
+        .ru_ru,
+        .id_id,
         .ur_pk,
         .de_de,
         .ja_jp,
         .mr_in,
         .te_in,
+        .tr_tr,
+        .vi_vn,
         .ta_in,
+        .fa_ir,
+        .it_it,
+        .uk_ua,
         .mi_nz,
         .sm_ws,
         .to_to,
@@ -241,6 +294,13 @@ pub const Language = enum {
             .te_in => "Telugu",
             .ta_in => "Tamil",
             .ur_pk => "Urdu",
+            .ru_ru => "Russian",
+            .uk_ua => "Ukrainian",
+            .tr_tr => "Turkish",
+            .vi_vn => "Vietnamese",
+            .id_id => "Indonesian",
+            .it_it => "Italian",
+            .fa_ir => "Persian",
             else => l.name(),
         };
     }
@@ -275,6 +335,13 @@ pub const Language = enum {
             .hi_in, .mr_in, .bn_in, .te_in, .ta_in => "Asia/Kolkata",
             .bn_bd => "Asia/Dhaka",
             .ur_pk => "Asia/Karachi",
+            .ru_ru => "Europe/Moscow",
+            .uk_ua => "Europe/Kyiv",
+            .tr_tr => "Europe/Istanbul",
+            .vi_vn => "Asia/Ho_Chi_Minh",
+            .id_id => "Asia/Jakarta",
+            .it_it => "Europe/Rome",
+            .fa_ir => "Asia/Tehran",
         }) orelse .utc;
     }
 
@@ -304,6 +371,13 @@ pub const Language = enum {
             .te_in => &.{ .te, .us },
             .ta_in => &.{ .ta, .us },
             .ur_pk => &.{ .ur, .us },
+            .ru_ru => &.{ .ru, .us },
+            .uk_ua => &.{ .ua, .ru, .us },
+            .tr_tr => &.{ .tr, .us },
+            .vi_vn => &.{ .vn, .us },
+            .id_id => &.{ .us, .gb },
+            .it_it => &.{ .it, .us },
+            .fa_ir => &.{ .ir, .us },
         };
     }
 
@@ -327,6 +401,12 @@ pub const Language = enum {
             .te_in => .te,
             .ta_in => .ta,
             .ur_pk => .ur,
+            .ru_ru => .ru,
+            .uk_ua => .ua,
+            .tr_tr => .tr,
+            .vi_vn => .vn,
+            .it_it => .it,
+            .fa_ir => .ir,
             // Canada's French keyboard is QWERTY: the US one, to start.
             else => .us,
         };
@@ -351,6 +431,7 @@ pub const Language = enum {
             .en_us, .en_ca => .@"12_hour_upper",
             .en_au, .en_nz, .mi_nz, .sm_ws, .to_to, .hi_in => .@"12_hour_lower",
             .mr_in, .bn_bd, .bn_in, .te_in, .ta_in, .ur_pk => .@"12_hour_upper",
+            .ru_ru, .uk_ua, .tr_tr, .vi_vn, .id_id, .it_it, .fa_ir => .@"24_hour",
             .es_mx, .es_co, .es_pe, .es_us => .@"12_hour_spanish",
             .ar_eg => .@"12_hour_arabic",
         };
@@ -404,6 +485,19 @@ pub const Keyboard = enum {
     ta,
     /// Urdu's: the phonetic layout (XKB's "pk"), with Western digits.
     ur,
+    /// Russian's: ЙЦУКЕН (XKB's "ru").
+    ru,
+    /// Ukrainian's (XKB's "ua"): ЙЦУКЕН with і, ї, є and ґ.
+    ua,
+    /// Turkish Q (XKB's "tr"): ı and İ, ğ, ü, ş, ö and ç.
+    tr,
+    /// Vietnamese (XKB's "vn"): ă â ê ô đ on the digits (AltGr, the
+    /// digits), ư and ơ, and the tones as dead keys before the vowel.
+    vn,
+    /// Italian (XKB's "it"): è é ò à ù ì and ç.
+    it,
+    /// Persian (XKB's "ir"), with Western digits (AltGr, Persian's).
+    ir,
 
     pub fn name(k: Keyboard) []const u8 {
         return switch (k) {
@@ -426,6 +520,12 @@ pub const Keyboard = enum {
             .te => "తెలుగు (ఇన్‌స్క్రిప్ట్)",
             .ta => "தமிழ் (இன்ஸ்கிரிப்ட்)",
             .ur => "اردو (صوتی)",
+            .ru => "Русская",
+            .ua => "Українська",
+            .tr => "Türkçe Q",
+            .vn => "Tiếng Việt",
+            .it => "Italiano",
+            .ir => "فارسی",
         };
     }
 
@@ -434,8 +534,8 @@ pub const Keyboard = enum {
     /// rather than ANSI's (as the US's).
     pub fn iso(k: Keyboard) bool {
         return switch (k) {
-            .gb, .es, .latam, .fr, .de, .br, .pt => true,
-            .us, .pinyin, .romaji, .ar, .mi, .sm, .to, .deva, .bn, .te, .ta, .ur => false,
+            .gb, .es, .latam, .fr, .de, .br, .pt, .tr, .it => true,
+            .us, .pinyin, .romaji, .ar, .mi, .sm, .to, .deva, .bn, .te, .ta, .ur, .ru, .ua, .vn, .ir => false,
         };
     }
 
@@ -478,6 +578,12 @@ pub const Keyboard = enum {
             .te => &telu_keys,
             .ta => &taml_keys,
             .ur => &ur_keys,
+            .ru => &ru_keys,
+            .ua => &ua_keys,
+            .tr => &tr_keys,
+            .vn => &vn_keys,
+            .it => &it_keys,
+            .ir => &ir_keys,
         };
     }
 
@@ -528,11 +634,10 @@ pub const Key = struct {
     /// Whether Caps Lock types it as with Shift: a letter, its capital with
     /// Shift (not ç on a French keyboard, which types 9).
     pub fn capsLetter(k: Key) bool {
-        if (k.plain >= 'a' and k.plain <= 'z') return k.shifted == k.plain - 32;
-        return switch (k.plain) {
-            'ñ', 'ç', 'ü', 'ö', 'ä' => k.shifted == k.plain - 32,
-            else => false,
-        };
+        // Turkish's i and ı: İ and I
+        if (k.plain == 'i' and k.shifted == 'İ') return true;
+        if (k.plain == 'ı' and k.shifted == 'I') return true;
+        return k.shifted != k.plain and capital(k.plain) == k.shifted;
     }
 };
 
@@ -543,6 +648,22 @@ fn row(comptime first: u8, comptime plain: []const u8, comptime shifted: []const
     var out: [p.len]Key = undefined;
     for (&out, p, s, 0..) |*k, pc, sc, i| k.* = .{ .code = first + i, .plain = pc, .shifted = sc };
     return out;
+}
+
+/// The capital of a small letter (Latin, Vietnamese's, Cyrillic), or the
+/// letter itself.
+pub fn capital(c: u21) u21 {
+    return switch (c) {
+        'a'...'z', 0xe0...0xf6, 0xf8...0xfe, 0x430...0x44f => c - 32,
+        0x450...0x45f => c - 80, // ё і ї є ...
+        0xff => 0x178,
+        // Latin Extended-A's pairs: capital, then small
+        0x101...0x137, 0x14b...0x177 => if (c % 2 == 1) c - 1 else c,
+        0x13a...0x148, 0x17a...0x17e => if (c % 2 == 0) c - 1 else c,
+        0x1a1, 0x1b0, 0x491 => c - 1, // ơ ư ґ
+        0x1ea1...0x1ef9 => if (c % 2 == 1) c - 1 else c, // Vietnamese's
+        else => c,
+    };
 }
 
 /// `chars`'s characters (it is UTF-8).
@@ -876,6 +997,148 @@ const ur_keys = [_]Key{
     .{ .code = 57, .plain = ' ', .shifted = ' ' },
 };
 
+/// The Russian keyboard (ЙЦУКЕН).
+const ru_keys = blk: {
+    @setEvalBranchQuota(10_000);
+    break :blk row(2, "1234567890-=", "!\"№;%:?*()_+") ++
+        row(16, "йцукенгшщзхъ", "ЙЦУКЕНГШЩЗХЪ") ++
+        row(30, "фывапролджэё", "ФЫВАПРОЛДЖЭЁ") ++
+        [_]Key{.{ .code = 43, .plain = '\\', .shifted = '/' }} ++
+        row(44, "ячсмитьбю.", "ЯЧСМИТЬБЮ,") ++
+        [_]Key{
+            .{ .code = 57, .plain = ' ', .shifted = ' ' },
+            .{ .code = 86, .plain = '\\', .shifted = '/' },
+        };
+};
+
+/// The Ukrainian keyboard: Russian's with і for ы, ї for ъ, є for э, ґ
+/// beside Enter and the apostrophe for ё; AltGr and г, ґ too.
+const ua_keys = blk: {
+    @setEvalBranchQuota(10_000);
+    var keys = row(2, "1234567890-=", "!\"№;%:?*()_+") ++
+        row(16, "йцукенгшщзхї", "ЙЦУКЕНГШЩЗХЇ") ++
+        row(30, "фівапролджє'", "ФІВАПРОЛДЖЄʼ") ++
+        [_]Key{.{ .code = 43, .plain = 'ґ', .shifted = 'Ґ', .altgr = '\\', .altgr_shifted = '|' }} ++
+        row(44, "ячсмитьбю.", "ЯЧСМИТЬБЮ,") ++
+        [_]Key{
+            .{ .code = 57, .plain = ' ', .shifted = ' ' },
+            .{ .code = 86, .plain = '\\', .shifted = '/' },
+        };
+    for (&keys) |*k| if (k.code == 22) {
+        k.altgr = 'ґ';
+        k.altgr_shifted = 'Ґ';
+    };
+    break :blk keys;
+};
+
+/// Turkish Q: ı and İ (its i's capital), ğ ü ş ö ç, and on AltGr @ € and
+/// the brackets.
+const tr_keys = blk: {
+    @setEvalBranchQuota(10_000);
+    var keys = row(2, "1234567890*-", "!'^+%&/()=?_") ++
+        row(16, "qwertyuıopğü", "QWERTYUIOPĞÜ") ++
+        row(30, "asdfghjklşi\"", "ASDFGHJKLŞİé") ++
+        [_]Key{.{ .code = 43, .plain = ',', .shifted = ';' }} ++
+        row(44, "zxcvbnmöç.", "ZXCVBNMÖÇ:") ++
+        [_]Key{
+            .{ .code = 57, .plain = ' ', .shifted = ' ' },
+            .{ .code = 86, .plain = '<', .shifted = '>' },
+        };
+    for (&keys) |*k| k.altgr = switch (k.code) {
+        16 => '@',
+        18 => '€',
+        3 => '£',
+        4 => '#',
+        5 => '$',
+        8 => '{',
+        9 => '[',
+        10 => ']',
+        11 => '}',
+        12 => '\\',
+        13 => '|',
+        26 => '¨',
+        27 => '~',
+        39 => '´',
+        else => null,
+    };
+    break :blk keys;
+};
+
+/// Vietnamese: ă â ê ô and đ on the digits' keys (AltGr, the digits), the
+/// tones (huyền, hỏi, ngã, sắc, nặng) as dead keys on 5 to 9, ư and ơ
+/// after P.
+const vn_keys = blk: {
+    @setEvalBranchQuota(10_000);
+    var keys = us_keys;
+    for (&keys) |*k| {
+        const vn: ?[2]u21 = switch (k.code) {
+            2 => .{ 'ă', 'Ă' },
+            3 => .{ 'â', 'Â' },
+            4 => .{ 'ê', 'Ê' },
+            5 => .{ 'ô', 'Ô' },
+            6 => .{ dead_grave, '%' },
+            7 => .{ dead_hook, '^' },
+            8 => .{ dead_tilde, '&' },
+            9 => .{ dead_acute, '*' },
+            10 => .{ dead_belowdot, '(' },
+            11 => .{ 'đ', 'Đ' },
+            13 => .{ '₫', '+' },
+            26 => .{ 'ư', 'Ư' },
+            27 => .{ 'ơ', 'Ơ' },
+            else => null,
+        };
+        if (vn) |v| {
+            // the digits on AltGr
+            if (k.code >= 2 and k.code <= 11) k.altgr = k.plain;
+            k.plain = v[0];
+            k.shifted = v[1];
+        }
+    }
+    break :blk keys;
+};
+
+/// Italian: è é ò ç à ° ù § ì, and on AltGr [ ] @ # and €.
+const it_keys = blk: {
+    @setEvalBranchQuota(10_000);
+    var keys = row(2, "1234567890'ì", "!\"£$%&/()=?^") ++
+        row(16, "qwertyuiopè+", "QWERTYUIOPé*") ++
+        row(30, "asdfghjklòà\\", "ASDFGHJKLç°|") ++
+        [_]Key{.{ .code = 43, .plain = 'ù', .shifted = '§' }} ++
+        row(44, "zxcvbnm,.-", "ZXCVBNM;:_") ++
+        [_]Key{
+            .{ .code = 57, .plain = ' ', .shifted = ' ' },
+            .{ .code = 86, .plain = '<', .shifted = '>' },
+        };
+    for (&keys) |*k| k.altgr = switch (k.code) {
+        18 => '€',
+        26 => '[',
+        27 => ']',
+        39 => '@',
+        40 => '#',
+        else => null,
+    };
+    break :blk keys;
+};
+
+/// Persian (XKB's "ir"): its letters, with Shift the harakat and
+/// punctuation; Western digits, AltGr typing Persian's; Shift and the key
+/// after D (ذ), a zero-width non-joiner.
+const ir_keys = blk: {
+    @setEvalBranchQuota(20_000);
+    var keys = row(2, "1234567890-=", "!٬٫﷼٪×،*)(ـ+") ++
+        row(16, "ضصثقفغعهخحجچ", "\u{652}\u{64C}\u{64D}\u{64B}\u{64F}\u{650}\u{64E}\u{651}][}{") ++
+        row(30, "شسیبلاتنمکگ\u{200D}", "ؤئيإأآة»«:؛÷") ++
+        [_]Key{.{ .code = 43, .plain = '\\', .shifted = '|' }} ++
+        row(44, "ظطزرذدپو./", "ك\u{653}ژ\u{670}\u{200C}\u{654}ء><؟") ++
+        [_]Key{
+            .{ .code = 57, .plain = ' ', .shifted = ' ' },
+            .{ .code = 86, .plain = '<', .shifted = '>' },
+        };
+    // ۱ to ۹, then ۰
+    for (keys[0..10], 0..) |*k, i| k.altgr = if (i == 9) '۰' else @intCast('۱' + i);
+    break :blk keys;
+};
+
 /// A UK keyboard: the US one with ", £, @, ¬ and # where the UK has them,
 /// the extra key beside the left Shift, and the euro on AltGr+4.
 const gb_keys = blk: {
@@ -1122,13 +1385,50 @@ pub const dead_acute: u21 = 0x301;
 pub const dead_circumflex: u21 = 0x302;
 pub const dead_tilde: u21 = 0x303;
 pub const dead_diaeresis: u21 = 0x308;
+/// Vietnamese's hỏi and nặng tones.
+pub const dead_hook: u21 = 0x309;
+pub const dead_belowdot: u21 = 0x323;
 
 /// Whether a key types a dead key (an accent for the next letter).
 pub fn isDead(c: u21) bool {
     return switch (c) {
-        dead_grave, dead_acute, dead_circumflex, dead_tilde, dead_diaeresis => true,
+        dead_grave, dead_acute, dead_circumflex, dead_tilde, dead_diaeresis, dead_hook, dead_belowdot => true,
         else => false,
     };
+}
+
+/// Vietnamese's vowels, each then with its tones: huyền (grave), sắc
+/// (acute), hỏi (hook), ngã (tilde) and nặng (dot below).
+const vietnamese_vowels = [_][6]u21{
+    .{ 'a', 'à', 'á', 'ả', 'ã', 'ạ' },
+    .{ 'ă', 'ằ', 'ắ', 'ẳ', 'ẵ', 'ặ' },
+    .{ 'â', 'ầ', 'ấ', 'ẩ', 'ẫ', 'ậ' },
+    .{ 'e', 'è', 'é', 'ẻ', 'ẽ', 'ẹ' },
+    .{ 'ê', 'ề', 'ế', 'ể', 'ễ', 'ệ' },
+    .{ 'i', 'ì', 'í', 'ỉ', 'ĩ', 'ị' },
+    .{ 'o', 'ò', 'ó', 'ỏ', 'õ', 'ọ' },
+    .{ 'ô', 'ồ', 'ố', 'ổ', 'ỗ', 'ộ' },
+    .{ 'ơ', 'ờ', 'ớ', 'ở', 'ỡ', 'ợ' },
+    .{ 'u', 'ù', 'ú', 'ủ', 'ũ', 'ụ' },
+    .{ 'ư', 'ừ', 'ứ', 'ử', 'ữ', 'ự' },
+    .{ 'y', 'ỳ', 'ý', 'ỷ', 'ỹ', 'ỵ' },
+};
+
+/// A vowel with a Vietnamese tone (as `dead` puts it), its capital too.
+fn vietnameseTone(dead: u21, c: u21) ?u21 {
+    const tone: usize = switch (dead) {
+        dead_grave => 1,
+        dead_acute => 2,
+        dead_hook => 3,
+        dead_tilde => 4,
+        dead_belowdot => 5,
+        else => return null,
+    };
+    for (vietnamese_vowels) |v| {
+        if (v[0] == c) return v[tone];
+        if (capital(v[0]) == c) return capital(v[tone]);
+    }
+    return null;
 }
 
 /// `dead` then `c`: the letter with the accent, if there is one (é), or
@@ -1136,6 +1436,7 @@ pub fn isDead(c: u21) bool {
 /// do not go together (the accent and the key are then typed as they are).
 pub fn compose(dead: u21, c: u21) ?u21 {
     if (c == ' ' or c == dead) return spacing(dead);
+    if (vietnameseTone(dead, c)) |t| return t;
     const bases = "aeiouAEIOUnNcC";
     const table = switch (dead) {
         dead_acute => "áéíóúÁÉÍÓÚ",
@@ -1160,6 +1461,8 @@ pub fn spacing(dead: u21) u21 {
         dead_circumflex => '^',
         dead_tilde => '~',
         dead_diaeresis => '¨',
+        dead_hook => '?',
+        dead_belowdot => '.',
         else => dead,
     };
 }
@@ -1275,6 +1578,13 @@ pub fn textIn(comptime l: Language, comptime s: []const u8) []const u8 {
         .telugu => lookup(&telugu.telugu, s),
         .tamil => lookup(&tamil.tamil, s),
         .urdu => lookup(&urdu.urdu, s),
+        .russian => lookup(&russian.russian, s),
+        .ukrainian => lookup(&ukrainian.ukrainian, s),
+        .turkish => lookup(&turkish.turkish, s),
+        .vietnamese => lookup(&vietnamese.vietnamese, s),
+        .indonesian => lookup(&indonesian.indonesian, s),
+        .italian => lookup(&italian.italian, s),
+        .persian => lookup(&persian.persian, s),
     };
     return t orelse @compileError("no " ++ @tagName(l.family()) ++ " for \"" ++ s ++ "\" (see " ++ @tagName(l.family()) ++ ".zig)");
 }
@@ -1312,9 +1622,16 @@ pub const bengali = @import("bengali.zig");
 pub const telugu = @import("telugu.zig");
 pub const tamil = @import("tamil.zig");
 pub const urdu = @import("urdu.zig");
+pub const russian = @import("russian.zig");
+pub const ukrainian = @import("ukrainian.zig");
+pub const turkish = @import("turkish.zig");
+pub const vietnamese = @import("vietnamese.zig");
+pub const indonesian = @import("indonesian.zig");
+pub const italian = @import("italian.zig");
+pub const persian = @import("persian.zig");
 
 /// The kinds of language, by their words and ways.
-pub const Family = enum { english, spanish, chinese, french, german, portuguese, japanese, arabic, maori, samoan, tongan, hindi, marathi, bengali, telugu, tamil, urdu };
+pub const Family = enum { english, spanish, chinese, french, german, portuguese, japanese, arabic, maori, samoan, tongan, hindi, marathi, bengali, telugu, tamil, urdu, russian, ukrainian, turkish, vietnamese, indonesian, italian, persian };
 
 /// American spelling, where it differs (Canada spells as Britain does).
 const us_spelling = [_][2][]const u8{
@@ -1454,7 +1771,81 @@ const calendars = std.enums.directEnumArray(Family, Calendar, 0, .{
         .today = "آج",
         .yesterday = "کل",
     },
+    // Russian and Ukrainian write the months as of a day (октября).
+    .russian = .{
+        .months = .{ "янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек." },
+        .months_long = .{ "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря" },
+        .weekdays = .{ "воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота" },
+        .today = "Сегодня",
+        .yesterday = "Вчера",
+    },
+    .ukrainian = .{
+        .months = .{ "січ.", "лют.", "бер.", "квіт.", "трав.", "черв.", "лип.", "серп.", "вер.", "жовт.", "лист.", "груд." },
+        .months_long = .{ "січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня", "листопада", "грудня" },
+        .weekdays = .{ "неділя", "понеділок", "вівторок", "середа", "четвер", "пʼятниця", "субота" },
+        .today = "Сьогодні",
+        .yesterday = "Учора",
+    },
+    .turkish = .{
+        .months = .{ "Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara" },
+        .months_long = .{ "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık" },
+        .weekdays = .{ "Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi" },
+        .today = "Bugün",
+        .yesterday = "Dün",
+    },
+    .vietnamese = .{
+        .months = .{ "thg 1", "thg 2", "thg 3", "thg 4", "thg 5", "thg 6", "thg 7", "thg 8", "thg 9", "thg 10", "thg 11", "thg 12" },
+        .months_long = .{ "tháng 1", "tháng 2", "tháng 3", "tháng 4", "tháng 5", "tháng 6", "tháng 7", "tháng 8", "tháng 9", "tháng 10", "tháng 11", "tháng 12" },
+        .weekdays = .{ "Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy" },
+        .today = "Hôm nay",
+        .yesterday = "Hôm qua",
+    },
+    .indonesian = .{
+        .months = .{ "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des" },
+        .months_long = .{ "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember" },
+        .weekdays = .{ "Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu" },
+        .today = "Hari ini",
+        .yesterday = "Kemarin",
+    },
+    // Italian writes them in lower case.
+    .italian = .{
+        .months = .{ "gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic" },
+        .months_long = .{ "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre" },
+        .weekdays = .{ "domenica", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato" },
+        .today = "Oggi",
+        .yesterday = "Ieri",
+    },
+    // Iran's: the Solar Hijri months (Farvardin, the first, starting at the
+    // March equinox; see `solarHijri`).
+    .persian = .{
+        .months = .{ "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند" },
+        .months_long = .{ "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند" },
+        .weekdays = .{ "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه" },
+        .today = "امروز",
+        .yesterday = "دیروز",
+    },
 });
+
+/// A date in the Solar Hijri calendar Iran keeps (the Gregorian `year`,
+/// `month` and `day`, as Iran's): its year, month and day.
+pub fn solarHijri(year: u32, month: u32, day: u32) struct { year: u32, month: u32, day: u32 } {
+    const before = [12]i64{ 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+    const gy: i64 = year;
+    const gy2 = if (month > 2) gy + 1 else gy;
+    var days: i64 = 355666 + 365 * gy + @divFloor(gy2 + 3, 4) - @divFloor(gy2 + 99, 100) +
+        @divFloor(gy2 + 399, 400) + day + before[@min(@max(month, 1), 12) - 1];
+    var jy: i64 = -1595 + 33 * @divFloor(days, 12053);
+    days = @mod(days, 12053);
+    jy += 4 * @divFloor(days, 1461);
+    days = @mod(days, 1461);
+    if (days > 365) {
+        jy += @divFloor(days - 1, 365);
+        days = @mod(days - 1, 365);
+    }
+    // six months of 31 days, then of 30
+    const jm, const jd = if (days < 186) .{ 1 + @divFloor(days, 31), 1 + @mod(days, 31) } else .{ 7 + @divFloor(days - 186, 30), 1 + @mod(days - 186, 30) };
+    return .{ .year = @intCast(jy), .month = @intCast(jm), .day = @intCast(jd) };
+}
 
 fn calendar() *const Calendar {
     return &calendars[@intFromEnum(current.family())];
@@ -1470,8 +1861,10 @@ pub fn weekdayName(d: u3) []const u8 {
 /// none in Chinese or German (whose translations say the word whole).
 pub fn plural(n: anytype) []const u8 {
     return switch (current.family()) {
-        .chinese, .german, .japanese, .arabic, .maori, .samoan, .tongan, .hindi, .marathi, .bengali, .telugu, .tamil, .urdu => "",
-        else => if (n == 1) "" else "s",
+        .english, .spanish, .french, .portuguese => if (n == 1) "" else "s",
+        // their translations say the word whole, or abbreviated (Italian's
+        // "min", Russian's "мин"), as it is for any number
+        else => "",
     };
 }
 
@@ -1482,8 +1875,8 @@ pub fn formatFullDate(buf: []u8, weekday: u3, day: u32, month: u32, year: u32) [
     var date_buf: [48]u8 = undefined;
     const date = formatLongDate(&date_buf, day, month, year);
     return switch (current.family()) {
-        .chinese, .japanese => std.fmt.bufPrint(buf, "{s} {s}", .{ date, weekdayName(weekday) }),
-        .french => std.fmt.bufPrint(buf, "{s} {s}", .{ weekdayName(weekday), date }),
+        .chinese, .japanese, .turkish => std.fmt.bufPrint(buf, "{s} {s}", .{ date, weekdayName(weekday) }),
+        .french, .italian, .persian => std.fmt.bufPrint(buf, "{s} {s}", .{ weekdayName(weekday), date }),
         .arabic, .urdu => std.fmt.bufPrint(buf, "{s}، {s}", .{ weekdayName(weekday), date }),
         else => std.fmt.bufPrint(buf, "{s}, {s}", .{ weekdayName(weekday), date }),
     } catch "";
@@ -1502,24 +1895,48 @@ pub fn formatClock(buf: []u8, hour: u32, minute: u32) []const u8 {
 }
 
 /// A date: "7 Oct", "Oct 7", "7 oct", "7. Okt." or "10月7日", with the
-/// year ("7 Oct 2025", "Oct 7, 2025", "2025年10月7日") if `year` is given.
-pub fn formatDate(buf: []u8, day: u32, month: u32, year: ?u32) []const u8 {
+/// year ("7 Oct 2025", "Oct 7, 2025", "2025年10月7日") if `with_year`.
+/// Persian's is the Solar Hijri date ("15 مهر").
+pub fn formatDate(buf: []u8, day_in: u32, month_in: u32, year_in: u32, with_year: bool) []const u8 {
+    var day = day_in;
+    var month = month_in;
+    var year = year_in;
+    if (current.family() == .persian) {
+        const d = solarHijri(year, month, day);
+        day = d.day;
+        month = d.month;
+        year = d.year;
+    }
     const m = calendar().months[@min(month, 12) -| 1];
+    const y: ?u32 = if (with_year) year else null;
     return (switch (current.family()) {
-        .chinese, .japanese => if (year) |y| std.fmt.bufPrint(buf, "{d}年{d}月{d}日", .{ y, month, day }) else std.fmt.bufPrint(buf, "{d}月{d}日", .{ month, day }),
-        .german => if (year) |y| std.fmt.bufPrint(buf, "{d}. {s} {d}", .{ day, m, y }) else std.fmt.bufPrint(buf, "{d}. {s}", .{ day, m }),
-        .portuguese => if (year) |y| std.fmt.bufPrint(buf, "{d} de {s} de {d}", .{ day, m, y }) else std.fmt.bufPrint(buf, "{d} de {s}", .{ day, m }),
+        .chinese, .japanese => if (y) |yy| std.fmt.bufPrint(buf, "{d}年{d}月{d}日", .{ yy, month, day }) else std.fmt.bufPrint(buf, "{d}月{d}日", .{ month, day }),
+        .german => if (y) |yy| std.fmt.bufPrint(buf, "{d}. {s} {d}", .{ day, m, yy }) else std.fmt.bufPrint(buf, "{d}. {s}", .{ day, m }),
+        .portuguese => if (y) |yy| std.fmt.bufPrint(buf, "{d} de {s} de {d}", .{ day, m, yy }) else std.fmt.bufPrint(buf, "{d} de {s}", .{ day, m }),
+        .vietnamese => if (y) |yy| std.fmt.bufPrint(buf, "{d} {s}, {d}", .{ day, m, yy }) else std.fmt.bufPrint(buf, "{d} {s}", .{ day, m }),
         else => if (current.monthFirst())
-            (if (year) |y| std.fmt.bufPrint(buf, "{s} {d}, {d}", .{ m, day, y }) else std.fmt.bufPrint(buf, "{s} {d}", .{ m, day }))
-        else if (year) |y| std.fmt.bufPrint(buf, "{d} {s} {d}", .{ day, m, y }) else std.fmt.bufPrint(buf, "{d} {s}", .{ day, m }),
+            (if (y) |yy| std.fmt.bufPrint(buf, "{s} {d}, {d}", .{ m, day, yy }) else std.fmt.bufPrint(buf, "{s} {d}", .{ m, day }))
+        else if (y) |yy| std.fmt.bufPrint(buf, "{d} {s} {d}", .{ day, m, yy }) else std.fmt.bufPrint(buf, "{d} {s}", .{ day, m }),
     }) catch "";
 }
 
 /// A date in full: "7 October 2026", "October 7, 2026", "7 de octubre de
 /// 2026", "7 octobre 2026", "7. Oktober 2026" or "2026年10月7日".
-pub fn formatLongDate(buf: []u8, day: u32, month: u32, year: u32) []const u8 {
+pub fn formatLongDate(buf: []u8, day_in: u32, month_in: u32, year_in: u32) []const u8 {
+    var day = day_in;
+    var month = month_in;
+    var year = year_in;
+    if (current.family() == .persian) {
+        const d = solarHijri(year, month, day);
+        day = d.day;
+        month = d.month;
+        year = d.year;
+    }
     const m = calendar().months_long[@min(month, 12) -| 1];
     return (switch (current.family()) {
+        .russian => std.fmt.bufPrint(buf, "{d} {s} {d} г.", .{ day, m, year }),
+        .ukrainian => std.fmt.bufPrint(buf, "{d} {s} {d} р.", .{ day, m, year }),
+        .vietnamese => std.fmt.bufPrint(buf, "{d} {s}, {d}", .{ day, m, year }),
         .chinese, .japanese => std.fmt.bufPrint(buf, "{d}年{d}月{d}日", .{ year, month, day }),
         .spanish, .portuguese => std.fmt.bufPrint(buf, "{d} de {s} de {d}", .{ day, m, year }),
         .german => std.fmt.bufPrint(buf, "{d}. {s} {d}", .{ day, m, year }),
@@ -1542,13 +1959,21 @@ pub fn formatWhen(buf: []u8, secs: i64, now: i64) []const u8 {
         const clock = formatClock(&clock_buf, in_day / 3600, in_day / 60 % 60);
         const word = if (day == today) calendar().today else calendar().yesterday;
         if (current.family() == .chinese or current.family() == .japanese) return std.fmt.bufPrint(buf, "{s} {s}", .{ word, clock }) catch "";
-        if (current.family() == .arabic or current.family() == .urdu) return std.fmt.bufPrint(buf, "{s}، {s}", .{ word, clock }) catch "";
+        if (current.rightToLeft()) return std.fmt.bufPrint(buf, "{s}، {s}", .{ word, clock }) catch "";
         return std.fmt.bufPrint(buf, "{s}, {s}", .{ word, clock }) catch "";
     }
     const date = (std.time.epoch.EpochDay{ .day = @intCast(day) }).calculateYearDay();
     const md = date.calculateMonthDay();
-    const this_year = (std.time.epoch.EpochDay{ .day = @intCast(@max(today, 0)) }).calculateYearDay().year;
-    return formatDate(buf, md.day_index + 1, @intFromEnum(md.month), if (date.year == this_year) null else date.year);
+    const now_date = (std.time.epoch.EpochDay{ .day = @intCast(@max(today, 0)) }).calculateYearDay();
+    var this_year: u32 = now_date.year;
+    var year: u32 = date.year;
+    if (current.family() == .persian) {
+        // the year it is in Iran's calendar
+        const now_md = now_date.calculateMonthDay();
+        this_year = solarHijri(now_date.year, @intFromEnum(now_md.month), now_md.day_index + 1).year;
+        year = solarHijri(date.year, @intFromEnum(md.month), md.day_index + 1).year;
+    }
+    return formatDate(buf, md.day_index + 1, @intFromEnum(md.month), date.year, year != this_year);
 }
 
 /// A temperature, given in Celsius: "48.3 °C", or "118.9 °F".
@@ -1698,9 +2123,9 @@ test "dates, times and temperatures, in each language" {
     try testing.expectEqualStrings("color", text("colour"));
     current = .en_nz;
     try testing.expectEqualStrings("Yesterday, 6:05 pm", formatWhen(&buf, 1791331200 - 6 * 3600 + 5 * 60, now));
-    try testing.expectEqualStrings("7 Oct", formatDate(&buf, 7, 10, null));
+    try testing.expectEqualStrings("7 Oct", formatDate(&buf, 7, 10, 2026, false));
     current = .en_ca;
-    try testing.expectEqualStrings("Oct 7", formatDate(&buf, 7, 10, null));
+    try testing.expectEqualStrings("Oct 7", formatDate(&buf, 7, 10, 2026, false));
     try testing.expectEqualStrings("colour", text("colour"));
     try testing.expectEqualStrings("", formatWhen(&buf, 0, now));
     // Spanish: 24 hours in Spain, a. m. and p. m. in Mexico.
@@ -1818,6 +2243,74 @@ test "India's languages and Urdu: their words, months, days and keyboards" {
     try testing.expectEqual(@as(?u21, 'க'), Keyboard.ta.char(37, false, false, false));
     try testing.expectEqual(@as(?u21, 'ک'), Keyboard.ur.char(37, false, false, false));
     try testing.expectEqual(Keyboard.deva, Language.mr_in.keyboard());
+}
+
+test "Russian, Ukrainian, Turkish, Vietnamese, Indonesian, Italian and Persian" {
+    defer current = .en_gb;
+    var buf: [96]u8 = undefined;
+    current = .ru_ru;
+    try testing.expectEqualStrings("Настройки", text("Settings"));
+    try testing.expectEqualStrings("среда, 7 октября 2026 г.", formatFullDate(&buf, 3, 7, 10, 2026));
+    try testing.expectEqualStrings("Сегодня осталось 5 мин", bufPrint(&buf, "{d} minute{s} left today", .{ 5, plural(5) }));
+    try testing.expectEqualStrings("18:05", formatClock(&buf, 18, 5));
+    current = .uk_ua;
+    try testing.expectEqualStrings("середа, 7 жовтня 2026 р.", formatFullDate(&buf, 3, 7, 10, 2026));
+    current = .tr_tr;
+    try testing.expectEqualStrings("7 Ekim 2026 Çarşamba", formatFullDate(&buf, 3, 7, 10, 2026));
+    current = .vi_vn;
+    try testing.expectEqualStrings("Thứ Tư, 7 tháng 10, 2026", formatFullDate(&buf, 3, 7, 10, 2026));
+    current = .id_id;
+    try testing.expectEqualStrings("Rabu, 7 Oktober 2026", formatFullDate(&buf, 3, 7, 10, 2026));
+    current = .it_it;
+    try testing.expectEqualStrings("mercoledì 7 ottobre 2026", formatFullDate(&buf, 3, 7, 10, 2026));
+    try testing.expectEqualStrings("2 h e 5 min", bufPrint(&buf, "{d} hour{s} and {d} minute{s}", .{ 2, plural(2), 5, plural(5) }));
+    // Persian: right to left, and in Iran's calendar (7 October 2026 is
+    // 15 Mehr 1405).
+    current = .fa_ir;
+    try testing.expect(current.rightToLeft());
+    try testing.expectEqualStrings("چهارشنبه 15 مهر 1405", formatFullDate(&buf, 3, 7, 10, 2026));
+    try testing.expectEqualStrings("15 مهر", formatDate(&buf, 7, 10, 2026, false));
+}
+
+test "the Solar Hijri calendar" {
+    const nowruz = solarHijri(2025, 3, 21);
+    try testing.expectEqual(@as(u32, 1404), nowruz.year);
+    try testing.expectEqual(@as(u32, 1), nowruz.month);
+    try testing.expectEqual(@as(u32, 1), nowruz.day);
+    const before = solarHijri(2026, 3, 20);
+    try testing.expectEqual(@as(u32, 1404), before.year);
+    try testing.expectEqual(@as(u32, 12), before.month);
+    try testing.expectEqual(@as(u32, 29), before.day);
+    // a leap year's Nowruz, a day earlier
+    try testing.expectEqual(@as(u32, 1), solarHijri(2024, 3, 20).day);
+    try testing.expectEqual(@as(u32, 11), solarHijri(2000, 1, 1).day);
+}
+
+test "the new keyboards: Cyrillic, Turkish's i, Vietnamese's tones" {
+    try testing.expectEqual(@as(?u21, 'ф'), Keyboard.ru.char(30, false, false, false));
+    try testing.expectEqual(@as(?u21, 'Ф'), Keyboard.ru.char(30, false, true, false));
+    try testing.expectEqual(@as(?u21, 'ё'), Keyboard.ru.char(41, false, false, false));
+    try testing.expectEqual(@as(?u21, 'Ё'), Keyboard.ru.char(41, false, true, false));
+    try testing.expectEqual(@as(?u21, 'і'), Keyboard.ua.char(31, false, false, false));
+    try testing.expectEqual(@as(?u21, 'Ґ'), Keyboard.ua.char(43, true, false, false));
+    // Turkish: ı's capital is I, i's is İ, with Shift and with Caps Lock
+    try testing.expectEqual(@as(?u21, 'ı'), Keyboard.tr.char(23, false, false, false));
+    try testing.expectEqual(@as(?u21, 'I'), Keyboard.tr.char(23, false, true, false));
+    try testing.expectEqual(@as(?u21, 'İ'), Keyboard.tr.char(40, true, false, false));
+    try testing.expectEqual(@as(?u21, 'İ'), Keyboard.tr.char(40, false, true, false));
+    try testing.expectEqual(@as(?u21, 'ğ'), Keyboard.tr.char(26, false, false, false));
+    // Vietnamese: ă on 1 (AltGr, the digit), the tones as dead keys
+    try testing.expectEqual(@as(?u21, 'ă'), Keyboard.vn.char(2, false, false, false));
+    try testing.expectEqual(@as(?u21, '1'), Keyboard.vn.char(2, false, false, true));
+    try testing.expectEqual(@as(?u21, dead_hook), Keyboard.vn.char(7, false, false, false));
+    try testing.expectEqual(@as(?u21, 'ở'), compose(dead_hook, 'ơ'));
+    try testing.expectEqual(@as(?u21, 'Ặ'), compose(dead_belowdot, 'Ă'));
+    try testing.expectEqual(@as(?u21, 'ế'), compose(dead_acute, 'ê'));
+    try testing.expectEqual(@as(?u21, 'é'), compose(dead_acute, 'e'));
+    try testing.expectEqual(@as(?u21, 'ò'), Keyboard.it.char(39, false, false, false));
+    try testing.expectEqual(@as(?u21, 'ک'), Keyboard.ir.char(39, false, false, false));
+    try testing.expectEqual(@as(?u21, '۱'), Keyboard.ir.char(2, false, false, true));
+    try testing.expectEqual(Keyboard.us, Language.id_id.keyboard());
 }
 
 test "Māori: its words, months and days" {
