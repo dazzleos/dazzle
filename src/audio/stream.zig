@@ -88,7 +88,8 @@ pub const Stream = struct {
             if (s.partial_len > 0) return 0;
         }
         var bytes: [1024 * 4]u8 = undefined;
-        const n = @min(frames.len, bytes.len / 4);
+        // usize: @min with a constant narrows its type to the constant's.
+        const n: usize = @min(frames.len, bytes.len / 4);
         for (frames[0..n], 0..) |f, i| {
             std.mem.writeInt(i16, bytes[4 * i ..][0..2], f[0], .little);
             std.mem.writeInt(i16, bytes[4 * i + 2 ..][0..2], f[1], .little);
@@ -142,4 +143,25 @@ test "frames reach the other end, little endian" {
     var buf: [8]u8 = undefined;
     const n = linux.read(fds[1], &buf, buf.len);
     try std.testing.expectEqualSlices(u8, &.{ 1, 0, 0xff, 0xff, 0, 1, 0, 0 }, buf[0..n]);
+}
+
+test "a full socket takes nothing more, and frames sent in part are finished first" {
+    var fds: [2]i32 = undefined;
+    _ = try sys.check(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &fds));
+    defer sys.close(fds[1]);
+    const size: i32 = send_buffer;
+    _ = linux.setsockopt(fds[0], linux.SOL.SOCKET, linux.SO.SNDBUF, std.mem.asBytes(&size), @sizeOf(i32));
+    var s: Stream = .{ .fd = fds[0], .rate = 48000 };
+    defer s.close();
+    // As many as audio.Player sends at a time.
+    const frames: [512][2]i16 = @splat(.{ 1, 2 });
+    var total: usize = 0;
+    var rounds: usize = 0;
+    while (rounds < 1000) : (rounds += 1) {
+        const n = s.write(&frames);
+        try std.testing.expect(n <= frames.len);
+        total += n;
+        if (n == 0) break;
+    }
+    try std.testing.expect(total > 0 and rounds < 1000);
 }
