@@ -77,6 +77,10 @@ const Manager = struct {
     quiet_since: ?u64 = null,
     /// When the card last could not be opened (tried again a second after).
     failed_at: ?u64 = null,
+    /// Since the card was opened: periods given it, and those in which a
+    /// stream had less than its share ready (and was heard with a gap).
+    periods: u64 = 0,
+    starved: u64 = 0,
     /// A period mixed and not yet all taken by the card.
     pending: [2048][2]i16 = undefined,
     pending_pos: usize = 0,
@@ -238,7 +242,12 @@ const Manager = struct {
     }
 
     fn closeCard(m: *Manager) void {
-        if (m.out) |*o| o.close();
+        if (m.out) |*o| {
+            print("dazzle: sound: let go of the card after {d} periods ({d} with a stream not ready, {d} underruns)\n", .{ m.periods, m.starved, o.underruns });
+            o.close();
+        }
+        m.periods = 0;
+        m.starved = 0;
         m.out = null;
         m.quiet_since = null;
     }
@@ -273,12 +282,17 @@ const Manager = struct {
     /// A period of the streams, mixed (silence where they have nothing).
     fn mix(m: *Manager, frames: usize, rate: u32) void {
         var sum: [2048][2]i32 = undefined;
+        var starved = false;
         @memset(sum[0..frames], .{ 0, 0 });
         for (m.clients) |client| {
             const c = client orelse continue;
-            if (c.playing) _ = c.source.mixInto(sum[0..frames], rate);
+            if (!c.playing) continue;
+            const got = c.source.mixInto(sum[0..frames], rate);
+            if (got < frames and !c.source.ended) starved = true;
         }
         mixer.clip(sum[0..frames], &m.pending);
+        m.periods += 1;
+        if (starved) m.starved += 1;
         m.pending_pos = 0;
         m.pending_len = frames;
     }

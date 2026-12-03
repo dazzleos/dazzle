@@ -372,6 +372,8 @@ pub const PcmOutput = struct {
     iec958_frame: u8 = 0,
     /// Whether the card has its own hardware volume control.
     hw_volume: bool = false,
+    /// How often it ran dry (written to too late), since it was opened.
+    underruns: u32 = 0,
 
     /// How long the card's buffer is: its periods (each written as one),
     /// and how many.
@@ -528,6 +530,7 @@ pub const PcmOutput = struct {
             .AGAIN => return 0,
             .PIPE, .STRPIPE => {
                 // Underrun or suspend: prepare and retry once.
+                p.underruns += 1;
                 _ = linux.ioctl(p.fd, SNDRV_PCM_IOCTL_PREPARE, 0);
                 xfer.result = 0;
                 if (linux.errno(linux.ioctl(p.fd, SNDRV_PCM_IOCTL_WRITEI_FRAMES, @intFromPtr(&xfer))) == .SUCCESS) {
