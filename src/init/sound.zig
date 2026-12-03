@@ -169,6 +169,7 @@ const Manager = struct {
             m.quiet_since = null;
             return;
         }
+        if (c.gone or c.source.room() == 0) return;
         var bytes: [mixer.ring_frames * 4]u8 = undefined;
         @memcpy(bytes[0..c.partial_len], c.partial[0..c.partial_len]);
         const want = c.source.room() * 4 - c.partial_len;
@@ -287,6 +288,9 @@ const Manager = struct {
         for (m.clients) |client| {
             const c = client orelse continue;
             if (!c.playing) continue;
+            // What it has sent since, taken first: the card may take
+            // periods one after another, faster than poll says it has more.
+            m.read(c);
             const got = c.source.mixInto(sum[0..frames], rate);
             if (got < frames and !c.source.ended) starved = true;
         }
