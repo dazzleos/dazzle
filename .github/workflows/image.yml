@@ -118,11 +118,12 @@ jobs:
 
       # The latest release (README.md's download link), and this build's
       # update (the system, its icon and manifest) and language packs as a
-      # release of its own for the store to list (not the image).
+      # release of its own for the store to list (not the image, or its
+      # checksum).
       - uses: ./source/.github/actions/publish
         with:
           title: Dazzle
-          build-exclude: '/dazzle\.img\.xz$'
+          build-exclude: '/dazzle\.img\.xz'
           latest-notes: |
             The latest build of Dazzle, from commit {commit} ({date}).
 
