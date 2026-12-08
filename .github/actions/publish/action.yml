@@ -1,0 +1,86 @@
+# Publishes a build of Dazzle or of one of its apps, for the store
+# (dazzleos/store) to list:
+#
+# - the "latest" release, replaced by each build: links to it stay the
+#   same;
+# - a release of this build of its own, "build-<commit>", which the store
+#   lists (its files stay as they are; the ten newest are kept);
+# - and has the store list it at once (not at its next scheduled run,
+#   which GitHub often runs late or not at all).
+#
+# The notes may say {commit} (its first seven characters) and {date}.
+name: Publish a build
+description: The latest release, a release of this build, and the store told
+
+inputs:
+  title:
+    description: What was built ("Camera", "Dazzle"), in the releases' titles
+    required: true
+  dir:
+    description: The folder of files to publish
+    default: dist
+  latest-notes:
+    description: The latest release's notes
+    required: true
+  build-notes:
+    description: This build's release's notes
+    required: true
+  build-exclude:
+    description: A pattern (grep -E) of files left out of this build's release
+    default: ''
+  store-token:
+    description: A token that may start dazzleos/store's workflows; without one, the store lists the build when it next runs
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Replace the latest release
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        TITLE: ${{ inputs.title }}
+        DIR: ${{ inputs.dir }}
+        NOTES: ${{ inputs.latest-notes }}
+      run: |
+        short=${GITHUB_SHA:0:7}
+        notes=${NOTES//\{commit\}/$short}
+        printf '%s\n' "${notes//\{date\}/$(date -u +%Y-%m-%d)}" > "$RUNNER_TEMP/notes.md"
+        gh release delete latest --cleanup-tag --yes || true
+        gh release create latest "$DIR"/* \
+          --target "$GITHUB_SHA" --title "$TITLE (latest build, $short)" \
+          --notes-file "$RUNNER_TEMP/notes.md" --latest
+
+    - name: A release of this build
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        TITLE: ${{ inputs.title }}
+        DIR: ${{ inputs.dir }}
+        NOTES: ${{ inputs.build-notes }}
+        EXCLUDE: ${{ inputs.build-exclude }}
+      run: |
+        short=${GITHUB_SHA:0:7}
+        tag="build-$short"
+        files=$(ls "$DIR"/*)
+        if [ -n "$EXCLUDE" ]; then files=$(printf '%s\n' "$files" | grep -Ev "$EXCLUDE"); fi
+        notes=${NOTES//\{commit\}/$short}
+        gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" $files \
+          --target "$GITHUB_SHA" --title "$TITLE (build $short)" \
+          --notes "${notes//\{date\}/$(date -u +%Y-%m-%d)}" --latest=false
+        gh release list --limit 100 --json tagName,createdAt \
+          --jq '[.[] | select(.tagName | startswith("build-"))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
+          while read -r old; do gh release delete "$old" --cleanup-tag --yes; done
+
+    - name: Have the store list it
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.store-token }}
+      run: |
+        if [ -z "$GH_TOKEN" ]; then
+          echo "No store token: the store lists this build when it next runs"
+          exit 0
+        fi
+        gh workflow run store.yml -R dazzleos/store

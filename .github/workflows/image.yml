@@ -110,55 +110,23 @@ jobs:
           name: dazzle-image
           path: dist
 
-      # One release, "latest", replaced by each build: its download link
-      # stays the same.
-      - name: Replace the latest release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          short=$(echo "$GITHUB_SHA" | cut -c1-7)
-          cat > notes.md <<NOTES
-          The latest build of Dazzle, from commit $short ($(date -u +%Y-%m-%d)).
+      # As this commit has it.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions
+          path: source
 
-          Write \`dazzle.img.xz\` to a microSD card with Raspberry Pi Imager
-          (Choose OS, then Use Custom); see the [README](https://github.com/$GH_REPO#installing).
-          NOTES
-          gh release delete latest --cleanup-tag --yes || true
-          gh release create latest dist/* \
-            --target "$GITHUB_SHA" --title "Dazzle (latest build, $short)" \
-            --notes-file notes.md --latest
+      # The latest release (README.md's download link), and this build's
+      # update (the system, its icon and manifest) and language packs as a
+      # release of its own for the store to list (not the image).
+      - uses: ./source/.github/actions/publish
+        with:
+          title: Dazzle
+          build-exclude: '/dazzle\.img\.xz$'
+          latest-notes: |
+            The latest build of Dazzle, from commit {commit} ({date}).
 
-      # Each build's update (the system, its icon and manifest) and its
-      # catalogue of language packs, also as a release of its own, tagged
-      # by its commit, which the store (dazzleos/store) lists: its files
-      # stay as they are (the latest release's are replaced by the next
-      # build's). Not the image. The ten newest are kept.
-      - name: A release of this build
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          short=$(echo "$GITHUB_SHA" | cut -c1-7)
-          tag="build-$short"
-          files=$(ls dist/* | grep -v '/dazzle\.img\.xz')
-          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" $files \
-            --target "$GITHUB_SHA" --title "Dazzle (build $short)" \
-            --notes "The update and language packs built from commit $short, as dazzleos/store lists them." --latest=false
-          gh release list --limit 100 --json tagName,createdAt \
-            --jq '[.[] | select(.tagName | startswith("build-"))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
-            while read -r old; do gh release delete "$old" --cleanup-tag --yes; done
-
-      # The store lists this build at once (not at its next scheduled run,
-      # which GitHub often runs late or not at all). STORE_TOKEN: a token
-      # that may start dazzleos/store's workflows; without it, the store
-      # lists the build when it next runs.
-      - name: Have the store list it
-        env:
-          GH_TOKEN: ${{ secrets.STORE_TOKEN }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "No STORE_TOKEN: the store lists this build when it next runs"
-            exit 0
-          fi
-          gh workflow run store.yml -R dazzleos/store
+            Write `dazzle.img.xz` to a microSD card with Raspberry Pi Imager
+            (Choose OS, then Use Custom); see the [README](https://github.com/${{ github.repository }}#installing).
+          build-notes: The update and language packs built from commit {commit}, as dazzleos/store lists them.
+          store-token: ${{ secrets.STORE_TOKEN }}

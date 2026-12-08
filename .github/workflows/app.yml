@@ -1,0 +1,78 @@
+# Tests and builds one of Dazzle's apps, in a repository of its own; on
+# pushes to its default branch, publishes its archive, icon, screenshot and
+# catalogue (apps.json) for the store to list (see
+# .github/actions/publish), from which Settings installs and updates it.
+#
+# Each app's workflow uses it, with the app's name:
+#
+#     jobs:
+#       release:
+#         uses: dazzleos/dazzle/.github/workflows/app.yml@main
+#         with:
+#           title: Camera
+#         permissions:
+#           contents: write
+#         secrets: inherit
+#
+# Its secrets: DAZZLE_SIGNING_KEY, the key Dazzle's apps are signed with
+# (and Settings trusts), and STORE_TOKEN (see the publish action).
+name: App
+
+on:
+  workflow_call:
+    inputs:
+      title:
+        description: The app's name ("Camera")
+        type: string
+        required: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      # Zig as Dazzle's scripts/zig pins it. Dazzle itself is fetched as the
+      # app's build.zig.zon pins it.
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Test
+        run: zig build test --summary new
+
+      - name: Build
+        env:
+          DAZZLE_SIGNING_KEY: ${{ secrets.DAZZLE_SIGNING_KEY }}
+        run: |
+          zig build
+          ls -l zig-out/apps
+
+      # Handed to the publish job (and kept a day: the releases keep them).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event.repository.name }}
+          path: zig-out/apps/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: publish
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ github.event.repository.name }}
+          path: dist
+      - uses: dazzleos/dazzle/.github/actions/publish@main
+        with:
+          title: ${{ inputs.title }}
+          latest-notes: The latest build of ${{ inputs.title }}, from commit {commit} ({date}). Install it from Settings, Software, on Dazzle.
+          build-notes: The build of ${{ inputs.title }} from commit {commit}, as dazzleos/store lists it.
+          store-token: ${{ secrets.STORE_TOKEN }}
