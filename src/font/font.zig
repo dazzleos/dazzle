@@ -38,21 +38,45 @@ pub const default_font_file = "FiraSans-Regular.ttf";
 /// The system colour emoji font in /os/fonts.
 pub const emoji_font_file = "TwemojiMozilla.ttf";
 
-/// The font for Chinese and Japanese that every computer has: Droid Sans
-/// Fallback cut down to the characters of Dazzle's own text (made by
-/// tools/subset_font.zig). The whole of it comes with their language packs.
-pub const cjk_font_file = "DroidSansFallbackDazzle.ttf";
+/// A font every computer has only part of: cut down to the characters of
+/// Dazzle's own text (`part`, in /os/fonts, made at build by
+/// tools/subset_font.zig from `sources`), the whole of it (`whole`) coming
+/// with language packs (the first of `packs` installed is used, before the
+/// fonts in /os/fonts).
+pub const PartFont = struct {
+    whole: []const u8,
+    part: []const u8,
+    licence: []const u8,
+    packs: []const []const u8,
+    sources: []const []const u8,
+};
 
-/// The whole of Droid Sans Fallback, in these language packs (the first of
-/// them installed is used, before the fonts in /os/fonts).
-pub const cjk_pack_font_file = "DroidSansFallbackFull.ttf";
-pub const cjk_packs = [_][]const u8{ "zh", "ja" };
+pub const part_fonts = [_]PartFont{
+    // Chinese and Japanese.
+    .{
+        .whole = "DroidSansFallbackFull.ttf",
+        .part = "DroidSansFallbackDazzle.ttf",
+        .licence = "DroidSansFallback-LICENSE.txt",
+        .packs = &.{ "zh", "ja" },
+        .sources = &.{ "src/locale/chinese.zig", "src/locale/japanese.zig", "src/locale/locale.zig" },
+    },
+    // Korean: Noto Sans CJK KR's Hangul, as TrueType (see
+    // tools/make_korean_font.py).
+    .{
+        .whole = "NotoSansKR-Hangul.ttf",
+        .part = "NotoSansKRDazzle.ttf",
+        .licence = "NotoSansKR-Hangul-LICENSE.txt",
+        .packs = &.{"ko"},
+        .sources = &.{ "src/locale/korean.zig", "src/locale/locale.zig" },
+    },
+};
 
 /// The fonts in /os/fonts that text falls back to after the emoji font,
-/// in order, for scripts Fira Sans lacks: Chinese and Japanese, Arabic, and
-/// India's.
+/// in order, for scripts Fira Sans lacks: Chinese and Japanese, Korean,
+/// Arabic, and India's.
 pub const fallback_font_files = [_][]const u8{
-    cjk_font_file,
+    part_fonts[0].part,
+    part_fonts[1].part,
     "NotoSansArabic-Regular.ttf",
     "NotoSansDevanagari-Regular.ttf",
     "NotoSansBengali-Regular.ttf",
@@ -65,6 +89,7 @@ pub const fallback_font_files = [_][]const u8{
 /// The fallback fonts' licences, beside them.
 pub const fallback_licence_files = [_][]const u8{
     "DroidSansFallback-LICENSE.txt",
+    "NotoSansKR-Hangul-LICENSE.txt",
     "NotoSansArabic-LICENSE.txt",
     "NotoSansDevanagari-LICENSE.txt",
     "NotoSansBengali-LICENSE.txt",

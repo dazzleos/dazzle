@@ -64,6 +64,7 @@ pub const Ime = struct {
         ime.im.language = switch (s.keyboard_layout) {
             .pinyin => .pinyin,
             .romaji => .romaji,
+            .ko => .hangul,
             else => .none,
         };
         if (ime.im.language == .romaji and ime.im.composing == null) ime.loadJapanese();
@@ -74,10 +75,12 @@ pub const Ime = struct {
         const ctrl = m.held[1] > 0;
         const caps = m.locked & keyboard.lock != 0;
         const altgr = m.held[4] > 0;
+        // Korean switched to English: its keys as a US keyboard's.
+        const layout = if (ime.im.language == .hangul and !ime.im.native) locale.Keyboard.us else s.keyboard_layout;
         const k: kete.ui.widget.Event.Key = .{
             .key = kete.window.evdev.keyOf(code),
             .pressed = pressed,
-            .char = if (ctrl) null else s.keyboard_layout.char(code, shift, caps, altgr),
+            .char = if (ctrl) null else layout.char(code, shift, caps, altgr),
             .ctrl = ctrl,
             .shift = shift,
         };

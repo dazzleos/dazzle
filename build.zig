@@ -170,7 +170,8 @@ const LanguagePack = struct {
     speech: []const []const u8 = &.{},
 };
 
-const cjk_pack_fonts = [_][]const u8{ dazzle_font.cjk_pack_font_file, "DroidSansFallback-LICENSE.txt" };
+const cjk_pack_fonts = [_][]const u8{ dazzle_font.part_fonts[0].whole, dazzle_font.part_fonts[0].licence };
+const korean_pack_fonts = [_][]const u8{ dazzle_font.part_fonts[1].whole, dazzle_font.part_fonts[1].licence };
 
 const language_packs = [_]LanguagePack{
     // Made by tools/gen_japanese.zig; and every kanji to show.
@@ -178,6 +179,9 @@ const language_packs = [_]LanguagePack{
     // Every Chinese character to show (for pinyin's candidates, and any
     // text), and Mandarin's speech.
     .{ .code = "zh", .fonts = &cjk_pack_fonts, .speech = &.{"cmn_dict"} },
+    // Every Hangul syllable to show (for its input method's, and any
+    // text).
+    .{ .code = "ko", .fonts = &korean_pack_fonts },
     // Russian's speech dictionary (9 MB).
     .{ .code = "ru", .speech = &.{"ru_dict"} },
 };
@@ -196,15 +200,15 @@ const IconFont = struct {
     codepoints: std.Build.LazyPath,
 };
 
-/// Droid Sans Fallback cut down to the Chinese and Japanese of Dazzle's
-/// own text (see tools/subset_font.zig).
-fn addCjkFont(b: *std.Build) std.Build.LazyPath {
+/// A font cut down to the characters of Dazzle's own text that it has
+/// (see tools/subset_font.zig and `font.part_fonts`).
+fn addPartFont(b: *std.Build, pf: dazzle_font.PartFont) std.Build.LazyPath {
     const tool = hostTool(b, "subset_font");
     tool.root_module.addImport("font", b.createModule(.{ .root_source_file = b.path("src/font/font.zig"), .target = b.graph.host }));
     const run = b.addRunArtifact(tool);
-    run.addFileArg(b.path("fonts/" ++ dazzle_font.cjk_pack_font_file));
-    const ttf = run.addOutputFileArg(dazzle_font.cjk_font_file);
-    for ([_][]const u8{ "src/locale/chinese.zig", "src/locale/japanese.zig", "src/locale/locale.zig" }) |f| run.addFileArg(b.path(f));
+    run.addFileArg(b.path(b.fmt("fonts/{s}", .{pf.whole})));
+    const ttf = run.addOutputFileArg(pf.part);
+    for (pf.sources) |f| run.addFileArg(b.path(f));
     return ttf;
 }
 
@@ -1567,11 +1571,15 @@ pub fn build(b: *std.Build) void {
     run_mkinitramfs.addFileArg(b.path("fonts/OFL.txt"));
     run_mkinitramfs.addPrefixedFileArg("--file=os/fonts/TwemojiMozilla.ttf=", b.path("fonts/TwemojiMozilla.ttf"));
     run_mkinitramfs.addPrefixedFileArg("--file=os/fonts/TwemojiMozilla-LICENSE.txt=", b.path("fonts/TwemojiMozilla-LICENSE.txt"));
-    // (Chinese's and Japanese's, cut down to Dazzle's own text: the whole
-    // font comes with their language packs.)
-    const cjk_font = addCjkFont(b);
+    // (Chinese's and Japanese's, and Korean's, cut down to Dazzle's own
+    // text: the whole fonts come with their language packs.)
+    var parts: [dazzle_font.part_fonts.len]std.Build.LazyPath = undefined;
+    for (&parts, dazzle_font.part_fonts) |*p, pf| p.* = addPartFont(b, pf);
     for (dazzle_font.fallback_font_files ++ dazzle_font.fallback_licence_files) |name| {
-        const path = if (std.mem.eql(u8, name, dazzle_font.cjk_font_file)) cjk_font else b.path(b.fmt("fonts/{s}", .{name}));
+        var path = b.path(b.fmt("fonts/{s}", .{name}));
+        for (parts, dazzle_font.part_fonts) |p, pf| if (std.mem.eql(u8, name, pf.part)) {
+            path = p;
+        };
         run_mkinitramfs.addPrefixedFileArg(b.fmt("--file=os/fonts/{s}=", .{name}), path);
     }
     // The third-party software built into the system's programs, and its
@@ -1584,7 +1592,7 @@ pub fn build(b: *std.Build) void {
         service.root_module.strip = true;
         run_mkinitramfs.addPrefixedArtifactArg("--program=os/speech/reo-speech=", service);
         // (Russian's and Mandarin's, big, come with their language packs.)
-        for ([_][]const u8{ "mi", "es", "fr", "de", "pt", "ar", "ja", "hi", "mr", "bn", "te", "ta", "ur", "pa", "gu", "uk", "tr", "vi", "id", "it", "fa" }) |name|
+        for ([_][]const u8{ "mi", "es", "fr", "de", "pt", "ar", "ja", "hi", "mr", "bn", "te", "ta", "ur", "pa", "gu", "ko", "uk", "tr", "vi", "id", "it", "fa" }) |name|
             run_mkinitramfs.addPrefixedFileArg(b.fmt("--file=os/speech/{s}_dict=", .{name}), reo.path(b.fmt("data/{s}_dict", .{name})));
     }
     // The Wi-Fi chips' firmware, for the kernel to load.
@@ -1670,10 +1678,14 @@ pub fn build(b: *std.Build) void {
     _ = addKete(b, host_shell, host, b.graph.host, test_optimize, "src/shell");
     const host_settings = addProgramModule(b, "src/settings/main.zig", b.graph.host, test_optimize, host, shaders, false);
     host_settings.addAnonymousImport("FiraSans-Regular.ttf", .{ .root_source_file = b.path("fonts/FiraSans-Regular.ttf") });
-    // Arabic and India's scripts are laid out in their own fonts, as on the
-    // device.
+    // Korean, Arabic and India's scripts are laid out in their own fonts,
+    // as on the device (Korean's whole, as its pack has it).
     for (dazzle_font.fallback_font_files[1..]) |name| {
-        host_settings.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("fonts/{s}", .{name})) });
+        var file = name;
+        for (dazzle_font.part_fonts) |pf| if (std.mem.eql(u8, name, pf.part)) {
+            file = pf.whole;
+        };
+        host_settings.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("fonts/{s}", .{file})) });
     }
     _ = addKete(b, host_settings, host, b.graph.host, test_optimize, "src/settings");
     addBackgroundThumbnails(b, host_settings);

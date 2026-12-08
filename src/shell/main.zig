@@ -188,12 +188,13 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
     // Chinese, Japanese, Arabic, India's and other scripts Fira Sans lacks.
     // Every Chinese character and kanji first, if a language pack has
     // them; then the fonts every computer has.
-    var fallback_bufs: [font.fallback_font_files.len + 1][256]u8 = undefined;
-    var fallbacks: [font.fallback_font_files.len + 1][]const u8 = undefined;
+    const n_fonts = font.part_fonts.len + font.fallback_font_files.len;
+    var fallback_bufs: [n_fonts][256]u8 = undefined;
+    var fallbacks: [n_fonts][]const u8 = undefined;
     var n_fallbacks: usize = 0;
-    for (font.cjk_packs) |code| if (sys.packFile(&fallback_bufs[0], code, font.cjk_pack_font_file)) |path| {
-        fallbacks[0] = path;
-        n_fallbacks = 1;
+    for (font.part_fonts) |pf| for (pf.packs) |code| if (sys.packFile(&fallback_bufs[n_fallbacks], code, pf.whole)) |path| {
+        fallbacks[n_fallbacks] = path;
+        n_fallbacks += 1;
         break;
     };
     for (font.fallback_font_files) |file| {

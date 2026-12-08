@@ -31,6 +31,11 @@
 //!   converted again); Space, Down and Up go through its candidates, a
 //!   digit picks one; Enter puts it all in, and Escape or Backspace go
 //!   back to the kana. Typing goes on with what is converted put in.
+//! * Hangul, for Korean (`Language.hangul`): the 2-set keyboard's letters
+//!   make syllables as they are typed (see hangul.zig), the one being made
+//!   composed; any other key puts it in first. Backspace takes its last
+//!   letter back. Shift tapped alone switches to English (the keys typing
+//!   as a US keyboard's).
 
 const std = @import("std");
 const kete = @import("kete");
@@ -39,6 +44,7 @@ const pinyin_table = @import("pinyin_table.zig");
 const kana_table = @import("kana_table.zig");
 const japanese_words = @import("japanese_words.zig");
 const conversion = @import("conversion.zig");
+const hangul = @import("hangul.zig");
 
 const Key = widget.Event.Key;
 
@@ -50,10 +56,12 @@ pub const Language = enum {
     pinyin,
     /// Japanese, by romaji (kana and kanji).
     romaji,
+    /// Korean, by the 2-set keyboard's letters (Hangul syllables).
+    hangul,
 };
 
 /// What is composed.
-pub const Kind = enum { pinyin, kana };
+pub const Kind = enum { pinyin, kana, hangul };
 
 /// A candidate: what is put in, and what the popup shows of it.
 pub const Candidate = struct {
@@ -110,6 +118,8 @@ pub const InputMethod = struct {
     converted_buf: [512]u8 = undefined,
     /// What the last key put in the text (`Outcome.commit`).
     commit_buf: [512]u8 = undefined,
+    /// Hangul: the syllable being made.
+    syllable: hangul.Composer = .{},
 
     /// What a key did.
     pub const Outcome = struct {
@@ -164,8 +174,20 @@ pub const InputMethod = struct {
         if (im.composing) |kind| return switch (kind) {
             .pinyin => im.pinyinKey(k),
             .kana => im.kanaKey(k),
+            .hangul => im.hangulKey(k),
         };
         const c = k.char orelse return .{};
+        if (im.language == .hangul) {
+            if (im.native) {
+                if (!hangul.isJamo(c)) return .{};
+                im.start(.hangul, "");
+                return im.hangulKey(k);
+            }
+            // English: the key as a US keyboard's (`k.char` is), put in
+            // here (the app would type the letter on its key).
+            const n = std.unicode.utf8Encode(c, &im.commit_buf) catch return .{};
+            return .{ .taken = true, .commit = im.commit_buf[0..n] };
+        }
         if (im.language == .romaji and im.native) {
             if (c >= 'a' and c <= 'z') {
                 im.start(.kana, &.{@intCast(c)});
@@ -183,6 +205,28 @@ pub const InputMethod = struct {
             if (chinesePunctuation(c)) |p| return .{ .taken = true, .commit = p };
         }
         return .{};
+    }
+
+    fn hangulKey(im: *InputMethod, k: Key) Outcome {
+        if (k.key == .backspace) {
+            _ = im.syllable.back();
+            if (im.syllable.empty()) im.reset() else im.showSyllable();
+            return .{ .taken = true, .preedit = true };
+        }
+        const c = k.char orelse return im.commitRaw(false);
+        if (!hangul.isJamo(c)) return im.commitRaw(false);
+        var out: Outcome = .{ .taken = true, .preedit = true };
+        if (im.syllable.add(c)) |done| {
+            const n = std.unicode.utf8Encode(done, &im.commit_buf) catch 0;
+            out.commit = im.commit_buf[0..n];
+        }
+        im.showSyllable();
+        return out;
+    }
+
+    /// The syllable being made, as what is composed.
+    fn showSyllable(im: *InputMethod) void {
+        im.len = im.syllable.text(&im.buf).len;
     }
 
     fn pinyinKey(im: *InputMethod, k: Key) Outcome {
@@ -460,6 +504,7 @@ pub const InputMethod = struct {
         im.syllable_len = 0;
         im.shown_len = 0;
         im.pool_len = 0;
+        im.syllable = .{};
     }
 
     /// What was typed goes in as it is (and, if `taken`, the key is the
@@ -484,6 +529,7 @@ pub const InputMethod = struct {
         const used = switch (im.composing.?) {
             .pinyin => im.syllable_len,
             .kana => if (cand.consumes > 0) cand.consumes else im.len,
+            .hangul => im.len,
         };
         if (used < im.len) {
             const rest = im.len - used;
@@ -508,6 +554,7 @@ pub const InputMethod = struct {
         const total = switch (im.composing.?) {
             .pinyin => charCount(im.chars),
             .kana => im.pool_len,
+            .hangul => 0,
         };
         if (down) {
             if (im.selected + 1 < im.count) {
@@ -855,6 +902,44 @@ fn chinesePunctuation(c: u21) ?[]const u8 {
 }
 
 const testing = std.testing;
+
+test {
+    _ = hangul;
+}
+
+/// The keys typing `letters`, one at a time, each a Hangul letter.
+fn typeHangul(im: *InputMethod, letters: []const u8, out: *std.ArrayList(u8)) !void {
+    var it = (try std.unicode.Utf8View.init(letters)).iterator();
+    while (it.nextCodepoint()) |c| {
+        const o = im.key(.{ .key = .a, .pressed = true, .char = c });
+        try testing.expect(o.taken);
+        if (o.commit) |t| try out.appendSlice(testing.allocator, t);
+    }
+}
+
+test "hangul: letters make syllables, the one being made composed; Space puts it in" {
+    var im: InputMethod = .{ .language = .hangul };
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(testing.allocator);
+    try typeHangul(&im, "ㅎㅏㄴㄱㅡㄹ", &out);
+    try testing.expectEqualStrings("한", out.items);
+    try testing.expectEqualStrings("글", im.composed());
+    // Backspace takes its last letter back.
+    try testing.expect(im.key(.{ .key = .backspace, .pressed = true }).taken);
+    try testing.expectEqualStrings("그", im.composed());
+    // Another key: what is composed goes in first, and the key is the
+    // app's.
+    const space = im.key(.{ .key = .space, .pressed = true, .char = ' ' });
+    try testing.expect(!space.taken);
+    try testing.expectEqualStrings("그", space.commit.?);
+    try testing.expect(im.composing == null);
+    // Shift tapped alone: English, the keys typed as they are.
+    _ = im.key(.{ .key = .left_shift, .pressed = true });
+    _ = im.key(.{ .key = .left_shift, .pressed = false });
+    const a = im.key(.{ .key = .a, .pressed = true, .char = 'a' });
+    try testing.expect(a.taken);
+    try testing.expectEqualStrings("a", a.commit.?);
+}
 
 fn press(im: *InputMethod, key: widget.KeyboardKey, c: ?u21) InputMethod.Outcome {
     return im.key(.{ .key = key, .pressed = true, .char = c });

@@ -74,6 +74,8 @@ pub const Language = enum {
     pa_in,
     /// Gujarati (ગુજરાતી).
     gu_in,
+    /// Korean (한국어), as South Korea writes it.
+    ko_kr,
 
     /// Its code, as BCP 47 writes it: "en-GB".
     pub fn code(l: Language) []const u8 {
@@ -117,6 +119,7 @@ pub const Language = enum {
             .fa_ir => "fa-IR",
             .pa_in => "pa-IN",
             .gu_in => "gu-IN",
+            .ko_kr => "ko-KR",
         };
     }
 
@@ -149,6 +152,7 @@ pub const Language = enum {
             .fa_ir => .persian,
             .pa_in => .punjabi,
             .gu_in => .gujarati,
+            .ko_kr => .korean,
         };
     }
 
@@ -168,6 +172,7 @@ pub const Language = enum {
             .zh_cn => "zh",
             .ja_jp => "ja",
             .ru_ru => "ru",
+            .ko_kr => "ko",
             else => null,
         };
     }
@@ -224,6 +229,7 @@ pub const Language = enum {
             .fa_ir => "فارسی",
             .pa_in => "ਪੰਜਾਬੀ",
             .gu_in => "ગુજરાતી",
+            .ko_kr => "한국어",
         };
     }
 
@@ -255,14 +261,15 @@ pub const Language = enum {
             .persian => "سلام",
             .punjabi => "ਸਤ ਸ੍ਰੀ ਅਕਾਲ",
             .gujarati => "નમસ્તે",
+            .korean => "안녕하세요",
         };
     }
 
     /// Every language, the most spoken first: languages by how many speak
     /// them (English, Chinese, Hindi, Spanish, Arabic, French, Bengali,
     /// Portuguese, Russian, Indonesian, Urdu, Punjabi, German, Japanese,
-    /// Marathi, Telugu, Turkish, Vietnamese, Tamil, Persian, Italian,
-    /// Gujarati, Ukrainian),
+    /// Marathi, Telugu, Turkish, Vietnamese, Tamil, Korean, Persian,
+    /// Italian, Gujarati, Ukrainian),
     /// and each one's places by how many speak it there.
     pub const by_speakers = [_]Language{
         .en_us, .en_gb, .en_ca, .en_au, .en_nz,
@@ -284,6 +291,7 @@ pub const Language = enum {
         .tr_tr,
         .vi_vn,
         .ta_in,
+        .ko_kr,
         .fa_ir,
         .it_it,
         .gu_in,
@@ -330,6 +338,7 @@ pub const Language = enum {
             .fa_ir => "Persian",
             .pa_in => "Punjabi",
             .gu_in => "Gujarati",
+            .ko_kr => "Korean",
             else => l.name(),
         };
     }
@@ -363,6 +372,7 @@ pub const Language = enum {
             .to_to => "Pacific/Tongatapu",
             .hi_in, .mr_in, .bn_in, .te_in, .ta_in, .pa_in, .gu_in => "Asia/Kolkata",
             .bn_bd => "Asia/Dhaka",
+            .ko_kr => "Asia/Seoul",
             .ur_pk => "Asia/Karachi",
             .ru_ru => "Europe/Moscow",
             .uk_ua => "Europe/Kyiv",
@@ -409,6 +419,7 @@ pub const Language = enum {
             .fa_ir => &.{ .ir, .us },
             .pa_in => &.{ .pa, .us },
             .gu_in => &.{ .gu, .us },
+            .ko_kr => &.{ .ko, .us },
         };
     }
 
@@ -440,6 +451,7 @@ pub const Language = enum {
             .fa_ir => .ir,
             .pa_in => .pa,
             .gu_in => .gu,
+            .ko_kr => .ko,
             // Canada's French keyboard is QWERTY: the US one, to start.
             else => .us,
         };
@@ -456,6 +468,8 @@ pub const Language = enum {
         @"12_hour_spanish",
         /// 6:05 م
         @"12_hour_arabic",
+        /// 오후 6:05
+        @"12_hour_korean",
     };
 
     pub fn clock(l: Language) Clock {
@@ -465,6 +479,7 @@ pub const Language = enum {
             .en_au, .en_nz, .mi_nz, .sm_ws, .to_to, .hi_in => .@"12_hour_lower",
             .mr_in, .bn_bd, .bn_in, .te_in, .ta_in, .ur_pk, .pa_in, .gu_in => .@"12_hour_upper",
             .ru_ru, .uk_ua, .tr_tr, .vi_vn, .id_id, .it_it, .fa_ir => .@"24_hour",
+            .ko_kr => .@"12_hour_korean",
             .es_mx, .es_co, .es_pe, .es_us => .@"12_hour_spanish",
             .ar_eg => .@"12_hour_arabic",
         };
@@ -536,6 +551,9 @@ pub const Keyboard = enum {
     pa,
     /// Gujarati's: InScript (XKB's "in(guj)").
     gu,
+    /// Korean: the 2-set (Dubeolsik) keyboard, its letters made into
+    /// syllables by the shell's input method (see its hangul.zig).
+    ko,
 
     pub fn name(k: Keyboard) []const u8 {
         return switch (k) {
@@ -566,6 +584,7 @@ pub const Keyboard = enum {
             .ir => "فارسی",
             .pa => "ਪੰਜਾਬੀ (ਇਨਸਕ੍ਰਿਪਟ)",
             .gu => "ગુજરાતી (ઇનસ્ક્રિપ્ટ)",
+            .ko => "한국어 (두벌식)",
         };
     }
 
@@ -575,7 +594,7 @@ pub const Keyboard = enum {
     pub fn iso(k: Keyboard) bool {
         return switch (k) {
             .gb, .es, .latam, .fr, .de, .br, .pt, .tr, .it => true,
-            .us, .pinyin, .romaji, .ar, .mi, .sm, .to, .deva, .bn, .te, .ta, .ur, .ru, .ua, .vn, .ir, .pa, .gu => false,
+            .us, .pinyin, .romaji, .ar, .mi, .sm, .to, .deva, .bn, .te, .ta, .ur, .ru, .ua, .vn, .ir, .pa, .gu, .ko => false,
         };
     }
 
@@ -586,6 +605,8 @@ pub const Keyboard = enum {
         return switch (k) {
             .romaji => "ja",
             .pinyin => "zh",
+            // every syllable it can make, to show
+            .ko => "ko",
             else => null,
         };
     }
@@ -628,6 +649,7 @@ pub const Keyboard = enum {
             .ir => &ir_keys,
             .pa => &guru_keys,
             .gu => &gujr_keys,
+            .ko => &ko_keys,
         };
     }
 
@@ -1143,6 +1165,23 @@ const ur_keys = [_]Key{
     .{ .code = 53, .plain = '/', .shifted = '؟' },
     .{ .code = 86, .plain = '|', .shifted = '¦' },
     .{ .code = 57, .plain = ' ', .shifted = ' ' },
+};
+
+/// Korean's 2-set (Dubeolsik) keyboard: Hangul's letters on the US one's
+/// letter keys, with Shift the doubled consonants and ㅒ and ㅖ.
+const ko_keys = blk: {
+    @setEvalBranchQuota(20_000);
+    var keys = us_keys;
+    const letters = "ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔㅁㄴㅇㄹㅎㅗㅓㅏㅣㅋㅌㅊㅍㅠㅜㅡ";
+    const shifted = "ㅃㅉㄸㄲㅆㅛㅕㅑㅒㅖㅁㄴㅇㄹㅎㅗㅓㅏㅣㅋㅌㅊㅍㅠㅜㅡ";
+    const qwerty = "qwertyuiopasdfghjklzxcvbnm";
+    const plain = codepoints(letters);
+    const shift = codepoints(shifted);
+    for (&keys) |*k| if (std.mem.indexOfScalar(u8, qwerty, std.math.cast(u8, k.plain) orelse 0)) |i| {
+        k.plain = plain[i];
+        k.shifted = shift[i];
+    };
+    break :blk keys;
 };
 
 /// The Russian keyboard (ЙЦУКЕН).
@@ -1758,6 +1797,7 @@ pub fn textIn(comptime l: Language, comptime s: []const u8) []const u8 {
         .persian => lookup(&persian.persian, s),
         .punjabi => lookup(&punjabi.punjabi, s),
         .gujarati => lookup(&gujarati.gujarati, s),
+        .korean => lookup(&korean.korean, s),
     };
     return t orelse @compileError("no " ++ @tagName(l.family()) ++ " for \"" ++ s ++ "\" (see " ++ @tagName(l.family()) ++ ".zig)");
 }
@@ -1804,9 +1844,10 @@ pub const italian = @import("italian.zig");
 pub const persian = @import("persian.zig");
 pub const punjabi = @import("punjabi.zig");
 pub const gujarati = @import("gujarati.zig");
+pub const korean = @import("korean.zig");
 
 /// The kinds of language, by their words and ways.
-pub const Family = enum { english, spanish, chinese, french, german, portuguese, japanese, arabic, maori, samoan, tongan, hindi, marathi, bengali, telugu, tamil, urdu, russian, ukrainian, turkish, vietnamese, indonesian, italian, persian, punjabi, gujarati };
+pub const Family = enum { english, spanish, chinese, french, german, portuguese, japanese, arabic, maori, samoan, tongan, hindi, marathi, bengali, telugu, tamil, urdu, russian, ukrainian, turkish, vietnamese, indonesian, italian, persian, punjabi, gujarati, korean };
 
 /// American spelling, where it differs (Canada spells as Britain does).
 const us_spelling = [_][2][]const u8{
@@ -2013,6 +2054,13 @@ const calendars = std.enums.directEnumArray(Family, Calendar, 0, .{
         .today = "આજે",
         .yesterday = "ગઈકાલે",
     },
+    .korean = .{
+        .months = .{ "1월", "2월", "3월", "4월", "5월", "6월", "7월", "8월", "9월", "10월", "11월", "12월" },
+        .months_long = .{ "1월", "2월", "3월", "4월", "5월", "6월", "7월", "8월", "9월", "10월", "11월", "12월" },
+        .weekdays = .{ "일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일" },
+        .today = "오늘",
+        .yesterday = "어제",
+    },
 });
 
 /// A date in the Solar Hijri calendar Iran keeps (the Gregorian `year`,
@@ -2064,7 +2112,7 @@ pub fn formatFullDate(buf: []u8, weekday: u3, day: u32, month: u32, year: u32) [
     var date_buf: [48]u8 = undefined;
     const date = formatLongDate(&date_buf, day, month, year);
     return switch (current.family()) {
-        .chinese, .japanese, .turkish => std.fmt.bufPrint(buf, "{s} {s}", .{ date, weekdayName(weekday) }),
+        .chinese, .japanese, .turkish, .korean => std.fmt.bufPrint(buf, "{s} {s}", .{ date, weekdayName(weekday) }),
         .french, .italian, .persian => std.fmt.bufPrint(buf, "{s} {s}", .{ weekdayName(weekday), date }),
         .arabic, .urdu => std.fmt.bufPrint(buf, "{s}، {s}", .{ weekdayName(weekday), date }),
         else => std.fmt.bufPrint(buf, "{s}, {s}", .{ weekdayName(weekday), date }),
@@ -2080,6 +2128,7 @@ pub fn formatClock(buf: []u8, hour: u32, minute: u32) []const u8 {
         .@"12_hour_lower" => std.fmt.bufPrint(buf, "{d}:{d:0>2} {s}", .{ h12, minute, if (hour < 12) "am" else "pm" }),
         .@"12_hour_spanish" => std.fmt.bufPrint(buf, "{d}:{d:0>2} {s}", .{ h12, minute, if (hour < 12) "a. m." else "p. m." }),
         .@"12_hour_arabic" => std.fmt.bufPrint(buf, "{d}:{d:0>2} {s}", .{ h12, minute, if (hour < 12) "ص" else "م" }),
+        .@"12_hour_korean" => std.fmt.bufPrint(buf, "{s} {d}:{d:0>2}", .{ if (hour < 12) "오전" else "오후", h12, minute }),
     } catch "";
 }
 
@@ -2100,6 +2149,7 @@ pub fn formatDate(buf: []u8, day_in: u32, month_in: u32, year_in: u32, with_year
     const y: ?u32 = if (with_year) year else null;
     return (switch (current.family()) {
         .chinese, .japanese => if (y) |yy| std.fmt.bufPrint(buf, "{d}年{d}月{d}日", .{ yy, month, day }) else std.fmt.bufPrint(buf, "{d}月{d}日", .{ month, day }),
+        .korean => if (y) |yy| std.fmt.bufPrint(buf, "{d}년 {d}월 {d}일", .{ yy, month, day }) else std.fmt.bufPrint(buf, "{d}월 {d}일", .{ month, day }),
         .german => if (y) |yy| std.fmt.bufPrint(buf, "{d}. {s} {d}", .{ day, m, yy }) else std.fmt.bufPrint(buf, "{d}. {s}", .{ day, m }),
         .portuguese => if (y) |yy| std.fmt.bufPrint(buf, "{d} de {s} de {d}", .{ day, m, yy }) else std.fmt.bufPrint(buf, "{d} de {s}", .{ day, m }),
         .vietnamese => if (y) |yy| std.fmt.bufPrint(buf, "{d} {s}, {d}", .{ day, m, yy }) else std.fmt.bufPrint(buf, "{d} {s}", .{ day, m }),
@@ -2127,6 +2177,7 @@ pub fn formatLongDate(buf: []u8, day_in: u32, month_in: u32, year_in: u32) []con
         .ukrainian => std.fmt.bufPrint(buf, "{d} {s} {d} р.", .{ day, m, year }),
         .vietnamese => std.fmt.bufPrint(buf, "{d} {s}, {d}", .{ day, m, year }),
         .chinese, .japanese => std.fmt.bufPrint(buf, "{d}年{d}月{d}日", .{ year, month, day }),
+        .korean => std.fmt.bufPrint(buf, "{d}년 {d}월 {d}일", .{ year, month, day }),
         .spanish, .portuguese => std.fmt.bufPrint(buf, "{d} de {s} de {d}", .{ day, m, year }),
         .german => std.fmt.bufPrint(buf, "{d}. {s} {d}", .{ day, m, year }),
         else => if (current.monthFirst()) std.fmt.bufPrint(buf, "{s} {d}, {d}", .{ m, day, year }) else std.fmt.bufPrint(buf, "{d} {s} {d}", .{ day, m, year }),
@@ -2147,7 +2198,7 @@ pub fn formatWhen(buf: []u8, secs: i64, now: i64) []const u8 {
         var clock_buf: [16]u8 = undefined;
         const clock = formatClock(&clock_buf, in_day / 3600, in_day / 60 % 60);
         const word = if (day == today) calendar().today else calendar().yesterday;
-        if (current.family() == .chinese or current.family() == .japanese) return std.fmt.bufPrint(buf, "{s} {s}", .{ word, clock }) catch "";
+        if (current.family() == .chinese or current.family() == .japanese or current.family() == .korean) return std.fmt.bufPrint(buf, "{s} {s}", .{ word, clock }) catch "";
         if (current.rightToLeft()) return std.fmt.bufPrint(buf, "{s}، {s}", .{ word, clock }) catch "";
         return std.fmt.bufPrint(buf, "{s}, {s}", .{ word, clock }) catch "";
     }
@@ -2493,6 +2544,25 @@ test "Punjabi and Gujarati: their words, dates and InScript keyboards" {
     try testing.expectEqual(@as(?u21, 'ક'), Keyboard.gu.char(37, false, false, false));
     try testing.expectEqual(@as(?u21, '૧'), Keyboard.gu.char(2, false, false, true));
     try testing.expectEqual(Keyboard.gu, Language.gu_in.keyboard());
+}
+
+test "Korean: its words, dates, clock and 2-set keyboard" {
+    defer current = .en_gb;
+    var buf: [96]u8 = undefined;
+    current = .ko_kr;
+    try testing.expectEqualStrings("설정", text("Settings"));
+    try testing.expectEqualStrings("2026년 10월 7일 수요일", formatFullDate(&buf, 3, 7, 10, 2026));
+    try testing.expectEqualStrings("10월 7일", formatDate(&buf, 7, 10, 2026, false));
+    try testing.expectEqualStrings("오후 6:05", formatClock(&buf, 18, 5));
+    try testing.expectEqualStrings("오전 9:30", formatClock(&buf, 9, 30));
+    try testing.expectEqualStrings("Asia/Seoul", Language.ko_kr.timeZone().name());
+    // Hangul's letters on the US keyboard's letter keys; Shift doubles
+    try testing.expectEqual(@as(?u21, 'ㄱ'), Keyboard.ko.char(19, false, false, false));
+    try testing.expectEqual(@as(?u21, 'ㄲ'), Keyboard.ko.char(19, true, false, false));
+    try testing.expectEqual(@as(?u21, 'ㅏ'), Keyboard.ko.char(37, false, false, false));
+    try testing.expectEqual(@as(?u21, 'ㅏ'), Keyboard.ko.char(37, true, false, false));
+    try testing.expectEqualStrings("ko", Keyboard.ko.languagePack().?);
+    try testing.expectEqualStrings("ko", Language.ko_kr.languagePack().?);
 }
 
 test "the Solar Hijri calendar" {
