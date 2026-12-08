@@ -107,13 +107,13 @@ pub const Pipelines = struct {
 /// Records a frame (after `frame.begin`): the windows (bottom first, at
 /// most `max_windows`) and the panels above them as quads. `vbo` holds the
 /// quads' vertices and must stay untouched until the frame has rendered.
-pub fn recordFrame(frame: *render.Frame, pipelines: Pipelines, preview: server.Texture, image: ?server.Texture, vbo: vc4.Bo, panels: []const ?PanelQuad, windows: []const Window) !void {
+pub fn recordFrame(frame: *render.Frame, pipelines: Pipelines, preview: server.Texture, image: ?Background, vbo: vc4.Bo, panels: []const ?PanelQuad, windows: []const Window) !void {
     std.debug.assert(windows.len <= max_windows);
     const pipeline = pipelines.quads;
     var quads: usize = 0;
     // The background image, over the colour the frame is cleared to.
     if (image) |bg| {
-        try quad(frame, pipeline, vbo, quads, bg, 0, 0, bg.width, bg.height, 0, null);
+        try bg.draw(frame, pipeline, vbo, quads, 0);
         quads += 1;
     }
     for (windows) |w| {
@@ -232,6 +232,29 @@ fn quadUvs(transform: u3) [4][2]f32 {
     if (transform & 4 == 0) return rot;
     return .{ rot[2], rot[3], rot[0], rot[1] };
 }
+
+/// The background image, drawn to cover the screen (`width` by `height`):
+/// scaled by the GPU to fill it, cropped in the middle.
+pub const Background = struct {
+    texture: server.Texture,
+    width: u32,
+    height: u32,
+
+    /// Draws it with the screen's row `y` at the top of the frame.
+    fn draw(bg: Background, frame: *render.Frame, pipeline: *shader.Pipeline, vbo: vc4.Bo, index: usize, y: i32) !void {
+        const t = bg.texture;
+        const part = background_mod.shownPart(t.width, t.height, bg.width, bg.height);
+        const tw: f32 = @floatFromInt(t.width);
+        const th: f32 = @floatFromInt(t.height);
+        const left: f32 = @floatCast(part[0] / tw);
+        const top: f32 = @floatCast(part[1] / th);
+        const right: f32 = @floatCast((part[0] + part[2]) / tw);
+        const bottom: f32 = @floatCast((part[1] + part[3]) / th);
+        // Its own size: sampled, not filtered.
+        const filter: texture.Filter = if (t.width == bg.width and t.height == bg.height) .nearest else .linear;
+        try rect(frame, pipeline, vbo, index, t, 0, y, bg.width, bg.height, .{ .{ left, top }, .{ left, bottom }, .{ right, top }, .{ right, bottom } }, filter, null);
+    }
+};
 
 /// Draws a texture with its top left at (x, y) and logical size (qw, qh).
 fn quad(frame: *render.Frame, pipeline: *shader.Pipeline, vbo: vc4.Bo, index: usize, t: server.Texture, x: i32, y: i32, qw: u32, qh: u32, transform: u3, scissor: ?render.Viewport) !void {
@@ -731,8 +754,8 @@ pub const Renderer = struct {
             .format = if (alphaPlane(p)) .argb8888 else .xrgb8888,
         }, .{ .clear = if (band_y != null) r.background else 0 });
         var n: usize = 0;
-        if (band_y) |y| if (r.background_image) |bg| {
-            try quad(&static_frame, &r.quads, r.vbo, n, bg, 0, -y, bg.width, bg.height, 0, null);
+        if (band_y) |y| if (r.backgroundCover()) |bg| {
+            try bg.draw(&static_frame, &r.quads, r.vbo, n, -y);
             n += 1;
         };
         const t: server.Texture = .{ .handle = handle, .width = p.width, .height = p.height, .format = .argb8888 };
@@ -771,7 +794,7 @@ pub const Renderer = struct {
         static_frame.begin(r.display.backTarget(), .{ .clear = r.background });
         turning = r.turn;
         defer turning = .none;
-        try recordFrame(&static_frame, r.pipelines(), try r.previewTexture(), r.background_image, r.vbo, &quads, windows);
+        try recordFrame(&static_frame, r.pipelines(), try r.previewTexture(), r.backgroundCover(), r.vbo, &quads, windows);
         const seqno = try r.dev.submit(static_frame.finish());
         try r.dev.waitSeqno(seqno, std.time.ns_per_s);
         vc4.drm.setCursor(r.dev.fd, r.display.output.crtc_id, 0, 0, 0) catch {};
@@ -876,11 +899,17 @@ pub const Renderer = struct {
         static_frame.begin(r.display.backTarget(), .{ .clear = r.background });
         turning = r.turn;
         defer turning = .none;
-        try recordFrame(&static_frame, r.pipelines(), try r.previewTexture(), r.background_image, r.vbo, &quads, windows);
+        try recordFrame(&static_frame, r.pipelines(), try r.previewTexture(), r.backgroundCover(), r.vbo, &quads, windows);
         const t1 = sys.nowNs();
         const seqno = try r.dev.submit(static_frame.finish());
         try r.dev.waitSeqno(seqno, std.time.ns_per_s);
         return .{ .cpu_ns = t1 - t0, .gpu_ns = sys.nowNs() - t1 };
+    }
+
+    /// The background image, if any, drawn to cover the screen.
+    fn backgroundCover(r: *const Renderer) ?Background {
+        const t = r.background_image orelse return null;
+        return .{ .texture = t, .width = r.width, .height = r.height };
     }
 
     /// Shows `image` (made by `background.prepare`) over the background
@@ -1048,7 +1077,7 @@ pub const Renderer = struct {
             const n = @min(rows, r.height - top);
             band_top = @intCast(top);
             capture_frame.begin(.{ .handle = bo.handle, .width = @intCast(r.width), .height = @intCast(n), .tiling = .linear }, .{ .clear = r.background });
-            try recordFrame(&capture_frame, r.pipelines(), try r.previewTexture(), r.background_image, r.vbo, &quads, windows);
+            try recordFrame(&capture_frame, r.pipelines(), try r.previewTexture(), r.backgroundCover(), r.vbo, &quads, windows);
             const seqno = try r.dev.submit(capture_frame.finish());
             try r.dev.waitSeqno(seqno, std.time.ns_per_s);
             for (0..n) |y| {
