@@ -1592,7 +1592,7 @@ pub fn build(b: *std.Build) void {
         service.root_module.strip = true;
         run_mkinitramfs.addPrefixedArtifactArg("--program=os/speech/reo-speech=", service);
         // (Russian's and Mandarin's, big, come with their language packs.)
-        for ([_][]const u8{ "mi", "es", "fr", "de", "pt", "ar", "ja", "hi", "mr", "bn", "te", "ta", "ur", "pa", "gu", "ko", "uk", "tr", "vi", "id", "it", "fa" }) |name|
+        for ([_][]const u8{ "mi", "es", "fr", "de", "pt", "ar", "ja", "hi", "mr", "bn", "te", "ta", "ur", "pa", "gu", "ko", "uk", "tr", "vi", "id", "it", "fa", "sw", "pl", "ms", "nl", "ro" }) |name|
             run_mkinitramfs.addPrefixedFileArg(b.fmt("--file=os/speech/{s}_dict=", .{name}), reo.path(b.fmt("data/{s}_dict", .{name})));
     }
     // The Wi-Fi chips' firmware, for the kernel to load.

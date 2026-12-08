@@ -667,7 +667,7 @@ test "no page needs the window wider than the least it can be" {
     var n: u64 = 0;
     // In English, and in Spanish (longer).
     defer locale.current = .en_gb;
-    for ([_]locale.Language{ .en_gb, .es_es, .es_mx, .zh_cn, .fr_fr, .de_de, .pt_br, .pt_pt, .ja_jp, .ar_eg, .hi_in, .mr_in, .bn_bd, .te_in, .ta_in, .ur_pk, .ru_ru, .uk_ua, .tr_tr, .vi_vn, .id_id, .it_it, .fa_ir, .pa_in, .gu_in, .ko_kr }) |lang| for (std.enums.values(Page)) |pg| {
+    for ([_]locale.Language{ .en_gb, .es_es, .es_mx, .zh_cn, .fr_fr, .de_de, .pt_br, .pt_pt, .ja_jp, .ar_eg, .hi_in, .mr_in, .bn_bd, .te_in, .ta_in, .ur_pk, .ru_ru, .uk_ua, .tr_tr, .vi_vn, .id_id, .it_it, .fa_ir, .pa_in, .gu_in, .ko_kr, .sw_ke, .pl_pl, .ms_my, .nl_nl, .ro_ro }) |lang| for (std.enums.values(Page)) |pg| {
         locale.current = lang;
         n += 1;
         u.frame(1000, 680, n, Settings{ .commit = "574d538", .system = &d.sys, .usage = d.usage, .network = &d.net, .manager = &wifi, .apps = sample_apps });

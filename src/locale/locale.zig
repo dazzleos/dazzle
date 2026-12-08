@@ -76,6 +76,17 @@ pub const Language = enum {
     gu_in,
     /// Korean (한국어), as South Korea writes it.
     ko_kr,
+    /// Swahili (Kiswahili), in Kenya and in Tanzania.
+    sw_ke,
+    sw_tz,
+    /// Polish (Polski).
+    pl_pl,
+    /// Malay (Bahasa Melayu), as Malaysia writes it.
+    ms_my,
+    /// Dutch (Nederlands), as the Netherlands speaks it.
+    nl_nl,
+    /// Romanian (Română).
+    ro_ro,
 
     /// Its code, as BCP 47 writes it: "en-GB".
     pub fn code(l: Language) []const u8 {
@@ -120,6 +131,12 @@ pub const Language = enum {
             .pa_in => "pa-IN",
             .gu_in => "gu-IN",
             .ko_kr => "ko-KR",
+            .sw_ke => "sw-KE",
+            .sw_tz => "sw-TZ",
+            .pl_pl => "pl-PL",
+            .ms_my => "ms-MY",
+            .nl_nl => "nl-NL",
+            .ro_ro => "ro-RO",
         };
     }
 
@@ -153,6 +170,11 @@ pub const Language = enum {
             .pa_in => .punjabi,
             .gu_in => .gujarati,
             .ko_kr => .korean,
+            .sw_ke, .sw_tz => .swahili,
+            .pl_pl => .polish,
+            .ms_my => .malay,
+            .nl_nl => .dutch,
+            .ro_ro => .romanian,
         };
     }
 
@@ -230,6 +252,12 @@ pub const Language = enum {
             .pa_in => "ਪੰਜਾਬੀ",
             .gu_in => "ગુજરાતી",
             .ko_kr => "한국어",
+            .sw_ke => "Kiswahili (Kenya)",
+            .sw_tz => "Kiswahili (Tanzania)",
+            .pl_pl => "Polski",
+            .ms_my => "Bahasa Melayu",
+            .nl_nl => "Nederlands",
+            .ro_ro => "Română",
         };
     }
 
@@ -262,14 +290,20 @@ pub const Language = enum {
             .punjabi => "ਸਤ ਸ੍ਰੀ ਅਕਾਲ",
             .gujarati => "નમસ્તે",
             .korean => "안녕하세요",
+            .swahili => "Habari",
+            .polish => "Cześć",
+            .malay => "Helo",
+            .dutch => "Hallo",
+            .romanian => "Bună",
         };
     }
 
     /// Every language, the most spoken first: languages by how many speak
     /// them (English, Chinese, Hindi, Spanish, Arabic, French, Bengali,
     /// Portuguese, Russian, Indonesian, Urdu, Punjabi, German, Japanese,
-    /// Marathi, Telugu, Turkish, Vietnamese, Tamil, Korean, Persian,
-    /// Italian, Gujarati, Ukrainian),
+    /// Marathi, Telugu, Turkish, Vietnamese, Tamil, Korean, Swahili,
+    /// Persian, Italian, Gujarati, Malay, Polish, Ukrainian, Romanian,
+    /// Dutch),
     /// and each one's places by how many speak it there.
     pub const by_speakers = [_]Language{
         .en_us, .en_gb, .en_ca, .en_au, .en_nz,
@@ -292,10 +326,15 @@ pub const Language = enum {
         .vi_vn,
         .ta_in,
         .ko_kr,
+        .sw_tz, .sw_ke,
         .fa_ir,
         .it_it,
         .gu_in,
+        .ms_my,
+        .pl_pl,
         .uk_ua,
+        .ro_ro,
+        .nl_nl,
         .mi_nz,
         .sm_ws,
         .to_to,
@@ -339,6 +378,12 @@ pub const Language = enum {
             .pa_in => "Punjabi",
             .gu_in => "Gujarati",
             .ko_kr => "Korean",
+            .sw_ke => "Swahili (Kenya)",
+            .sw_tz => "Swahili (Tanzania)",
+            .pl_pl => "Polish",
+            .ms_my => "Malay",
+            .nl_nl => "Dutch",
+            .ro_ro => "Romanian",
             else => l.name(),
         };
     }
@@ -381,6 +426,12 @@ pub const Language = enum {
             .id_id => "Asia/Jakarta",
             .it_it => "Europe/Rome",
             .fa_ir => "Asia/Tehran",
+            .sw_ke => "Africa/Nairobi",
+            .sw_tz => "Africa/Dar_es_Salaam",
+            .pl_pl => "Europe/Warsaw",
+            .ms_my => "Asia/Kuala_Lumpur",
+            .nl_nl => "Europe/Amsterdam",
+            .ro_ro => "Europe/Bucharest",
         }) orelse .utc;
     }
 
@@ -420,6 +471,10 @@ pub const Language = enum {
             .pa_in => &.{ .pa, .us },
             .gu_in => &.{ .gu, .us },
             .ko_kr => &.{ .ko, .us },
+            .sw_ke, .sw_tz, .ms_my => &.{ .us, .gb },
+            .pl_pl => &.{ .pl, .us },
+            .nl_nl => &.{ .us_intl, .us },
+            .ro_ro => &.{ .ro, .us },
         };
     }
 
@@ -452,6 +507,9 @@ pub const Language = enum {
             .pa_in => .pa,
             .gu_in => .gu,
             .ko_kr => .ko,
+            .pl_pl => .pl,
+            .nl_nl => .us_intl,
+            .ro_ro => .ro,
             // Canada's French keyboard is QWERTY: the US one, to start.
             else => .us,
         };
@@ -470,6 +528,8 @@ pub const Language = enum {
         @"12_hour_arabic",
         /// 오후 6:05
         @"12_hour_korean",
+        /// 6:05 PTG
+        @"12_hour_malay",
     };
 
     pub fn clock(l: Language) Clock {
@@ -479,6 +539,8 @@ pub const Language = enum {
             .en_au, .en_nz, .mi_nz, .sm_ws, .to_to, .hi_in => .@"12_hour_lower",
             .mr_in, .bn_bd, .bn_in, .te_in, .ta_in, .ur_pk, .pa_in, .gu_in => .@"12_hour_upper",
             .ru_ru, .uk_ua, .tr_tr, .vi_vn, .id_id, .it_it, .fa_ir => .@"24_hour",
+            .sw_ke, .sw_tz, .pl_pl, .nl_nl, .ro_ro => .@"24_hour",
+            .ms_my => .@"12_hour_malay",
             .ko_kr => .@"12_hour_korean",
             .es_mx, .es_co, .es_pe, .es_us => .@"12_hour_spanish",
             .ar_eg => .@"12_hour_arabic",
@@ -554,6 +616,16 @@ pub const Keyboard = enum {
     /// Korean: the 2-set (Dubeolsik) keyboard, its letters made into
     /// syllables by the shell's input method (see its hangul.zig).
     ko,
+    /// Polish programmer's (XKB's "pl"): the US keyboard, AltGr typing
+    /// ą ć ę ł ń ó ś ź ż (and with Shift their capitals), and €.
+    pl,
+    /// Romanian standard (XKB's "ro(std)"): ă î â ș ț where the US
+    /// keyboard has [ ] \ ; ' (AltGr typing those), „ and ”.
+    ro,
+    /// US international, with AltGr dead keys (XKB's "us(altgr-intl)"):
+    /// the US keyboard, AltGr typing é ë ï ö ü and the like, and the
+    /// accents (´ ¨ ` ~ ^) as dead keys.
+    us_intl,
 
     pub fn name(k: Keyboard) []const u8 {
         return switch (k) {
@@ -585,6 +657,9 @@ pub const Keyboard = enum {
             .pa => "ਪੰਜਾਬੀ (ਇਨਸਕ੍ਰਿਪਟ)",
             .gu => "ગુજરાતી (ઇનસ્ક્રિપ્ટ)",
             .ko => "한국어 (두벌식)",
+            .pl => "Polski (programisty)",
+            .ro => "Română (standard)",
+            .us_intl => "English (US, international)",
         };
     }
 
@@ -593,8 +668,8 @@ pub const Keyboard = enum {
     /// rather than ANSI's (as the US's).
     pub fn iso(k: Keyboard) bool {
         return switch (k) {
-            .gb, .es, .latam, .fr, .de, .br, .pt, .tr, .it => true,
-            .us, .pinyin, .romaji, .ar, .mi, .sm, .to, .deva, .bn, .te, .ta, .ur, .ru, .ua, .vn, .ir, .pa, .gu, .ko => false,
+            .gb, .es, .latam, .fr, .de, .br, .pt, .tr, .it, .ro => true,
+            .us, .pinyin, .romaji, .ar, .mi, .sm, .to, .deva, .bn, .te, .ta, .ur, .ru, .ua, .vn, .ir, .pa, .gu, .ko, .pl, .us_intl => false,
         };
     }
 
@@ -650,6 +725,9 @@ pub const Keyboard = enum {
             .pa => &guru_keys,
             .gu => &gujr_keys,
             .ko => &ko_keys,
+            .pl => &pl_keys,
+            .ro => &ro_keys,
+            .us_intl => &us_intl_keys,
         };
     }
 
@@ -727,6 +805,7 @@ pub fn capital(c: u21) u21 {
         0x101...0x137, 0x14b...0x177 => if (c % 2 == 1) c - 1 else c,
         0x13a...0x148, 0x17a...0x17e => if (c % 2 == 0) c - 1 else c,
         0x1a1, 0x1b0, 0x491 => c - 1, // ơ ư ґ
+        0x219, 0x21b => c - 1, // ș ț
         0x1ea1...0x1ef9 => if (c % 2 == 1) c - 1 else c, // Vietnamese's
         else => c,
     };
@@ -1307,6 +1386,126 @@ const it_keys = blk: {
     break :blk keys;
 };
 
+/// Polish programmer's: the US keyboard, AltGr and a letter typing ą ć ę
+/// ł ń ó ś ź ż (ź on X, as XKB has it), AltGr and 5 the euro.
+const pl_keys = blk: {
+    var keys = us_keys;
+    for (&keys) |*k| {
+        const pl: ?[2]u21 = switch (k.code) {
+            30 => .{ 'ą', 'Ą' },
+            46 => .{ 'ć', 'Ć' },
+            18 => .{ 'ę', 'Ę' },
+            38 => .{ 'ł', 'Ł' },
+            49 => .{ 'ń', 'Ń' },
+            24 => .{ 'ó', 'Ó' },
+            31 => .{ 'ś', 'Ś' },
+            45 => .{ 'ź', 'Ź' },
+            44 => .{ 'ż', 'Ż' },
+            else => null,
+        };
+        if (pl) |l| {
+            k.altgr = l[0];
+            k.altgr_shifted = l[1];
+        }
+        if (k.code == 6) k.altgr = '€';
+    }
+    break :blk keys;
+};
+
+/// Romanian standard: ă î â ș ț on the US keyboard's [ ] \ ; ' keys (AltGr
+/// typing what the US keyboard has there), „ and ” on the key before 1,
+/// and on AltGr € § ß đ ł © « ».
+const ro_keys = blk: {
+    var keys = us_keys;
+    for (&keys) |*k| {
+        const ro: ?[4]u21 = switch (k.code) {
+            41 => .{ '„', '”', '`', '~' },
+            26 => .{ 'ă', 'Ă', '[', '{' },
+            27 => .{ 'î', 'Î', ']', '}' },
+            43 => .{ 'â', 'Â', '\\', '|' },
+            39 => .{ 'ș', 'Ș', ';', ':' },
+            40 => .{ 'ț', 'Ț', '\'', '"' },
+            86 => .{ '\\', '|', '\\', '|' },
+            else => null,
+        };
+        if (ro) |r| {
+            k.plain = r[0];
+            k.shifted = r[1];
+            k.altgr = r[2];
+            k.altgr_shifted = r[3];
+        }
+        const altgr: ?[2]u21 = switch (k.code) {
+            18 => .{ '€', '€' },
+            25 => .{ '§', '§' },
+            31 => .{ 'ß', 'ẞ' },
+            32 => .{ 'đ', 'Đ' },
+            38 => .{ 'ł', 'Ł' },
+            46 => .{ '©', '©' },
+            51 => .{ '<', '«' },
+            52 => .{ '>', '»' },
+            else => null,
+        };
+        if (altgr) |a| {
+            k.altgr = a[0];
+            k.altgr_shifted = a[1];
+        }
+    }
+    break :blk keys;
+};
+
+/// US international with AltGr dead keys: the US keyboard, AltGr typing
+/// the accented letters (é on E, ë on R, ï on J ...), and the accents as
+/// dead keys on AltGr and ` ' 6.
+const us_intl_keys = blk: {
+    var keys = us_keys;
+    for (&keys) |*k| {
+        const intl: ?[2]u21 = switch (k.code) {
+            2 => .{ '¹', '¡' },
+            3 => .{ '²', '²' },
+            4 => .{ '³', '³' },
+            5 => .{ '¤', '£' },
+            6 => .{ '€', '€' },
+            7 => .{ dead_circumflex, '¼' },
+            12 => .{ '¥', '¥' },
+            13 => .{ '×', '÷' },
+            16 => .{ 'ä', 'Ä' },
+            17 => .{ 'å', 'Å' },
+            18 => .{ 'é', 'É' },
+            19 => .{ 'ë', 'Ë' },
+            20 => .{ 'þ', 'Þ' },
+            21 => .{ 'ü', 'Ü' },
+            22 => .{ 'ú', 'Ú' },
+            23 => .{ 'í', 'Í' },
+            24 => .{ 'ó', 'Ó' },
+            25 => .{ 'ö', 'Ö' },
+            26 => .{ '«', '“' },
+            27 => .{ '»', '”' },
+            30 => .{ 'á', 'Á' },
+            31 => .{ 'ß', '§' },
+            32 => .{ 'ð', 'Ð' },
+            36 => .{ 'ï', 'Ï' },
+            37 => .{ 'œ', 'Œ' },
+            38 => .{ 'ø', 'Ø' },
+            39 => .{ '¶', '°' },
+            40 => .{ dead_acute, dead_diaeresis },
+            41 => .{ dead_grave, dead_tilde },
+            44 => .{ 'æ', 'Æ' },
+            45 => .{ 'œ', 'Œ' },
+            46 => .{ '©', '¢' },
+            49 => .{ 'ñ', 'Ñ' },
+            50 => .{ 'µ', '±' },
+            51 => .{ 'ç', 'Ç' },
+            53 => .{ '¿', '¿' },
+            else => null,
+        };
+        if (intl) |i| {
+            k.altgr = i[0];
+            k.altgr_shifted = i[1];
+        }
+    }
+    break :blk keys;
+};
+
 /// Persian (XKB's "ir"): its letters, with Shift the harakat and
 /// punctuation; Western digits, AltGr typing Persian's; Shift and the key
 /// after D (ذ), a zero-width non-joiner.
@@ -1798,6 +1997,11 @@ pub fn textIn(comptime l: Language, comptime s: []const u8) []const u8 {
         .punjabi => lookup(&punjabi.punjabi, s),
         .gujarati => lookup(&gujarati.gujarati, s),
         .korean => lookup(&korean.korean, s),
+        .swahili => lookup(&swahili.swahili, s),
+        .polish => lookup(&polish.polish, s),
+        .malay => lookup(&malay.malay, s),
+        .dutch => lookup(&dutch.dutch, s),
+        .romanian => lookup(&romanian.romanian, s),
     };
     return t orelse @compileError("no " ++ @tagName(l.family()) ++ " for \"" ++ s ++ "\" (see " ++ @tagName(l.family()) ++ ".zig)");
 }
@@ -1845,9 +2049,14 @@ pub const persian = @import("persian.zig");
 pub const punjabi = @import("punjabi.zig");
 pub const gujarati = @import("gujarati.zig");
 pub const korean = @import("korean.zig");
+pub const swahili = @import("swahili.zig");
+pub const polish = @import("polish.zig");
+pub const malay = @import("malay.zig");
+pub const dutch = @import("dutch.zig");
+pub const romanian = @import("romanian.zig");
 
 /// The kinds of language, by their words and ways.
-pub const Family = enum { english, spanish, chinese, french, german, portuguese, japanese, arabic, maori, samoan, tongan, hindi, marathi, bengali, telugu, tamil, urdu, russian, ukrainian, turkish, vietnamese, indonesian, italian, persian, punjabi, gujarati, korean };
+pub const Family = enum { english, spanish, chinese, french, german, portuguese, japanese, arabic, maori, samoan, tongan, hindi, marathi, bengali, telugu, tamil, urdu, russian, ukrainian, turkish, vietnamese, indonesian, italian, persian, punjabi, gujarati, korean, swahili, polish, malay, dutch, romanian };
 
 /// American spelling, where it differs (Canada spells as Britain does).
 const us_spelling = [_][2][]const u8{
@@ -2061,6 +2270,45 @@ const calendars = std.enums.directEnumArray(Family, Calendar, 0, .{
         .today = "오늘",
         .yesterday = "어제",
     },
+    .swahili = .{
+        .months = .{ "Jan", "Feb", "Mac", "Apr", "Mei", "Jun", "Jul", "Ago", "Sep", "Okt", "Nov", "Des" },
+        .months_long = .{ "Januari", "Februari", "Machi", "Aprili", "Mei", "Juni", "Julai", "Agosti", "Septemba", "Oktoba", "Novemba", "Desemba" },
+        .weekdays = .{ "Jumapili", "Jumatatu", "Jumanne", "Jumatano", "Alhamisi", "Ijumaa", "Jumamosi" },
+        .today = "Leo",
+        .yesterday = "Jana",
+    },
+    // Polish writes them in lower case, a date's month as "of" it
+    // (października).
+    .polish = .{
+        .months = .{ "sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru" },
+        .months_long = .{ "stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia" },
+        .weekdays = .{ "niedziela", "poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota" },
+        .today = "Dzisiaj",
+        .yesterday = "Wczoraj",
+    },
+    .malay = .{
+        .months = .{ "Jan", "Feb", "Mac", "Apr", "Mei", "Jun", "Jul", "Ogo", "Sep", "Okt", "Nov", "Dis" },
+        .months_long = .{ "Januari", "Februari", "Mac", "April", "Mei", "Jun", "Julai", "Ogos", "September", "Oktober", "November", "Disember" },
+        .weekdays = .{ "Ahad", "Isnin", "Selasa", "Rabu", "Khamis", "Jumaat", "Sabtu" },
+        .today = "Hari ini",
+        .yesterday = "Semalam",
+    },
+    // Dutch writes them in lower case.
+    .dutch = .{
+        .months = .{ "jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec" },
+        .months_long = .{ "januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december" },
+        .weekdays = .{ "zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag" },
+        .today = "Vandaag",
+        .yesterday = "Gisteren",
+    },
+    // Romanian writes them in lower case.
+    .romanian = .{
+        .months = .{ "ian.", "feb.", "mar.", "apr.", "mai", "iun.", "iul.", "aug.", "sept.", "oct.", "nov.", "dec." },
+        .months_long = .{ "ianuarie", "februarie", "martie", "aprilie", "mai", "iunie", "iulie", "august", "septembrie", "octombrie", "noiembrie", "decembrie" },
+        .weekdays = .{ "duminică", "luni", "marți", "miercuri", "joi", "vineri", "sâmbătă" },
+        .today = "Azi",
+        .yesterday = "Ieri",
+    },
 });
 
 /// A date in the Solar Hijri calendar Iran keeps (the Gregorian `year`,
@@ -2113,7 +2361,7 @@ pub fn formatFullDate(buf: []u8, weekday: u3, day: u32, month: u32, year: u32) [
     const date = formatLongDate(&date_buf, day, month, year);
     return switch (current.family()) {
         .chinese, .japanese, .turkish, .korean => std.fmt.bufPrint(buf, "{s} {s}", .{ date, weekdayName(weekday) }),
-        .french, .italian, .persian => std.fmt.bufPrint(buf, "{s} {s}", .{ weekdayName(weekday), date }),
+        .french, .italian, .persian, .dutch => std.fmt.bufPrint(buf, "{s} {s}", .{ weekdayName(weekday), date }),
         .arabic, .urdu => std.fmt.bufPrint(buf, "{s}، {s}", .{ weekdayName(weekday), date }),
         else => std.fmt.bufPrint(buf, "{s}, {s}", .{ weekdayName(weekday), date }),
     } catch "";
@@ -2129,6 +2377,7 @@ pub fn formatClock(buf: []u8, hour: u32, minute: u32) []const u8 {
         .@"12_hour_spanish" => std.fmt.bufPrint(buf, "{d}:{d:0>2} {s}", .{ h12, minute, if (hour < 12) "a. m." else "p. m." }),
         .@"12_hour_arabic" => std.fmt.bufPrint(buf, "{d}:{d:0>2} {s}", .{ h12, minute, if (hour < 12) "ص" else "م" }),
         .@"12_hour_korean" => std.fmt.bufPrint(buf, "{s} {d}:{d:0>2}", .{ if (hour < 12) "오전" else "오후", h12, minute }),
+        .@"12_hour_malay" => std.fmt.bufPrint(buf, "{d}:{d:0>2} {s}", .{ h12, minute, if (hour < 12) "PG" else "PTG" }),
     } catch "";
 }
 
@@ -2563,6 +2812,56 @@ test "Korean: its words, dates, clock and 2-set keyboard" {
     try testing.expectEqual(@as(?u21, 'ㅏ'), Keyboard.ko.char(37, true, false, false));
     try testing.expectEqualStrings("ko", Keyboard.ko.languagePack().?);
     try testing.expectEqualStrings("ko", Language.ko_kr.languagePack().?);
+}
+
+test "Swahili, Polish, Malay, Dutch and Romanian: words, dates, clocks and keyboards" {
+    defer current = .en_gb;
+    var buf: [96]u8 = undefined;
+    current = .sw_tz;
+    try testing.expectEqualStrings("Mipangilio", text("Settings"));
+    try testing.expectEqualStrings("Jumatano, 7 Oktoba 2026", formatFullDate(&buf, 3, 7, 10, 2026));
+    try testing.expectEqualStrings("Zimebaki dakika 5 leo", bufPrint(&buf, "{d} minute{s} left today", .{ 5, plural(5) }));
+    try testing.expectEqualStrings("Africa/Dar_es_Salaam", Language.sw_tz.timeZone().name());
+    current = .pl_pl;
+    try testing.expectEqualStrings("Ustawienia", text("Settings"));
+    try testing.expectEqualStrings("środa, 7 października 2026", formatFullDate(&buf, 3, 7, 10, 2026));
+    try testing.expectEqualStrings("2 godz. i 5 min", bufPrint(&buf, "{d} hour{s} and {d} minute{s}", .{ 2, plural(2), 5, plural(5) }));
+    current = .ms_my;
+    try testing.expectEqualStrings("Tetapan", text("Settings"));
+    try testing.expectEqualStrings("Rabu, 7 Oktober 2026", formatFullDate(&buf, 3, 7, 10, 2026));
+    try testing.expectEqualStrings("6:05 PTG", formatClock(&buf, 18, 5));
+    try testing.expectEqualStrings("9:30 PG", formatClock(&buf, 9, 30));
+    current = .nl_nl;
+    try testing.expectEqualStrings("Instellingen", text("Settings"));
+    try testing.expectEqualStrings("woensdag 7 oktober 2026", formatFullDate(&buf, 3, 7, 10, 2026));
+    try testing.expectEqualStrings("7 okt", formatDate(&buf, 7, 10, 2026, false));
+    current = .ro_ro;
+    try testing.expectEqualStrings("Setări", text("Settings"));
+    try testing.expectEqualStrings("miercuri, 7 octombrie 2026", formatFullDate(&buf, 3, 7, 10, 2026));
+    try testing.expectEqualStrings("18:05", formatClock(&buf, 18, 5));
+
+    // Polish: AltGr types its letters, with Shift their capitals
+    try testing.expectEqual(Keyboard.pl, Language.pl_pl.keyboard());
+    try testing.expectEqual(@as(?u21, 'ą'), Keyboard.pl.char(30, false, false, true));
+    try testing.expectEqual(@as(?u21, 'Ą'), Keyboard.pl.char(30, true, false, true));
+    try testing.expectEqual(@as(?u21, 'ł'), Keyboard.pl.char(38, false, false, true));
+    try testing.expectEqual(@as(?u21, 'ź'), Keyboard.pl.char(45, false, false, true));
+    try testing.expectEqual(@as(?u21, 'ż'), Keyboard.pl.char(44, false, false, true));
+    // Romanian: ș and ț where the US keyboard has ; and ', Caps Lock
+    // giving their capitals
+    try testing.expectEqual(@as(?u21, 'ș'), Keyboard.ro.char(39, false, false, false));
+    try testing.expectEqual(@as(?u21, 'Ș'), Keyboard.ro.char(39, false, true, false));
+    try testing.expectEqual(@as(?u21, 'Ț'), Keyboard.ro.char(40, true, false, false));
+    try testing.expectEqual(@as(?u21, ';'), Keyboard.ro.char(39, false, false, true));
+    try testing.expectEqual(@as(?u21, 'ă'), Keyboard.ro.char(26, false, false, false));
+    try testing.expectEqual(@as(?u21, '„'), Keyboard.ro.char(41, false, false, false));
+    // US international: AltGr types é and ë, and the accents as dead keys
+    try testing.expectEqual(Keyboard.us_intl, Language.nl_nl.keyboard());
+    try testing.expectEqual(@as(?u21, 'é'), Keyboard.us_intl.char(18, false, false, true));
+    try testing.expectEqual(@as(?u21, 'Ë'), Keyboard.us_intl.char(19, true, false, true));
+    try testing.expectEqual(@as(?u21, '\''), Keyboard.us_intl.char(40, false, false, false));
+    try testing.expectEqual(@as(?u21, dead_acute), Keyboard.us_intl.char(40, false, false, true));
+    try testing.expectEqual(@as(?u21, 'è'), compose(Keyboard.us_intl.char(41, false, false, true).?, 'e'));
 }
 
 test "the Solar Hijri calendar" {

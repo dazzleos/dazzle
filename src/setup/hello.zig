@@ -91,23 +91,28 @@ pub const State = struct {
     /// When the last was picked, or the arrow pressed.
     changed_ns: u64 = 0,
 
-    /// Places the words evenly (rows of c and c - 1 words by turns, c as
-    /// many as suit a wide screen), each a little off its place, and which
-    /// word is where shuffled.
+    /// Places the words evenly (in rows as full as each other, as many to
+    /// a row as suit a wide screen), each a little off its place, and
+    /// which word is where shuffled.
     fn place(st: *State, seed: u64) void {
         var prng: std.Random.DefaultPrng = .init(seed);
         const r = prng.random();
         const n = words.len;
         var spots: [max_words][2]f32 = undefined;
         var rows: [max_words]usize = undefined;
-        var n_rows: usize = 0;
-        // About as many across as down, on a screen 1.6 times as wide.
+        // About as many across as down, on a screen 1.6 times as wide: as
+        // few rows as hold the words c to a row, each as full as the
+        // others, the rows with one more every other row first.
         const c: usize = @max(3, @as(usize, @intFromFloat(@ceil(@sqrt(@as(f32, @floatFromInt(n)) * wide)))));
-        var left = n;
-        while (left > 0) : (n_rows += 1) {
-            const want: usize = if (n_rows % 2 == 0) c else c - 1;
-            rows[n_rows] = @min(want, left);
-            left -= rows[n_rows];
+        const n_rows = (n + c - 1) / c;
+        for (rows[0..n_rows]) |*count| count.* = n / n_rows;
+        var extra = n % n_rows;
+        for ([_]usize{ 0, 1 }) |parity| {
+            var row = parity;
+            while (row < n_rows and extra > 0) : (row += 2) {
+                rows[row] += 1;
+                extra -= 1;
+            }
         }
         var k: usize = 0;
         for (rows[0..n_rows], 0..) |count, row| {
