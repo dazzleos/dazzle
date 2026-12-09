@@ -84,6 +84,9 @@ pub const fallback_font_files = [_][]const u8{
     "NotoSansGujarati-Regular.ttf",
     "NotoSansTelugu-Regular.ttf",
     "NotoSansTamil-Regular.ttf",
+    "NotoSansKannada-Regular.ttf",
+    "NotoSansMalayalam-Regular.ttf",
+    "NotoSansOriya-Regular.ttf",
 };
 
 /// The fallback fonts' licences, beside them.
@@ -97,6 +100,9 @@ pub const fallback_licence_files = [_][]const u8{
     "NotoSansGujarati-LICENSE.txt",
     "NotoSansTelugu-LICENSE.txt",
     "NotoSansTamil-LICENSE.txt",
+    "NotoSansKannada-LICENSE.txt",
+    "NotoSansMalayalam-LICENSE.txt",
+    "NotoSansOriya-LICENSE.txt",
 };
 
 test {

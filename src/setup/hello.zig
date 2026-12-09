@@ -50,11 +50,15 @@ pub const words: []const Word = blk: {
     break :blk out;
 };
 
-pub const max_words = 32;
+pub const max_words = 36;
 
 /// How much wider than tall the screen is, about (the words are spread
 /// over it, as it shows them).
 const wide = 1.6;
+
+/// How far apart the words are at least, as they look (a screen's height
+/// is 1).
+const min_apart = 0.15;
 
 /// When things happen (ns).
 const fade_in_after: u64 = 400 * std.time.ns_per_ms;
@@ -118,11 +122,16 @@ pub const State = struct {
         for (rows[0..n_rows], 0..) |count, row| {
             for (0..count) |i| {
                 // Within the middle of the screen, each a little off its
-                // place (by up to a sixth of the space between them).
+                // place: by up to a sixth of the space between them, or
+                // less if that would bring two too close.
                 const step: [2]f32 = .{ 0.84 / @as(f32, @floatFromInt(count)), 0.84 / @as(f32, @floatFromInt(n_rows)) };
+                const nudge: [2]f32 = .{
+                    @max(0, @min(1.0 / 6.0, 0.9 * (1 - min_apart / (step[0] * wide)))),
+                    @max(0, @min(1.0 / 6.0, 0.9 * (1 - min_apart / step[1]))),
+                };
                 const across = (@as(f32, @floatFromInt(i)) + 0.5) * step[0];
                 const down = (@as(f32, @floatFromInt(row)) + 0.5) * step[1];
-                spots[k] = .{ 0.08 + across + (r.float(f32) - 0.5) * step[0] / 6, 0.08 + down + (r.float(f32) - 0.5) * step[1] / 6 };
+                spots[k] = .{ 0.08 + across + (r.float(f32) - 0.5) * step[0] * nudge[0], 0.08 + down + (r.float(f32) - 0.5) * step[1] * nudge[1] };
                 k += 1;
             }
         }
@@ -347,7 +356,7 @@ test "words are placed apart, on the screen" {
             // As far apart as they look, on a screen 1.6 times as wide.
             const dx = (p[0] - q[0]) * wide;
             const dy = p[1] - q[1];
-            try testing.expect(dx * dx + dy * dy > 0.15 * 0.15);
+            try testing.expect(dx * dx + dy * dy > min_apart * min_apart);
         }
     }
 }

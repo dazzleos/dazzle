@@ -74,6 +74,12 @@ pub const Language = enum {
     pa_in,
     /// Gujarati (ગુજરાતી).
     gu_in,
+    /// Kannada (ಕನ್ನಡ).
+    kn_in,
+    /// Malayalam (മലയാളം).
+    ml_in,
+    /// Odia (ଓଡ଼ିଆ).
+    or_in,
     /// Korean (한국어), as South Korea writes it.
     ko_kr,
     /// Swahili (Kiswahili), in Kenya and in Tanzania.
@@ -134,6 +140,9 @@ pub const Language = enum {
             .fa_ir => "fa-IR",
             .pa_in => "pa-IN",
             .gu_in => "gu-IN",
+            .kn_in => "kn-IN",
+            .ml_in => "ml-IN",
+            .or_in => "or-IN",
             .ko_kr => "ko-KR",
             .sw_ke => "sw-KE",
             .sw_tz => "sw-TZ",
@@ -175,6 +184,9 @@ pub const Language = enum {
             .fa_ir => .persian,
             .pa_in => .punjabi,
             .gu_in => .gujarati,
+            .kn_in => .kannada,
+            .ml_in => .malayalam,
+            .or_in => .odia,
             .ko_kr => .korean,
             .sw_ke, .sw_tz => .swahili,
             .pl_pl => .polish,
@@ -259,6 +271,9 @@ pub const Language = enum {
             .fa_ir => "فارسی",
             .pa_in => "ਪੰਜਾਬੀ",
             .gu_in => "ગુજરાતી",
+            .kn_in => "ಕನ್ನಡ",
+            .ml_in => "മലയാളം",
+            .or_in => "ଓଡ଼ିଆ",
             .ko_kr => "한국어",
             .sw_ke => "Kiswahili (Kenya)",
             .sw_tz => "Kiswahili (Tanzania)",
@@ -299,6 +314,9 @@ pub const Language = enum {
             .persian => "سلام",
             .punjabi => "ਸਤ ਸ੍ਰੀ ਅਕਾਲ",
             .gujarati => "નમસ્તે",
+            .kannada => "ನಮಸ್ಕಾರ",
+            .malayalam => "നമസ്കാരം",
+            .odia => "ନମସ୍କାର",
             .korean => "안녕하세요",
             .swahili => "Habari",
             .polish => "Cześć",
@@ -312,8 +330,8 @@ pub const Language = enum {
     /// them (English, Chinese, Hindi, Spanish, Arabic, French, Bengali,
     /// Portuguese, Russian, Indonesian, Urdu, Punjabi, German, Japanese,
     /// Marathi, Telugu, Turkish, Vietnamese, Tamil, Korean, Swahili,
-    /// Persian, Italian, Gujarati, Malay, Polish, Ukrainian, Nepali,
-    /// Romanian, Dutch),
+    /// Persian, Italian, Gujarati, Kannada, Malay, Polish, Ukrainian, Odia,
+    /// Malayalam, Nepali, Romanian, Dutch),
     /// and each one's places by how many speak it there.
     pub const by_speakers = [_]Language{
         .en_us, .en_gb, .en_ca, .en_au, .en_nz,
@@ -340,9 +358,12 @@ pub const Language = enum {
         .fa_ir,
         .it_it,
         .gu_in,
+        .kn_in,
         .ms_my,
         .pl_pl,
         .uk_ua,
+        .or_in,
+        .ml_in,
         .ne_np,
         .ro_ro,
         .nl_nl,
@@ -388,6 +409,9 @@ pub const Language = enum {
             .fa_ir => "Persian",
             .pa_in => "Punjabi",
             .gu_in => "Gujarati",
+            .kn_in => "Kannada",
+            .ml_in => "Malayalam",
+            .or_in => "Odia",
             .ko_kr => "Korean",
             .sw_ke => "Swahili (Kenya)",
             .sw_tz => "Swahili (Tanzania)",
@@ -428,7 +452,7 @@ pub const Language = enum {
             .mi_nz => "Pacific/Auckland",
             .sm_ws => "Pacific/Apia",
             .to_to => "Pacific/Tongatapu",
-            .hi_in, .mr_in, .bn_in, .te_in, .ta_in, .pa_in, .gu_in => "Asia/Kolkata",
+            .hi_in, .mr_in, .bn_in, .te_in, .ta_in, .pa_in, .gu_in, .kn_in, .ml_in, .or_in => "Asia/Kolkata",
             .bn_bd => "Asia/Dhaka",
             .ko_kr => "Asia/Seoul",
             .ur_pk => "Asia/Karachi",
@@ -485,6 +509,9 @@ pub const Language = enum {
             .fa_ir => &.{ .ir, .us },
             .pa_in => &.{ .pa, .us },
             .gu_in => &.{ .gu, .us },
+            .kn_in => &.{ .kn, .us },
+            .ml_in => &.{ .ml, .us },
+            .or_in => &.{ .@"or", .us },
             .ko_kr => &.{ .ko, .us },
             .sw_ke, .sw_tz, .ms_my => &.{ .us, .gb },
             .pl_pl => &.{ .pl, .us },
@@ -523,6 +550,9 @@ pub const Language = enum {
             .fa_ir => .ir,
             .pa_in => .pa,
             .gu_in => .gu,
+            .kn_in => .kn,
+            .ml_in => .ml,
+            .or_in => .@"or",
             .ko_kr => .ko,
             .pl_pl => .pl,
             .nl_nl => .us_intl,
@@ -558,7 +588,7 @@ pub const Language = enum {
             .en_gb, .es_es, .es_ar, .es_cl, .zh_cn, .fr_fr, .fr_ca, .de_de, .pt_br, .pt_pt, .ja_jp => .@"24_hour",
             .en_us, .en_ca => .@"12_hour_upper",
             .en_au, .en_nz, .mi_nz, .sm_ws, .to_to, .hi_in => .@"12_hour_lower",
-            .mr_in, .bn_bd, .bn_in, .te_in, .ta_in, .ur_pk, .pa_in, .gu_in, .ne_np => .@"12_hour_upper",
+            .mr_in, .bn_bd, .bn_in, .te_in, .ta_in, .ur_pk, .pa_in, .gu_in, .kn_in, .ml_in, .or_in, .ne_np => .@"12_hour_upper",
             .ru_ru, .uk_ua, .tr_tr, .vi_vn, .id_id, .it_it, .fa_ir => .@"24_hour",
             .sw_ke, .sw_tz, .pl_pl, .nl_nl, .ro_ro => .@"24_hour",
             .ms_my => .@"12_hour_malay",
@@ -635,6 +665,15 @@ pub const Keyboard = enum {
     pa,
     /// Gujarati's: InScript (XKB's "in(guj)").
     gu,
+    /// Kannada's: InScript (XKB's "in(kan)"), with Western digits (AltGr,
+    /// Kannada's), and the minus key's visarga on Shift.
+    kn,
+    /// Malayalam's: InScript (XKB's "in(mal)"), with Western digits (AltGr,
+    /// Malayalam's).
+    ml,
+    /// Odia's: InScript (XKB's "in(ori)"), with Western digits (AltGr,
+    /// Odia's), and the minus key's visarga on Shift.
+    @"or",
     /// Korean: the 2-set (Dubeolsik) keyboard, its letters made into
     /// syllables by the shell's input method (see its hangul.zig).
     ko,
@@ -686,6 +725,9 @@ pub const Keyboard = enum {
             .ir => "فارسی",
             .pa => "ਪੰਜਾਬੀ (ਇਨਸਕ੍ਰਿਪਟ)",
             .gu => "ગુજરાતી (ઇનસ્ક્રિપ્ટ)",
+            .kn => "ಕನ್ನಡ (ಇನ್‌ಸ್ಕ್ರಿಪ್ಟ್)",
+            .ml => "മലയാളം (ഇൻസ്ക്രിപ്റ്റ്)",
+            .@"or" => "ଓଡ଼ିଆ (ଇନସ୍କ୍ରିପ୍ଟ)",
             .ko => "한국어 (두벌식)",
             .pl => "Polski (programisty)",
             .ro => "Română (standard)",
@@ -701,7 +743,7 @@ pub const Keyboard = enum {
     pub fn iso(k: Keyboard) bool {
         return switch (k) {
             .gb, .es, .latam, .fr, .de, .br, .pt, .tr, .it, .ro => true,
-            .us, .pinyin, .romaji, .ar, .mi, .sm, .to, .deva, .bn, .te, .ta, .ur, .ru, .ua, .vn, .ir, .pa, .gu, .ko, .pl, .us_intl, .zhuyin, .np => false,
+            .us, .pinyin, .romaji, .ar, .mi, .sm, .to, .deva, .bn, .te, .ta, .ur, .ru, .ua, .vn, .ir, .pa, .gu, .kn, .ml, .@"or", .ko, .pl, .us_intl, .zhuyin, .np => false,
         };
     }
 
@@ -756,6 +798,9 @@ pub const Keyboard = enum {
             .ir => &ir_keys,
             .pa => &guru_keys,
             .gu => &gujr_keys,
+            .kn => &knda_keys,
+            .ml => &mlym_keys,
+            .@"or" => &orya_keys,
             .ko => &ko_keys,
             .pl => &pl_keys,
             .ro => &ro_keys,
@@ -1224,6 +1269,162 @@ const gujr_keys = [_]Key{
     .{ .code = 51, .plain = ',', .shifted = 'ષ' },
     .{ .code = 52, .plain = '.', .shifted = '।' },
     .{ .code = 53, .plain = 'ય', .shifted = '?' },
+    .{ .code = 57, .plain = ' ', .shifted = ' ', .altgr = '\u{200C}', .altgr_shifted = '\u{200D}' },
+    .{ .code = 86, .plain = '<', .shifted = '>' },
+};
+
+const knda_keys = [_]Key{
+    .{ .code = 2, .plain = '1', .shifted = '!', .altgr = '೧' },
+    .{ .code = 3, .plain = '2', .shifted = '@', .altgr = '೨' },
+    .{ .code = 4, .plain = '3', .shifted = '#', .altgr = '೩' },
+    .{ .code = 5, .plain = '4', .shifted = '$', .altgr = '೪' },
+    .{ .code = 6, .plain = '5', .shifted = '%', .altgr = '೫' },
+    .{ .code = 7, .plain = '6', .shifted = '^', .altgr = '೬' },
+    .{ .code = 8, .plain = '7', .shifted = '&', .altgr = '೭' },
+    .{ .code = 9, .plain = '8', .shifted = '*', .altgr = '೮' },
+    .{ .code = 10, .plain = '9', .shifted = '(', .altgr = '೯' },
+    .{ .code = 11, .plain = '0', .shifted = ')', .altgr = '೦' },
+    .{ .code = 12, .plain = '-', .shifted = '\u{0C83}' },
+    .{ .code = 13, .plain = '\u{0CC3}', .shifted = 'ಋ' },
+    .{ .code = 16, .plain = '\u{0CCC}', .shifted = 'ಔ' },
+    .{ .code = 17, .plain = '\u{0CC8}', .shifted = 'ಐ' },
+    .{ .code = 18, .plain = '\u{0CBE}', .shifted = 'ಆ' },
+    .{ .code = 19, .plain = '\u{0CC0}', .shifted = 'ಈ' },
+    .{ .code = 20, .plain = '\u{0CC2}', .shifted = 'ಊ' },
+    .{ .code = 21, .plain = 'ಬ', .shifted = 'ಭ' },
+    .{ .code = 22, .plain = 'ಹ', .shifted = 'ಙ' },
+    .{ .code = 23, .plain = 'ಗ', .shifted = 'ಘ' },
+    .{ .code = 24, .plain = 'ದ', .shifted = 'ಧ' },
+    .{ .code = 25, .plain = 'ಜ', .shifted = 'ಝ' },
+    .{ .code = 26, .plain = 'ಡ', .shifted = 'ಢ' },
+    .{ .code = 27, .plain = '\u{0CBC}', .shifted = 'ಞ' },
+    .{ .code = 30, .plain = '\u{0CCB}', .shifted = 'ಓ' },
+    .{ .code = 31, .plain = '\u{0CC7}', .shifted = 'ಏ' },
+    .{ .code = 32, .plain = '\u{0CCD}', .shifted = 'ಅ' },
+    .{ .code = 33, .plain = '\u{0CBF}', .shifted = 'ಇ' },
+    .{ .code = 34, .plain = '\u{0CC1}', .shifted = 'ಉ' },
+    .{ .code = 35, .plain = 'ಪ', .shifted = 'ಫ' },
+    .{ .code = 36, .plain = 'ರ', .shifted = 'ಱ' },
+    .{ .code = 37, .plain = 'ಕ', .shifted = 'ಖ' },
+    .{ .code = 38, .plain = 'ತ', .shifted = 'ಥ' },
+    .{ .code = 39, .plain = 'ಚ', .shifted = 'ಛ' },
+    .{ .code = 40, .plain = 'ಟ', .shifted = 'ಠ' },
+    .{ .code = 41, .plain = '\u{0CCA}', .shifted = 'ಒ' },
+    .{ .code = 43, .plain = '\\', .shifted = '|' },
+    .{ .code = 44, .plain = '\u{0CC6}', .shifted = 'ಎ' },
+    .{ .code = 45, .plain = '\u{0C82}', .shifted = '\u{0C82}' },
+    .{ .code = 46, .plain = 'ಮ', .shifted = 'ಣ' },
+    .{ .code = 47, .plain = 'ನ', .shifted = 'ನ' },
+    .{ .code = 48, .plain = 'ವ', .shifted = '\u{0CB4}' },
+    .{ .code = 49, .plain = 'ಲ', .shifted = 'ಳ' },
+    .{ .code = 50, .plain = 'ಸ', .shifted = 'ಶ' },
+    .{ .code = 51, .plain = ',', .shifted = 'ಷ' },
+    .{ .code = 52, .plain = '.', .shifted = '>' },
+    .{ .code = 53, .plain = 'ಯ', .shifted = '@' },
+    .{ .code = 57, .plain = ' ', .shifted = ' ', .altgr = '\u{200C}', .altgr_shifted = '\u{200D}' },
+    .{ .code = 86, .plain = '<', .shifted = '>' },
+};
+
+const mlym_keys = [_]Key{
+    .{ .code = 2, .plain = '1', .shifted = '!', .altgr = '൧' },
+    .{ .code = 3, .plain = '2', .shifted = '@', .altgr = '൨' },
+    .{ .code = 4, .plain = '3', .shifted = '#', .altgr = '൩' },
+    .{ .code = 5, .plain = '4', .shifted = '$', .altgr = '൪' },
+    .{ .code = 6, .plain = '5', .shifted = '%', .altgr = '൫' },
+    .{ .code = 7, .plain = '6', .shifted = '^', .altgr = '൬' },
+    .{ .code = 8, .plain = '7', .shifted = '&', .altgr = '൭' },
+    .{ .code = 9, .plain = '8', .shifted = '*', .altgr = '൮' },
+    .{ .code = 10, .plain = '9', .shifted = '(', .altgr = '൯' },
+    .{ .code = 11, .plain = '0', .shifted = ')', .altgr = '൦' },
+    .{ .code = 12, .plain = '-', .shifted = '\u{0D03}' },
+    .{ .code = 13, .plain = '\u{0D43}', .shifted = 'ഋ' },
+    .{ .code = 16, .plain = '\u{0D4C}', .shifted = 'ഔ' },
+    .{ .code = 17, .plain = '\u{0D48}', .shifted = 'ഐ' },
+    .{ .code = 18, .plain = '\u{0D3E}', .shifted = 'ആ' },
+    .{ .code = 19, .plain = '\u{0D40}', .shifted = 'ഈ' },
+    .{ .code = 20, .plain = '\u{0D42}', .shifted = 'ഊ' },
+    .{ .code = 21, .plain = 'ബ', .shifted = 'ഭ' },
+    .{ .code = 22, .plain = 'ഹ', .shifted = 'ങ' },
+    .{ .code = 23, .plain = 'ഗ', .shifted = 'ഘ' },
+    .{ .code = 24, .plain = 'ദ', .shifted = 'ധ' },
+    .{ .code = 25, .plain = 'ജ', .shifted = 'ഝ' },
+    .{ .code = 26, .plain = 'ഡ', .shifted = 'ഢ' },
+    .{ .code = 27, .plain = '\u{200D}', .shifted = 'ഞ' },
+    .{ .code = 30, .plain = '\u{0D4B}', .shifted = 'ഓ' },
+    .{ .code = 31, .plain = '\u{0D47}', .shifted = 'ഏ' },
+    .{ .code = 32, .plain = '\u{0D4D}', .shifted = 'അ' },
+    .{ .code = 33, .plain = '\u{0D3F}', .shifted = 'ഇ' },
+    .{ .code = 34, .plain = '\u{0D41}', .shifted = 'ഉ' },
+    .{ .code = 35, .plain = 'പ', .shifted = 'ഫ' },
+    .{ .code = 36, .plain = 'ര', .shifted = 'റ' },
+    .{ .code = 37, .plain = 'ക', .shifted = 'ഖ' },
+    .{ .code = 38, .plain = 'ത', .shifted = 'ഥ' },
+    .{ .code = 39, .plain = 'ച', .shifted = 'ഛ' },
+    .{ .code = 40, .plain = 'ട', .shifted = 'ഠ' },
+    .{ .code = 41, .plain = '\u{0D4A}', .shifted = 'ഒ' },
+    .{ .code = 43, .plain = '\u{200C}', .shifted = '\\' },
+    .{ .code = 44, .plain = '\u{0D46}', .shifted = 'എ' },
+    .{ .code = 45, .plain = '\u{0D02}', .shifted = '\u{200B}' },
+    .{ .code = 46, .plain = 'മ', .shifted = 'ണ' },
+    .{ .code = 47, .plain = 'ന', .shifted = 'ന' },
+    .{ .code = 48, .plain = 'വ', .shifted = 'ഴ' },
+    .{ .code = 49, .plain = 'ല', .shifted = 'ള' },
+    .{ .code = 50, .plain = 'സ', .shifted = 'ശ' },
+    .{ .code = 51, .plain = ',', .shifted = 'ഷ' },
+    .{ .code = 52, .plain = '.', .shifted = '\u{200D}' },
+    .{ .code = 53, .plain = 'യ', .shifted = '?' },
+    .{ .code = 57, .plain = ' ', .shifted = ' ', .altgr = '\u{200C}', .altgr_shifted = '\u{200D}' },
+    .{ .code = 86, .plain = '<', .shifted = '>' },
+};
+
+const orya_keys = [_]Key{
+    .{ .code = 2, .plain = '1', .shifted = '!', .altgr = '୧' },
+    .{ .code = 3, .plain = '2', .shifted = '@', .altgr = '୨' },
+    .{ .code = 4, .plain = '3', .shifted = '#', .altgr = '୩' },
+    .{ .code = 5, .plain = '4', .shifted = '$', .altgr = '୪' },
+    .{ .code = 6, .plain = '5', .shifted = '%', .altgr = '୫' },
+    .{ .code = 7, .plain = '6', .shifted = '^', .altgr = '୬' },
+    .{ .code = 8, .plain = '7', .shifted = '&', .altgr = '୭' },
+    .{ .code = 9, .plain = '8', .shifted = '*', .altgr = '୮' },
+    .{ .code = 10, .plain = '9', .shifted = '(', .altgr = '୯' },
+    .{ .code = 11, .plain = '0', .shifted = ')', .altgr = '୦' },
+    .{ .code = 12, .plain = '-', .shifted = '\u{0B03}' },
+    .{ .code = 13, .plain = '\u{0B43}', .shifted = 'ଋ' },
+    .{ .code = 16, .plain = '\u{0B4C}', .shifted = 'ଔ' },
+    .{ .code = 17, .plain = '\u{0B48}', .shifted = 'ଐ' },
+    .{ .code = 18, .plain = '\u{0B3E}', .shifted = 'ଆ' },
+    .{ .code = 19, .plain = '\u{0B40}', .shifted = 'ଈ' },
+    .{ .code = 20, .plain = '\u{0B42}', .shifted = 'ଊ' },
+    .{ .code = 21, .plain = 'ବ', .shifted = 'ଭ' },
+    .{ .code = 22, .plain = 'ହ', .shifted = 'ଙ' },
+    .{ .code = 23, .plain = 'ଗ', .shifted = 'ଘ' },
+    .{ .code = 24, .plain = 'ଦ', .shifted = 'ଧ' },
+    .{ .code = 25, .plain = 'ଜ', .shifted = 'ଝ' },
+    .{ .code = 26, .plain = 'ଡ', .shifted = 'ଢ' },
+    .{ .code = 27, .plain = '\u{0B3C}', .shifted = 'ଞ' },
+    .{ .code = 30, .plain = '\u{0B4B}', .shifted = 'ଓ' },
+    .{ .code = 31, .plain = '\u{0B47}', .shifted = 'ଏ' },
+    .{ .code = 32, .plain = '\u{0B4D}', .shifted = 'ଅ' },
+    .{ .code = 33, .plain = '\u{0B3F}', .shifted = 'ଇ' },
+    .{ .code = 34, .plain = '\u{0B41}', .shifted = 'ଉ' },
+    .{ .code = 35, .plain = 'ପ', .shifted = 'ଫ' },
+    .{ .code = 36, .plain = 'ର', .shifted = 'ର' },
+    .{ .code = 37, .plain = 'କ', .shifted = 'ଖ' },
+    .{ .code = 38, .plain = 'ତ', .shifted = 'ଥ' },
+    .{ .code = 39, .plain = 'ଚ', .shifted = 'ଛ' },
+    .{ .code = 40, .plain = 'ଟ', .shifted = 'ଠ' },
+    .{ .code = 41, .plain = '`', .shifted = '~' },
+    .{ .code = 43, .plain = '\\', .shifted = '|' },
+    .{ .code = 44, .plain = 'z', .shifted = 'Z' },
+    .{ .code = 45, .plain = '\u{0B02}', .shifted = '\u{0B01}' },
+    .{ .code = 46, .plain = 'ମ', .shifted = 'ଣ' },
+    .{ .code = 47, .plain = 'ନ', .shifted = 'ନ' },
+    .{ .code = 48, .plain = 'ଵ', .shifted = 'ଵ' },
+    .{ .code = 49, .plain = 'ଲ', .shifted = 'ଳ' },
+    .{ .code = 50, .plain = 'ସ', .shifted = 'ଶ' },
+    .{ .code = 51, .plain = ',', .shifted = 'ଷ' },
+    .{ .code = 52, .plain = '.', .shifted = '>' },
+    .{ .code = 53, .plain = 'ଯ', .shifted = '@' },
     .{ .code = 57, .plain = ' ', .shifted = ' ', .altgr = '\u{200C}', .altgr_shifted = '\u{200D}' },
     .{ .code = 86, .plain = '<', .shifted = '>' },
 };
@@ -2105,6 +2306,9 @@ pub fn textIn(comptime l: Language, comptime s: []const u8) []const u8 {
         .persian => lookup(&persian.persian, s),
         .punjabi => lookup(&punjabi.punjabi, s),
         .gujarati => lookup(&gujarati.gujarati, s),
+        .kannada => lookup(&kannada.kannada, s),
+        .malayalam => lookup(&malayalam.malayalam, s),
+        .odia => lookup(&odia.odia, s),
         .korean => lookup(&korean.korean, s),
         .swahili => lookup(&swahili.swahili, s),
         .polish => lookup(&polish.polish, s),
@@ -2160,6 +2364,9 @@ pub const italian = @import("italian.zig");
 pub const persian = @import("persian.zig");
 pub const punjabi = @import("punjabi.zig");
 pub const gujarati = @import("gujarati.zig");
+pub const kannada = @import("kannada.zig");
+pub const malayalam = @import("malayalam.zig");
+pub const odia = @import("odia.zig");
 pub const korean = @import("korean.zig");
 pub const swahili = @import("swahili.zig");
 pub const polish = @import("polish.zig");
@@ -2168,7 +2375,7 @@ pub const dutch = @import("dutch.zig");
 pub const romanian = @import("romanian.zig");
 
 /// The kinds of language, by their words and ways.
-pub const Family = enum { english, spanish, chinese, french, german, portuguese, japanese, arabic, maori, samoan, tongan, hindi, marathi, bengali, telugu, tamil, urdu, russian, ukrainian, turkish, vietnamese, indonesian, italian, persian, punjabi, gujarati, korean, swahili, polish, malay, dutch, romanian, nepali };
+pub const Family = enum { english, spanish, chinese, french, german, portuguese, japanese, arabic, maori, samoan, tongan, hindi, marathi, bengali, telugu, tamil, urdu, russian, ukrainian, turkish, vietnamese, indonesian, italian, persian, punjabi, gujarati, korean, swahili, polish, malay, dutch, romanian, nepali, kannada, malayalam, odia };
 
 /// American spelling, where it differs (Canada spells as Britain does).
 const us_spelling = [_][2][]const u8{
@@ -2427,6 +2634,27 @@ const calendars = std.enums.directEnumArray(Family, Calendar, 0, .{
         .weekdays = .{ "आइतबार", "सोमबार", "मङ्गलबार", "बुधबार", "बिहिबार", "शुक्रबार", "शनिबार" },
         .today = "आज",
         .yesterday = "हिजो",
+    },
+    .kannada = .{
+        .months = .{ "ಜನ", "ಫೆಬ್ರ", "ಮಾರ್ಚ್", "ಏಪ್ರಿ", "ಮೇ", "ಜೂನ್", "ಜುಲೈ", "ಆಗ", "ಸೆಪ್ಟೆಂ", "ಅಕ್ಟೋ", "ನವೆಂ", "ಡಿಸೆಂ" },
+        .months_long = .{ "ಜನವರಿ", "ಫೆಬ್ರವರಿ", "ಮಾರ್ಚ್", "ಏಪ್ರಿಲ್", "ಮೇ", "ಜೂನ್", "ಜುಲೈ", "ಆಗಸ್ಟ್", "ಸೆಪ್ಟೆಂಬರ್", "ಅಕ್ಟೋಬರ್", "ನವೆಂಬರ್", "ಡಿಸೆಂಬರ್" },
+        .weekdays = .{ "ಭಾನುವಾರ", "ಸೋಮವಾರ", "ಮಂಗಳವಾರ", "ಬುಧವಾರ", "ಗುರುವಾರ", "ಶುಕ್ರವಾರ", "ಶನಿವಾರ" },
+        .today = "ಇಂದು",
+        .yesterday = "ನಿನ್ನೆ",
+    },
+    .malayalam = .{
+        .months = .{ "ജനു", "ഫെബ്രു", "മാർ", "ഏപ്രി", "മേയ്", "ജൂൺ", "ജൂലൈ", "ഓഗ", "സെപ്റ്റം", "ഒക്ടോ", "നവം", "ഡിസം" },
+        .months_long = .{ "ജനുവരി", "ഫെബ്രുവരി", "മാർച്ച്", "ഏപ്രിൽ", "മേയ്", "ജൂൺ", "ജൂലൈ", "ഓഗസ്റ്റ്", "സെപ്റ്റംബർ", "ഒക്‌ടോബർ", "നവംബർ", "ഡിസംബർ" },
+        .weekdays = .{ "ഞായറാഴ്‌ച", "തിങ്കളാഴ്‌ച", "ചൊവ്വാഴ്‌ച", "ബുധനാഴ്‌ച", "വ്യാഴാഴ്‌ച", "വെള്ളിയാഴ്‌ച", "ശനിയാഴ്‌ച" },
+        .today = "ഇന്ന്",
+        .yesterday = "ഇന്നലെ",
+    },
+    .odia = .{
+        .months = .{ "ଜାନୁଆରୀ", "ଫେବୃଆରୀ", "ମାର୍ଚ୍ଚ", "ଅପ୍ରେଲ", "ମଇ", "ଜୁନ", "ଜୁଲାଇ", "ଅଗଷ୍ଟ", "ସେପ୍ଟେମ୍ବର", "ଅକ୍ଟୋବର", "ନଭେମ୍ବର", "ଡିସେମ୍ବର" },
+        .months_long = .{ "ଜାନୁଆରୀ", "ଫେବୃଆରୀ", "ମାର୍ଚ୍ଚ", "ଅପ୍ରେଲ", "ମଇ", "ଜୁନ", "ଜୁଲାଇ", "ଅଗଷ୍ଟ", "ସେପ୍ଟେମ୍ବର", "ଅକ୍ଟୋବର", "ନଭେମ୍ବର", "ଡିସେମ୍ବର" },
+        .weekdays = .{ "ରବିବାର", "ସୋମବାର", "ମଙ୍ଗଳବାର", "ବୁଧବାର", "ଗୁରୁବାର", "ଶୁକ୍ରବାର", "ଶନିବାର" },
+        .today = "ଆଜି",
+        .yesterday = "ଗତକାଲି",
     },
 });
 
@@ -2913,6 +3141,31 @@ test "Punjabi and Gujarati: their words, dates and InScript keyboards" {
     try testing.expectEqual(@as(?u21, 'ક'), Keyboard.gu.char(37, false, false, false));
     try testing.expectEqual(@as(?u21, '૧'), Keyboard.gu.char(2, false, false, true));
     try testing.expectEqual(Keyboard.gu, Language.gu_in.keyboard());
+}
+
+test "Kannada, Malayalam and Odia: their words, dates and InScript keyboards" {
+    defer current = .en_gb;
+    var buf: [96]u8 = undefined;
+    current = .kn_in;
+    try testing.expectEqualStrings("ಸೆಟ್ಟಿಂಗ್‌ಗಳು", text("Settings"));
+    try testing.expectEqualStrings("ಬುಧವಾರ, 7 ಅಕ್ಟೋಬರ್ 2026", formatFullDate(&buf, 3, 7, 10, 2026));
+    current = .ml_in;
+    try testing.expectEqualStrings("ക്രമീകരണങ്ങൾ", text("Settings"));
+    try testing.expectEqualStrings("ബുധനാഴ്‌ച, 7 ഒക്‌ടോബർ 2026", formatFullDate(&buf, 3, 7, 10, 2026));
+    current = .or_in;
+    try testing.expectEqualStrings("ସେଟିଂସ", text("Settings"));
+    try testing.expectEqualStrings("ବୁଧବାର, 7 ଅକ୍ଟୋବର 2026", formatFullDate(&buf, 3, 7, 10, 2026));
+    try testing.expectEqualStrings("Asia/Kolkata", Language.or_in.timeZone().name());
+    // Western digits, AltGr the script's; the minus key back, its visarga
+    // on Shift
+    try testing.expectEqual(@as(?u21, 'ಕ'), Keyboard.kn.char(37, false, false, false));
+    try testing.expectEqual(@as(?u21, '೧'), Keyboard.kn.char(2, false, false, true));
+    try testing.expectEqual(@as(?u21, '-'), Keyboard.kn.char(12, false, false, false));
+    try testing.expectEqual(@as(?u21, 0x0C83), Keyboard.kn.char(12, true, false, false));
+    try testing.expectEqual(@as(?u21, 'ക'), Keyboard.ml.char(37, false, false, false));
+    try testing.expectEqual(@as(?u21, '1'), Keyboard.ml.char(2, false, false, false));
+    try testing.expectEqual(@as(?u21, 'କ'), Keyboard.@"or".char(37, false, false, false));
+    try testing.expectEqual(Keyboard.@"or", Language.or_in.keyboard());
 }
 
 test "Korean: its words, dates, clock and 2-set keyboard" {

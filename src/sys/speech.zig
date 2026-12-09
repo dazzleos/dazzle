@@ -46,9 +46,10 @@ pub fn voiceFor(code: []const u8) ?[]const u8 {
         .{ "zh", "cmn" },      .{ "hi", "hi" },       .{ "mr", "mr" },       .{ "bn", "bn" },
         .{ "te", "te" },       .{ "ta", "ta" },       .{ "ur", "ur" },       .{ "ru", "ru" },
         .{ "uk", "uk" },       .{ "tr", "tr" },       .{ "vi", "vi" },       .{ "id", "id" },
-        .{ "it", "it" },       .{ "fa", "fa" },       .{ "pa", "pa" },       .{ "gu", "gu" },       .{ "ko", "ko" },
-        .{ "sw", "sw" },       .{ "pl", "pl" },       .{ "ms", "ms" },       .{ "nl", "nl" },       .{ "ro", "ro" },
-        .{ "ne", "ne" },
+        .{ "it", "it" },       .{ "fa", "fa" },       .{ "pa", "pa" },       .{ "gu", "gu" },
+        .{ "ko", "ko" },       .{ "sw", "sw" },       .{ "pl", "pl" },       .{ "ms", "ms" },
+        .{ "nl", "nl" },       .{ "ro", "ro" },       .{ "ne", "ne" },       .{ "kn", "kn" },
+        .{ "ml", "ml" },       .{ "or", "or" },
     };
     for (voices) |v| {
         const prefix, const voice = v;
