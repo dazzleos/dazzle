@@ -104,6 +104,12 @@ pub const Renderer = struct {
     /// each frame (see `Window.beginDmabufFrame`).
     scale: f32 = 1,
     border: Canvas,
+    /// For copying from the last frame (`copyDmabuf`): its job, made when
+    /// first needed, and its vertices (two halves, taking turns when
+    /// `pipelined`, and which is next).
+    copy_frame: ?*render.Frame = null,
+    copy_bo: ?vc4.Bo = null,
+    copy_half: u1 = 0,
 
     const ImageTexture = struct {
         bo: vc4.Bo,
@@ -142,6 +148,8 @@ pub const Renderer = struct {
         if (r.atlas_bo) |bo| r.dev.destroyBo(bo);
         if (r.other_atlas_bo) |bo| r.dev.destroyBo(bo);
         r.gpa.destroy(r.frame);
+        if (r.copy_frame) |f| r.gpa.destroy(f);
+        if (r.copy_bo) |bo| r.dev.destroyBo(bo);
         r.border.deinit();
     }
 
@@ -386,15 +394,7 @@ pub const Renderer = struct {
         // The window's border, over what it shows.
         const outlined = r.outline and target.width > 2 and target.height > 2;
         r.outline = false;
-        if (outlined) {
-            const w: f32 = @floatFromInt(target.width);
-            const h: f32 = @floatFromInt(target.height);
-            r.border.begin(target.width, target.height);
-            r.border.fillRect(.{ .x = 0, .y = 0, .w = w, .h = 1 }, r.border_color);
-            r.border.fillRect(.{ .x = 0, .y = h - 1, .w = w, .h = 1 }, r.border_color);
-            r.border.fillRect(.{ .x = 0, .y = 1, .w = 1, .h = h - 2 }, r.border_color);
-            r.border.fillRect(.{ .x = w - 1, .y = 1, .w = 1, .h = h - 2 }, r.border_color);
-        }
+        if (outlined) r.outlineCanvas(target.width, target.height);
         const all = try r.gpa.alloc(*const Canvas, canvases.len + 1);
         defer r.gpa.free(all);
         @memcpy(all[0..canvases.len], canvases);
@@ -417,12 +417,110 @@ pub const Renderer = struct {
         } else r.stats.pixels += @as(f64, @floatFromInt(target.width)) * @as(f64, @floatFromInt(target.height));
     }
 
+    /// Fills `area` of `target` with the last frame's pixels (from
+    /// `target.previous`, the window's last buffer: see
+    /// `app.Window.lastFrame`) moved by `dx`, `dy` (kete's
+    /// `Renderer.copyDmabuf`: a scroll view's pixels, moved as it scrolls),
+    /// before the frame is drawn: a job of its own, which keeps what the
+    /// tiles around `area` hold, and draws the last frame over `area` with
+    /// the texture unit. The window's border is drawn again over it.
+    pub fn copyDmabuf(r: *Renderer, target: *const kgfx.DmabufTarget, area: kgfx.Viewport, dx: i32, dy: i32) !void {
+        // Drawn smaller: the frame is drawn whole.
+        if (r.scale != 1) return error.Unsupported;
+        const from = target.previous orelse return error.Unsupported;
+        const to = try targetOf(target);
+        if (r.copy_frame == null) r.copy_frame = try r.gpa.create(render.Frame);
+        if (r.copy_bo == null) r.copy_bo = try r.dev.createBo(copy_bo_size);
+        const frame = r.copy_frame.?;
+        const bo = r.copy_bo.?;
+        // The half the GPU may still read (the last copy's) is left alone.
+        const half: u32 = if (r.pipelined) r.copy_half else 0;
+        r.copy_half +%= 1;
+        var cursor: u32 = half * copy_bo_size / 2;
+
+        frame.begin(to, .keep);
+        const vp = viewport(area);
+        frame.limitTo(&.{vp});
+        const quad = copyQuad(area, dx, dy, target.width, target.height);
+        const bytes = std.mem.sliceAsBytes(&quad);
+        @memcpy(bo.map[cursor..][0..bytes.len], bytes);
+        try r.image.draw(frame, .{
+            .vertices = bo.handle,
+            .vertex_offset = cursor,
+            .count = quad.len,
+            .texture = .{ .handle = @intCast(from), .config = .{
+                .format = to.format,
+                .width = target.width,
+                .height = target.height,
+                .mag_filter = .nearest,
+                .min_filter = .nearest,
+                .wrap_s = .clamp,
+                .wrap_t = .clamp,
+            } },
+            .scissor = vp,
+        });
+        cursor += std.mem.alignForward(u32, @intCast(bytes.len), 16);
+        // The border moved with the rest: drawn again where it is.
+        if (r.outline and target.width > 2 and target.height > 2) {
+            r.outlineCanvas(target.width, target.height);
+            for (r.border.batches.items) |*b| {
+                const data = std.mem.sliceAsBytes(b.floats.items);
+                if (data.len == 0) continue;
+                if (cursor + data.len > (half + 1) * copy_bo_size / 2) return error.NoRoom;
+                @memcpy(bo.map[cursor..][0..data.len], data);
+                const p = switch (b.kind) {
+                    .solid => &r.solid,
+                    .@"opaque" => &r.@"opaque",
+                    else => continue,
+                };
+                try p.draw(frame, .{ .vertices = bo.handle, .vertex_offset = cursor, .count = b.vertexCount() });
+                cursor += std.mem.alignForward(u32, @intCast(data.len), 16);
+            }
+        }
+        // The GPU takes jobs in turn: the frame drawn next comes after it.
+        if (r.pipelined) {
+            _ = try r.gpu.vtable.submit.?(r.gpu.ptr, frame);
+        } else try r.gpu.vtable.run(r.gpu.ptr, frame);
+    }
+
+    const copy_bo_size = 4096;
+
+    /// The window's border (see `outline`), in `border`.
+    fn outlineCanvas(r: *Renderer, width: u32, height: u32) void {
+        const w: f32 = @floatFromInt(width);
+        const h: f32 = @floatFromInt(height);
+        r.border.begin(width, height);
+        r.border.fillRect(.{ .x = 0, .y = 0, .w = w, .h = 1 }, r.border_color);
+        r.border.fillRect(.{ .x = 0, .y = h - 1, .w = w, .h = 1 }, r.border_color);
+        r.border.fillRect(.{ .x = 0, .y = 1, .w = 1, .h = h - 2 }, r.border_color);
+        r.border.fillRect(.{ .x = w - 1, .y = 1, .w = 1, .h = h - 2 }, r.border_color);
+    }
+
     /// What drawing took since the last call.
     pub fn takeStats(r: *Renderer) Stats {
         defer r.stats = .{};
         return r.stats;
     }
 };
+
+/// Two triangles over `area` (of a `width` by `height` target), in the
+/// layout of the image shader's vertices: each pixel in it from the one
+/// `dx`, `dy` before it in the texture (of the target's size), opaque.
+fn copyQuad(area: kgfx.Viewport, dx: i32, dy: i32, width: u32, height: u32) [6][shaders.text_floats]f32 {
+    const w: f32 = @floatFromInt(width);
+    const h: f32 = @floatFromInt(height);
+    const x0: f32 = @floatFromInt(area.x);
+    const y0: f32 = @floatFromInt(area.y);
+    const x1 = x0 + @as(f32, @floatFromInt(area.width));
+    const y1 = y0 + @as(f32, @floatFromInt(area.height));
+    const mx: f32 = @floatFromInt(dx);
+    const my: f32 = @floatFromInt(dy);
+    var out: [6][shaders.text_floats]f32 = undefined;
+    for ([6][2]f32{ .{ x0, y0 }, .{ x1, y0 }, .{ x1, y1 }, .{ x0, y0 }, .{ x1, y1 }, .{ x0, y1 } }, &out) |k, *o| {
+        o.* = .{ k[0] / w * 2 - 1, 1 - k[1] / h * 2, (k[0] - mx) / w, (k[1] - my) / h, 1, 1, 1, 1 };
+    }
+    return out;
+}
 
 /// The vc4 render target a window's buffer is (see `window.zig`).
 fn targetOf(t: *const kgfx.DmabufTarget) !render.Target {
@@ -460,4 +558,34 @@ fn scissor(clip: kgfx.Rect, scale: f32) render.Viewport {
     const x1 = @max(@ceil((clip.x + clip.w) * scale), x0);
     const y1 = @max(@ceil((clip.y + clip.h) * scale), y0);
     return .{ .x = @intFromFloat(@min(x0, 1e6)), .y = @intFromFloat(@min(y0, 1e6)), .width = @intFromFloat(@min(x1 - x0, 1e6)), .height = @intFromFloat(@min(y1 - y0, 1e6)) };
+}
+
+test "the last frame copied over an area, moved: each pixel from the one the move brought there, and none outside it" {
+    const testing = std.testing;
+    const w = 64;
+    const h = 48;
+    // The last frame: each pixel its own colour.
+    var last: [w * h]u32 = undefined;
+    for (&last, 0..) |*px, i| px.* = 0xff000000 | @as(u32, @intCast(i));
+    const pic = kgfx.Image.init(&last, w, h);
+    // An image batch, its vertices the copy's.
+    var c = Canvas.init(testing.allocator);
+    defer c.deinit();
+    c.begin(w, h);
+    c.drawImage(&pic, .{ .x = 0, .y = 0, .w = 1, .h = 1 }, 1);
+    const area: kgfx.Viewport = .{ .x = 8, .y = 10, .width = 40, .height = 30 };
+    for ([_][2]i32{ .{ 0, -3 }, .{ 0, 5 }, .{ 2, -1 } }) |d| {
+        const quad = copyQuad(area, d[0], d[1], w, h);
+        @memcpy(c.batches.items[0].floats.items, @as([*]const f32, @ptrCast(&quad))[0 .. quad.len * shaders.text_floats]);
+        var pixels: [w * h]u32 = @splat(0xff123456);
+        const programs = dazzle_gfx.preview.Programs.load();
+        try dazzle_gfx.preview.render(&c, &programs, .{ .pixels = &pixels, .width = w, .height = h });
+        for (0..h) |y| for (0..w) |x| {
+            const ix: i32 = @intCast(x);
+            const iy: i32 = @intCast(y);
+            const in = ix >= area.x and iy >= area.y and ix < area.x + 40 and iy < area.y + 30;
+            const want = if (in) last[@as(usize, @intCast(iy - d[1])) * w + @as(usize, @intCast(ix - d[0]))] else 0xff123456;
+            try testing.expectEqual(want, pixels[y * w + x]);
+        };
+    }
 }

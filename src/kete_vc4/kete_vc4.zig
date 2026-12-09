@@ -313,4 +313,5 @@ test {
     _ = @import("key_light.zig");
     _ = @import("timezone_map.zig");
     _ = reader;
+    _ = renderer;
 }

@@ -935,6 +935,22 @@ pub const Window = struct {
         return @intCast(@min(drawn + 1 - b.drawn, std.math.maxInt(u32)));
     }
 
+    /// The buffer the last frame was drawn into, if it is not
+    /// `beginFrame`'s and is of its size and format: what was shown last
+    /// (or is still with the GPU), to copy from into the next frame (the
+    /// GPU renders frames in turn).
+    pub fn lastFrame(w: *const Window) ?vc4.render.Target {
+        const back = w.back orelse return null;
+        const i = if (w.in_flight) |f| f.buffer else for (w.buffers, 0..) |b, i| {
+            if (b) |buf| if (buf.drawn != 0 and buf.drawn == w.frames) break i;
+        } else return null;
+        if (i == back) return null;
+        const last = w.buffers[i] orelse return null;
+        const next = w.buffers[back].?;
+        if (last.width != next.width or last.height != next.height or last.format != next.format) return null;
+        return last.target();
+    }
+
     /// Keeps a frame in flight from now on, if the GPU can (see `submit`);
     /// or not, showing the one in flight.
     pub fn setPipelined(w: *Window, on: bool) !void {

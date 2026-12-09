@@ -9,8 +9,8 @@
         // To build with a kete checkout beside Dazzle's instead:
         // `scripts/zig build --fork=../kete`.
         .kete = .{
-            .url = "git+https://github.com/robert-ancell/kete#c81e612ae6b43a1c6bf4e36da2a035a3ff6a51e1",
-            .hash = "kete-0.1.0-tp3h6skdVgB5AJ0vehMoX3H9awzBe6JQGmjeNWuwtgOg",
+            .url = "git+https://github.com/robert-ancell/kete#228d591f2dd7908f3bc90a56f4fec7096624dd0e",
+            .hash = "kete-0.1.0-tp3h6h3IVgCJt8Iadhqk6Ck62LMVt7QcNYKq8xVXyQjn",
         },
         // The speech synthesiser, run as the speech service (a program of
         // its own: it is GPL licensed). Only the system's image needs it.

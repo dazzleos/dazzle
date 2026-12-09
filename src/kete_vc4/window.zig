@@ -229,6 +229,7 @@ pub const Window = struct {
             .origin = .{ 0, 0 },
             .content = .{ t.width, t.height },
             .cpu = .{ .ctx = w, .begin = noCpu, .end = noCpuEnd },
+            .previous = if (w.win.lastFrame()) |last| last.handle else null,
         };
     }
 
