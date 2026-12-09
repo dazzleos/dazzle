@@ -16,8 +16,8 @@
         // its own: it is GPL licensed). Only the system's image needs it.
         // To build with a Reo checkout beside Dazzle's: --fork=../reo.
         .reo = .{
-            .url = "git+https://github.com/dazzleos/reo#dae11517edd3f10563802763cf17f762c8d38bda",
-            .hash = "reo-0.1.0-qeb0E4RU8ACoJlBUCbey6eVEMWwz51693a__sbIYYCXA",
+            .url = "git+https://github.com/dazzleos/reo#90348040041f70653ca905e28ab31c2c4c62029f",
+            .hash = "reo-0.1.0-qeb0E4dK8gB6LuX41migFS4zjfH_GYRTIbWMr6BUIjbc",
             .lazy = true,
         },
     },
