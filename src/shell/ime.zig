@@ -42,13 +42,17 @@ pub const Ime = struct {
 
     /// Offers a key (a Linux key code) to the input method, before the
     /// app with the keyboard gets it, after `s.modifiers` has noted it.
-    /// Returns whether it took the key: the app is not to get it.
+    /// Returns whether it took the key: the app is not to get it. A key's
+    /// release is taken only if its press was: the app gets both or
+    /// neither (Shift, tapped alone to switch to English, is let go in the
+    /// app too).
     pub fn key(ime: *Ime, s: *Server, code: u32, pressed: bool) bool {
         const was_taken = code < 256 and ime.taken.isSet(code);
         if (code < 256) ime.taken.unset(code);
         const took = ime.offer(s, code, pressed);
-        if (took and pressed and code < 256) ime.taken.set(code);
-        return took or (!pressed and was_taken);
+        if (!pressed) return was_taken;
+        if (took and code < 256) ime.taken.set(code);
+        return took;
     }
 
     fn offer(ime: *Ime, s: *Server, code: u32, pressed: bool) bool {

@@ -1969,6 +1969,13 @@ test "zwp_text_input_v3 sends enter/leave with focus, commits client state, and 
     try w.pump();
     try testing.expectEqual(keys_before + 1, keyboard_heard.counts[p.wl_keyboard.event.key]);
     w.server.keyboardKey(15, 2, false);
+    // Shift, tapped alone, switches to English, and the app hears it let
+    // go as well as pressed (not left held).
+    w.server.keyboardKey(15, 42, true);
+    w.server.keyboardKey(15, 42, false);
+    try w.pump();
+    try testing.expectEqual(keys_before + 4, keyboard_heard.counts[p.wl_keyboard.event.key]);
+    try testing.expect(!ime.im.native);
     // Not in a password field.
     m = try ti.request(p.zwp_text_input_v3.request.set_content_type);
     m.uint(p.zwp_text_input_v3.content_hint.sensitive_data).uint(p.zwp_text_input_v3.content_purpose.password).end();
@@ -1977,7 +1984,7 @@ test "zwp_text_input_v3 sends enter/leave with focus, commits client state, and 
     try w.pump();
     w.server.keyboardKey(16, 37, true);
     try w.pump();
-    try testing.expectEqual(keys_before + 3, keyboard_heard.counts[p.wl_keyboard.event.key]);
+    try testing.expectEqual(keys_before + 5, keyboard_heard.counts[p.wl_keyboard.event.key]);
     w.server.keyboardKey(17, 37, false);
 }
 
