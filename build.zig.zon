@@ -9,15 +9,15 @@
         // To build with a kete checkout beside Dazzle's instead:
         // `scripts/zig build --fork=../kete`.
         .kete = .{
-            .url = "git+https://github.com/robert-ancell/kete#05d3fc3fb0d9d096ea3b52a6e877e55d3839008e",
-            .hash = "kete-0.1.0-tp3h6tXlVQBqER3G5P_WHAWHPRnT9k4bjPLvlPqgmAb0",
+            .url = "git+https://github.com/robert-ancell/kete#62ac96870c2d9d14542c61024abea175c4d390bb",
+            .hash = "kete-0.1.0-tp3h6on7VQDYUvsO-XfMOwOCWE2GrvOUuu4B0lyjUHTQ",
         },
         // The speech synthesiser, run as the speech service (a program of
         // its own: it is GPL licensed). Only the system's image needs it.
         // To build with a Reo checkout beside Dazzle's: --fork=../reo.
         .reo = .{
-            .url = "git+https://github.com/dazzleos/reo#90348040041f70653ca905e28ab31c2c4c62029f",
-            .hash = "reo-0.1.0-qeb0E4dK8gB6LuX41migFS4zjfH_GYRTIbWMr6BUIjbc",
+            .url = "git+https://github.com/dazzleos/reo#43b8bc3891a55fa5c20c71f40d8bb53194f33683",
+            .hash = "reo-0.1.0-qeb0E8_x9wBEY4VTXfUQ9V4tnIkNW5Q2AJrHtSdnQsNq",
             .lazy = true,
         },
     },
