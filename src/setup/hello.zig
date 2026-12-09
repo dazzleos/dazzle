@@ -1,8 +1,12 @@
 //! Setup's first page: "Hello" in every language, before anyone has said
-//! which one they speak. The words fade in, the most spoken first, spread
-//! evenly (but not in a grid) over the whole screen, all the same size. Then
-//! an outline fades in and out around each in turn, to show they can be
-//! picked (there is no language yet to say so in).
+//! which one they speak. English's is in the middle, biggest; a column of
+//! others runs through it, above and below, and columns either side of
+//! that, smaller further out (each pair filled a side at a time, so the
+//! sides stay even): the most spoken nearest the middle. Every word is on
+//! the one screen, all of them smaller on a smaller screen. The words fade
+//! in, the most spoken first. Then an outline fades in and out around each
+//! in turn, to show they can be picked (there is no language yet to say so
+//! in).
 //!
 //! Picked, the other words fade away, and the word moves up to where every
 //! page's title is, turning (fading) into this page's: "Language".
@@ -14,9 +18,9 @@
 //! the words. The buttons are where every page's are.
 //!
 //! Everything moves by the time since it started (or since a word was
-//! picked, or Back pressed), so the page is made again each frame
-//! while anything moves: faded with `kete.Opacity`, placed (in proportion
-//! to the screen) with `kete.Place`.
+//! picked or Back pressed), so the page is made again each frame while
+//! anything moves: faded with `kete.Opacity`, placed with `kete.Place`
+//! (out from the middle, by the page's size at its last layout).
 
 const std = @import("std");
 const kete = @import("kete");
@@ -50,21 +54,137 @@ pub const words: []const Word = blk: {
     break :blk out;
 };
 
-pub const max_words = 36;
+/// A column of words: how many at most, and their size (on a screen 1080
+/// high, if they fit).
+const Column = struct { count: usize, size: f32 };
 
-/// How much wider than tall the screen is, about (the words are spread
-/// over it, as it shows them).
-const wide = 1.6;
+/// English's size.
+const first_size = 72;
+/// The middle column, through English.
+const middle: Column = .{ .count = 7, .size = 56 };
+/// The columns either side, out from the middle (as many as needed).
+const rings = [_]Column{ .{ .count = 8, .size = 46 }, .{ .count = 9, .size = 38 }, .{ .count = 10, .size = 32 } };
+/// How far apart a column's words are (down), as a multiple of their size.
+const pitch = 1.9;
+/// Space around a word (its outline's), and between columns.
+const pad_x = 28;
+const pad_y = 10;
+const gap = 36;
+/// The words smaller than this are dimmer.
+const dim_below = 40;
+/// How much of the screen the words may cover, across and down.
+const cover = 0.94;
 
-/// How far apart the words are at least, as they look (a screen's height
-/// is 1).
-const min_apart = 0.15;
+const n_columns = 1 + 2 * rings.len;
+const max_slots = blk: {
+    var n = middle.count;
+    for (rings) |r| n += 2 * r.count;
+    break :blk n;
+};
+
+comptime {
+    if (words.len > max_slots) @compileError("more words than places for them: add a ring");
+}
+
+/// A word: where its middle is (from the screen's middle), and its size.
+pub const Slot = struct {
+    x: f32,
+    y: f32,
+    size: f32,
+    dim: bool,
+};
+
+/// Measures text (its width at a size): the window's font's, or a test's.
+pub const Measure = struct {
+    context: *const anyopaque,
+    width: *const fn (context: *const anyopaque, size: f32, text: []const u8) f32,
+
+    fn of(m: Measure, size: f32, text: []const u8) f32 {
+        return m.width(m.context, size, text);
+    }
+};
+
+/// Where each word goes on a screen `w` by `h` (in `words`' order), and
+/// how much smaller than their full size they are.
+pub const Arrangement = struct {
+    slots: [words.len]Slot,
+    scale: f32,
+
+    pub fn of(m: Measure, w: f32, h: f32) Arrangement {
+        // Which column and row each word goes in: the middle column's from
+        // its middle out; then each ring's, right and left in turn.
+        var order: [max_slots]struct { col: usize, row: usize } = undefined;
+        var n: usize = 0;
+        for (0..n_columns) |ci| {
+            if (ci > 0 and ci % 2 == 0) continue;
+            const c = column(ci);
+            for (0..c.count) |k| {
+                const row = outward(c.count, k);
+                if (ci == 0) {
+                    order[n] = .{ .col = 0, .row = row };
+                    n += 1;
+                } else for ([_]usize{ ci, ci + 1 }) |col| {
+                    order[n] = .{ .col = col, .row = row };
+                    n += 1;
+                }
+            }
+        }
+        // At full size: down from the middle, and each column's width.
+        var a: Arrangement = .{ .slots = undefined, .scale = 1 };
+        var col_of: [words.len]usize = undefined;
+        var widths: [n_columns]f32 = @splat(0);
+        var tall: f32 = 0;
+        for (&a.slots, &col_of, words, order[0..words.len], 0..) |*s, *col, word, o, i| {
+            const c = column(o.col);
+            const mid = c.count / 2;
+            const size: f32 = if (i == 0) first_size else c.size;
+            const from_mid = @as(f32, @floatFromInt(o.row)) - @as(f32, @floatFromInt(mid));
+            var y = from_mid * c.size * pitch;
+            // The middle column's spread out from English, which is bigger.
+            if (o.col == 0 and i > 0) y += std.math.sign(from_mid) * (first_size - middle.size) * 0.7;
+            s.* = .{ .x = 0, .y = y, .size = size, .dim = c.size < dim_below };
+            col.* = o.col;
+            widths[o.col] = @max(widths[o.col], m.of(size, word.text) + 2 * pad_x);
+            tall = @max(tall, @abs(y) + size / 2 + pad_y);
+        }
+        // Across: each column out from the one inside it.
+        var xs: [n_columns]f32 = @splat(0);
+        var wide: f32 = widths[0] / 2;
+        for (1..n_columns) |ci| {
+            if (widths[ci] == 0) continue;
+            const inner = if (ci <= 2) 0 else ci - 2;
+            const side: f32 = if (ci % 2 == 1) 1 else -1;
+            xs[ci] = xs[inner] + side * (widths[inner] / 2 + gap + widths[ci] / 2);
+            wide = @max(wide, @abs(xs[ci]) + widths[ci] / 2);
+        }
+        // As big as fits: the size for the screen's height, if it can be.
+        a.scale = @min(h / 1080, cover * w / 2 / wide, cover * h / 2 / tall);
+        for (&a.slots, col_of) |*s, col| {
+            s.x = xs[col] * a.scale;
+            s.y *= a.scale;
+            s.size *= a.scale;
+        }
+        return a;
+    }
+
+    /// The middle column (0), then each ring's right and left.
+    fn column(ci: usize) Column {
+        return if (ci == 0) middle else rings[(ci - 1) / 2];
+    }
+
+    /// A column of `count`'s `k`th row, from its middle out (up first).
+    fn outward(count: usize, k: usize) usize {
+        const mid = count / 2;
+        const d = (k + 1) / 2;
+        return if (k % 2 == 1) mid - d else mid + d;
+    }
+};
 
 /// When things happen (ns).
 const fade_in_after: u64 = 400 * std.time.ns_per_ms;
 /// Between one word starting to fade in and the next.
-const fade_in_step: u64 = 450 * std.time.ns_per_ms;
-const fade_in_ns: u64 = 900 * std.time.ns_per_ms;
+const fade_in_step: u64 = 90 * std.time.ns_per_ms;
+const fade_in_ns: u64 = 700 * std.time.ns_per_ms;
 /// After the last word is in, the outline starts; each word's turn.
 const hint_after: u64 = 600 * std.time.ns_per_ms;
 const hint_turn_ns: u64 = 2400 * std.time.ns_per_ms;
@@ -79,12 +199,7 @@ const list_fade_ns: u64 = 500 * std.time.ns_per_ms;
 const top: [2]f32 = .{ 0.5, 0 };
 const top_offset: kete.Point = .{ 0, parts.title_middle };
 
-/// As big as the title it turns into.
-const word_size = parts.title_size;
-
 pub const State = struct {
-    /// Each word's place: across and down, 0 to 1.
-    places: [max_words][2]f32 = undefined,
     /// When the words started fading in (null: not yet made).
     start_ns: ?u64 = null,
     /// The word picked, if one is; and which of its languages is chosen.
@@ -94,50 +209,9 @@ pub const State = struct {
     returning: ?usize = null,
     /// When the last was picked, or the arrow pressed.
     changed_ns: u64 = 0,
-
-    /// Places the words evenly (in rows as full as each other, as many to
-    /// a row as suit a wide screen), each a little off its place, and
-    /// which word is where shuffled.
-    fn place(st: *State, seed: u64) void {
-        var prng: std.Random.DefaultPrng = .init(seed);
-        const r = prng.random();
-        const n = words.len;
-        var spots: [max_words][2]f32 = undefined;
-        var rows: [max_words]usize = undefined;
-        // About as many across as down, on a screen 1.6 times as wide: as
-        // few rows as hold the words c to a row, each as full as the
-        // others, the rows with one more every other row first.
-        const c: usize = @max(3, @as(usize, @intFromFloat(@ceil(@sqrt(@as(f32, @floatFromInt(n)) * wide)))));
-        const n_rows = (n + c - 1) / c;
-        for (rows[0..n_rows]) |*count| count.* = n / n_rows;
-        var extra = n % n_rows;
-        for ([_]usize{ 0, 1 }) |parity| {
-            var row = parity;
-            while (row < n_rows and extra > 0) : (row += 2) {
-                rows[row] += 1;
-                extra -= 1;
-            }
-        }
-        var k: usize = 0;
-        for (rows[0..n_rows], 0..) |count, row| {
-            for (0..count) |i| {
-                // Within the middle of the screen, each a little off its
-                // place: by up to a sixth of the space between them, or
-                // less if that would bring two too close.
-                const step: [2]f32 = .{ 0.84 / @as(f32, @floatFromInt(count)), 0.84 / @as(f32, @floatFromInt(n_rows)) };
-                const nudge: [2]f32 = .{
-                    @max(0, @min(1.0 / 6.0, 0.9 * (1 - min_apart / (step[0] * wide)))),
-                    @max(0, @min(1.0 / 6.0, 0.9 * (1 - min_apart / step[1]))),
-                };
-                const across = (@as(f32, @floatFromInt(i)) + 0.5) * step[0];
-                const down = (@as(f32, @floatFromInt(row)) + 0.5) * step[1];
-                spots[k] = .{ 0.08 + across + (r.float(f32) - 0.5) * step[0] * nudge[0], 0.08 + down + (r.float(f32) - 0.5) * step[1] * nudge[1] };
-                k += 1;
-            }
-        }
-        r.shuffle([2]f32, spots[0..n]);
-        @memcpy(st.places[0..n], spots[0..n]);
-    }
+    /// The arrangement, for the size it was made for.
+    arrangement: ?Arrangement = null,
+    arranged_for: kete.Size = .{},
 
     fn pick(st: *State, i: usize, now: u64) void {
         st.chosen = i;
@@ -167,24 +241,37 @@ pub const Page = struct {
         const now = cx.now();
         const a = cx.arena;
         const t = cx.theme();
-        if (st.start_ns == null) {
-            st.start_ns = now;
-            st.place(now);
+        const background = kete.RoundedBox{ .color = t.surface };
+        // Laid out by the page's size, known from its last layout.
+        const size: kete.Size = if (cx.anchor().node) |n| n.size else .{};
+        if (st.start_ns == null) st.start_ns = now;
+        const font = cx.ui.font orelse return cx.make(background);
+        if (size.w <= 0 or size.h <= 0) {
+            cx.requestFrame();
+            return cx.make(background);
         }
+        const measure: Measure = .{ .context = font, .width = fontWidth };
+        if (st.arrangement == null or st.arranged_for.w != size.w or st.arranged_for.h != size.h) {
+            st.arrangement = .of(measure, size.w, size.h);
+            st.arranged_for = size;
+        }
+        const arr = &st.arrangement.?;
+        const shown = words.len;
+
         const since = now -| st.start_ns.?;
         const since_change = now -| st.changed_ns;
         const moving = clamp01(ratio(since_change, move_ns));
         const eased = kete.Easing.outCubic.lerp(@as(f32, 0), 1, moving);
-        const all_in = fade_in_after + fade_in_step * @as(u64, words.len) + fade_in_ns;
+        const all_in = fade_in_after + fade_in_step * @as(u64, shown) + fade_in_ns;
         var busy = since < all_in or since_change < move_ns + list_after + list_fade_ns;
 
         // The outline's turn: which word, and how strongly.
         var hint_word: ?usize = null;
         var hint_alpha: f32 = 0;
-        const hint_from = fade_in_after + fade_in_step * @as(u64, words.len) + hint_after;
+        const hint_from = fade_in_after + fade_in_step * @as(u64, shown) + hint_after;
         if (st.chosen == null and st.returning == null and since >= hint_from) {
             const into = since - hint_from;
-            hint_word = @intCast((into / hint_turn_ns) % @as(u64, words.len));
+            hint_word = @intCast((into / hint_turn_ns) % @as(u64, shown));
             const phase = ratio(into % hint_turn_ns, hint_turn_ns);
             hint_alpha = if (phase < 0.3) phase / 0.3 else if (phase < 0.65) 1 else if (phase < 0.95) (0.95 - phase) / 0.3 else 0;
             hint_alpha = kete.Easing.inOutSine.lerp(@as(f32, 0), 1, clamp01(hint_alpha));
@@ -193,24 +280,27 @@ pub const Page = struct {
         if (st.returning != null and since_change >= move_ns) st.returning = null;
 
         var layers: std.ArrayList(kete.Widget) = .empty;
-        for (words, 0..) |w, i| {
+        for (arr.slots, 0..) |s, i| {
             // Fading in, the most spoken first.
             var alpha = clamp01(ratio(since -| (fade_in_after + fade_in_step * @as(u64, i)), fade_in_ns));
-            var at = st.places[i];
-            var offset: kete.Point = .{ 0, 0 };
+            var at: [2]f32 = .{ 0.5, 0.5 };
+            var offset: kete.Point = .{ s.x, s.y };
+            var word_size = s.size;
             // The word picked, going up (or back down): as it goes, it
             // turns into the title (and back).
             var title: f32 = 0;
             if (st.chosen) |c| {
                 if (c == i) {
-                    at = lerp2(st.places[i], top, eased);
-                    offset = .{ 0, top_offset[1] * eased };
+                    at = lerp2(at, top, eased);
+                    offset = lerp2(offset, top_offset, eased);
+                    word_size = std.math.lerp(s.size, parts.title_size, eased);
                     title = moving;
                 } else alpha *= 1 - moving;
             } else if (st.returning) |r| {
                 if (r == i) {
-                    at = lerp2(top, st.places[i], eased);
-                    offset = .{ 0, top_offset[1] * (1 - eased) };
+                    at = lerp2(top, at, eased);
+                    offset = lerp2(top_offset, offset, eased);
+                    word_size = std.math.lerp(parts.title_size, s.size, eased);
                     title = 1 - moving;
                 } else alpha *= moving;
             }
@@ -220,10 +310,10 @@ pub const Page = struct {
                 .border_color = t.primary.withAlpha(outline),
                 .border_width = 2,
                 .radius = .all(word_size),
-                .child = cx.make(kete.Padding{ .padding = .symmetric(28, 10), .child = cx.make(kete.Text{
-                    .text = w.text,
+                .child = cx.make(kete.Padding{ .padding = .symmetric(pad_x * arr.scale, pad_y * arr.scale), .child = cx.make(kete.Text{
+                    .text = words[i].text,
                     .wrap = false,
-                    .style = .{ .size = word_size },
+                    .style = .{ .size = word_size, .color = if (s.dim) t.on_surface.withAlpha(0.72) else t.on_surface },
                 }) }),
             }) });
             // Only the words showing can be picked.
@@ -235,7 +325,7 @@ pub const Page = struct {
             layers.append(a, cx.make(kete.Place{ .at = at, .offset = offset, .child = body })) catch {};
             if (title > 0) layers.append(a, cx.make(kete.Place{ .at = at, .offset = offset, .child = cx.make(kete.Opacity{
                 .opacity = title,
-                .child = cx.make(kete.Text{ .text = locale.text("Language"), .wrap = false, .style = .{ .size = word_size } }),
+                .child = cx.make(kete.Text{ .text = locale.text("Language"), .wrap = false, .style = .{ .size = parts.title_size } }),
             }) })) catch {};
         }
 
@@ -282,6 +372,11 @@ pub const Page = struct {
         return cx.make(kete.RoundedBox{ .color = t.surface, .child = cx.make(kete.Overlay{ .children = layers.items }) });
     }
 };
+
+fn fontWidth(context: *const anyopaque, size: f32, text: []const u8) f32 {
+    const font: *const kete.font.Font = @ptrCast(@alignCast(context));
+    return kete.font.measure(.{ .font = font, .size = size }, text);
+}
 
 /// A word picked: its first language chosen.
 const Press = struct {
@@ -344,19 +439,39 @@ test "a word for each language, the most spoken first, with its places in order"
     var n: usize = 0;
     for (words) |w| n += w.languages.len;
     try testing.expectEqual(Language.by_speakers.len, n);
-    try testing.expect(words.len <= max_words);
 }
 
-test "words are placed apart, on the screen" {
-    var st: State = .{};
-    st.place(1234);
-    for (st.places[0..words.len], 0..) |p, i| {
-        try testing.expect(p[0] > 0.05 and p[0] < 0.95 and p[1] > 0.05 and p[1] < 0.95);
-        for (st.places[0..i]) |q| {
-            // As far apart as they look, on a screen 1.6 times as wide.
-            const dx = (p[0] - q[0]) * wide;
-            const dy = p[1] - q[1];
-            try testing.expect(dx * dx + dy * dy > min_apart * min_apart);
+/// About as wide as text is: half its size a character.
+fn testWidth(_: *const anyopaque, size: f32, text: []const u8) f32 {
+    return size * 0.55 * @as(f32, @floatFromInt(std.unicode.utf8CountCodepoints(text) catch text.len));
+}
+
+test "every word on the screen, apart, English in the middle and biggest, the sides even" {
+    const m: Measure = .{ .context = undefined, .width = testWidth };
+    for ([_][2]f32{ .{ 1920, 1080 }, .{ 1280, 720 }, .{ 800, 480 }, .{ 640, 480 }, .{ 480, 800 } }) |size| {
+        const w, const h = size;
+        const arr: Arrangement = .of(m, w, h);
+        try testing.expect(arr.scale <= h / 1080);
+        var left: usize = 0;
+        var right: usize = 0;
+        for (arr.slots, 0..) |s, i| {
+            const half = m.of(s.size, words[i].text) / 2 + pad_x * arr.scale;
+            try testing.expect(@abs(s.x) + half <= w / 2);
+            try testing.expect(@abs(s.y) + s.size / 2 <= h / 2);
+            if (s.x < 0) left += 1;
+            if (s.x > 0) right += 1;
+            // Apart from every other word, as their outlines are.
+            for (arr.slots[0..i], 0..) |o, j| {
+                const apart_x = @abs(s.x - o.x) >= half + m.of(o.size, words[j].text) / 2 + pad_x * arr.scale - 0.01;
+                const apart_y = @abs(s.y - o.y) >= (s.size + o.size) / 2;
+                try testing.expect(apart_x or apart_y);
+            }
         }
+        try testing.expect(right - left <= 1);
+        try testing.expectEqual(@as(f32, 0), arr.slots[0].x);
+        try testing.expectEqual(@as(f32, 0), arr.slots[0].y);
+        for (arr.slots[1..]) |s| try testing.expect(s.size < arr.slots[0].size);
     }
+    // Full size, on a screen 1080 high.
+    try testing.expectEqual(@as(f32, 1), Arrangement.of(m, 1920, 1080).scale);
 }
