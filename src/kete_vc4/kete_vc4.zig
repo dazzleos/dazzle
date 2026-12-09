@@ -104,6 +104,7 @@ pub const Host = struct {
         // Every Chinese character and kanji first, if a language pack has
         // them; then the fonts every computer has.
         const n_fonts = dazzle_font.part_fonts.len + dazzle_font.fallback_font_files.len;
+        comptime std.debug.assert(n_fonts <= kete.ui.SharedResources.max_fallbacks);
         var fallback_bufs: [n_fonts][256]u8 = undefined;
         var fallbacks: [n_fonts][]const u8 = undefined;
         var n_fallbacks: usize = 0;

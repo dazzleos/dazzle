@@ -189,6 +189,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
     // Every Chinese character and kanji first, if a language pack has
     // them; then the fonts every computer has.
     const n_fonts = font.part_fonts.len + font.fallback_font_files.len;
+    comptime std.debug.assert(n_fonts <= @import("kete").ui.SharedResources.max_fallbacks);
     var fallback_bufs: [n_fonts][256]u8 = undefined;
     var fallbacks: [n_fonts][]const u8 = undefined;
     var n_fallbacks: usize = 0;
