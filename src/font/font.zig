@@ -73,7 +73,7 @@ pub const part_fonts = [_]PartFont{
 
 /// The fonts in /os/fonts that text falls back to after the emoji font,
 /// in order, for scripts Fira Sans lacks: Chinese and Japanese, Korean,
-/// Arabic, and India's.
+/// Arabic, India's, and Thai.
 pub const fallback_font_files = [_][]const u8{
     part_fonts[0].part,
     part_fonts[1].part,
@@ -87,6 +87,7 @@ pub const fallback_font_files = [_][]const u8{
     "NotoSansKannada-Regular.ttf",
     "NotoSansMalayalam-Regular.ttf",
     "NotoSansOriya-Regular.ttf",
+    "NotoSansThai-Regular.ttf",
 };
 
 /// The fallback fonts' licences, beside them.
@@ -103,6 +104,7 @@ pub const fallback_licence_files = [_][]const u8{
     "NotoSansKannada-LICENSE.txt",
     "NotoSansMalayalam-LICENSE.txt",
     "NotoSansOriya-LICENSE.txt",
+    "NotoSansThai-LICENSE.txt",
 };
 
 test {

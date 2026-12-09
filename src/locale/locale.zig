@@ -76,6 +76,8 @@ pub const Language = enum {
     gu_in,
     /// Kannada (ಕನ್ನಡ).
     kn_in,
+    /// Thai (ไทย).
+    th_th,
     /// Malayalam (മലയാളം).
     ml_in,
     /// Odia (ଓଡ଼ିଆ).
@@ -141,6 +143,7 @@ pub const Language = enum {
             .pa_in => "pa-IN",
             .gu_in => "gu-IN",
             .kn_in => "kn-IN",
+            .th_th => "th-TH",
             .ml_in => "ml-IN",
             .or_in => "or-IN",
             .ko_kr => "ko-KR",
@@ -185,6 +188,7 @@ pub const Language = enum {
             .pa_in => .punjabi,
             .gu_in => .gujarati,
             .kn_in => .kannada,
+            .th_th => .thai,
             .ml_in => .malayalam,
             .or_in => .odia,
             .ko_kr => .korean,
@@ -272,6 +276,7 @@ pub const Language = enum {
             .pa_in => "ਪੰਜਾਬੀ",
             .gu_in => "ગુજરાતી",
             .kn_in => "ಕನ್ನಡ",
+            .th_th => "ไทย",
             .ml_in => "മലയാളം",
             .or_in => "ଓଡ଼ିଆ",
             .ko_kr => "한국어",
@@ -315,6 +320,7 @@ pub const Language = enum {
             .punjabi => "ਸਤ ਸ੍ਰੀ ਅਕਾਲ",
             .gujarati => "નમસ્તે",
             .kannada => "ನಮಸ್ಕಾರ",
+            .thai => "สวัสดี",
             .malayalam => "നമസ്കാരം",
             .odia => "ନମସ୍କାର",
             .korean => "안녕하세요",
@@ -330,8 +336,8 @@ pub const Language = enum {
     /// them (English, Chinese, Hindi, Spanish, Arabic, French, Bengali,
     /// Portuguese, Russian, Indonesian, Urdu, Punjabi, German, Japanese,
     /// Marathi, Telugu, Turkish, Vietnamese, Tamil, Korean, Swahili,
-    /// Persian, Italian, Gujarati, Kannada, Malay, Polish, Ukrainian, Odia,
-    /// Malayalam, Nepali, Romanian, Dutch),
+    /// Persian, Italian, Gujarati, Thai, Kannada, Malay, Polish, Ukrainian,
+    /// Odia, Malayalam, Nepali, Romanian, Dutch),
     /// and each one's places by how many speak it there.
     pub const by_speakers = [_]Language{
         .en_us, .en_gb, .en_ca, .en_au, .en_nz,
@@ -358,6 +364,7 @@ pub const Language = enum {
         .fa_ir,
         .it_it,
         .gu_in,
+        .th_th,
         .kn_in,
         .ms_my,
         .pl_pl,
@@ -410,6 +417,7 @@ pub const Language = enum {
             .pa_in => "Punjabi",
             .gu_in => "Gujarati",
             .kn_in => "Kannada",
+            .th_th => "Thai",
             .ml_in => "Malayalam",
             .or_in => "Odia",
             .ko_kr => "Korean",
@@ -454,6 +462,7 @@ pub const Language = enum {
             .to_to => "Pacific/Tongatapu",
             .hi_in, .mr_in, .bn_in, .te_in, .ta_in, .pa_in, .gu_in, .kn_in, .ml_in, .or_in => "Asia/Kolkata",
             .bn_bd => "Asia/Dhaka",
+            .th_th => "Asia/Bangkok",
             .ko_kr => "Asia/Seoul",
             .ur_pk => "Asia/Karachi",
             .ru_ru => "Europe/Moscow",
@@ -510,6 +519,7 @@ pub const Language = enum {
             .pa_in => &.{ .pa, .us },
             .gu_in => &.{ .gu, .us },
             .kn_in => &.{ .kn, .us },
+            .th_th => &.{ .th, .us },
             .ml_in => &.{ .ml, .us },
             .or_in => &.{ .@"or", .us },
             .ko_kr => &.{ .ko, .us },
@@ -551,6 +561,7 @@ pub const Language = enum {
             .pa_in => .pa,
             .gu_in => .gu,
             .kn_in => .kn,
+            .th_th => .th,
             .ml_in => .ml,
             .or_in => .@"or",
             .ko_kr => .ko,
@@ -590,7 +601,7 @@ pub const Language = enum {
             .en_au, .en_nz, .mi_nz, .sm_ws, .to_to, .hi_in => .@"12_hour_lower",
             .mr_in, .bn_bd, .bn_in, .te_in, .ta_in, .ur_pk, .pa_in, .gu_in, .kn_in, .ml_in, .or_in, .ne_np => .@"12_hour_upper",
             .ru_ru, .uk_ua, .tr_tr, .vi_vn, .id_id, .it_it, .fa_ir => .@"24_hour",
-            .sw_ke, .sw_tz, .pl_pl, .nl_nl, .ro_ro => .@"24_hour",
+            .sw_ke, .sw_tz, .pl_pl, .nl_nl, .ro_ro, .th_th => .@"24_hour",
             .ms_my => .@"12_hour_malay",
             .ko_kr => .@"12_hour_korean",
             .zh_tw => .@"12_hour_chinese",
@@ -674,6 +685,9 @@ pub const Keyboard = enum {
     /// Odia's: InScript (XKB's "in(ori)"), with Western digits (AltGr,
     /// Odia's), and the minus key's visarga on Shift.
     @"or",
+    /// Thai's: Kedmanee (XKB's "th"), AltGr+Space a zero-width space (where
+    /// a line may break between words).
+    th,
     /// Korean: the 2-set (Dubeolsik) keyboard, its letters made into
     /// syllables by the shell's input method (see its hangul.zig).
     ko,
@@ -726,6 +740,7 @@ pub const Keyboard = enum {
             .pa => "ਪੰਜਾਬੀ (ਇਨਸਕ੍ਰਿਪਟ)",
             .gu => "ગુજરાતી (ઇનસ્ક્રિપ્ટ)",
             .kn => "ಕನ್ನಡ (ಇನ್‌ಸ್ಕ್ರಿಪ್ಟ್)",
+            .th => "ไทย (เกษมณี)",
             .ml => "മലയാളം (ഇൻസ്ക്രിപ്റ്റ്)",
             .@"or" => "ଓଡ଼ିଆ (ଇନସ୍କ୍ରିପ୍ଟ)",
             .ko => "한국어 (두벌식)",
@@ -743,7 +758,7 @@ pub const Keyboard = enum {
     pub fn iso(k: Keyboard) bool {
         return switch (k) {
             .gb, .es, .latam, .fr, .de, .br, .pt, .tr, .it, .ro => true,
-            .us, .pinyin, .romaji, .ar, .mi, .sm, .to, .deva, .bn, .te, .ta, .ur, .ru, .ua, .vn, .ir, .pa, .gu, .kn, .ml, .@"or", .ko, .pl, .us_intl, .zhuyin, .np => false,
+            .us, .pinyin, .romaji, .ar, .mi, .sm, .to, .deva, .bn, .te, .ta, .ur, .ru, .ua, .vn, .ir, .pa, .gu, .kn, .ml, .@"or", .th, .ko, .pl, .us_intl, .zhuyin, .np => false,
         };
     }
 
@@ -799,6 +814,7 @@ pub const Keyboard = enum {
             .pa => &guru_keys,
             .gu => &gujr_keys,
             .kn => &knda_keys,
+            .th => &thai_keys,
             .ml => &mlym_keys,
             .@"or" => &orya_keys,
             .ko => &ko_keys,
@@ -1270,6 +1286,58 @@ const gujr_keys = [_]Key{
     .{ .code = 52, .plain = '.', .shifted = '।' },
     .{ .code = 53, .plain = 'ય', .shifted = '?' },
     .{ .code = 57, .plain = ' ', .shifted = ' ', .altgr = '\u{200C}', .altgr_shifted = '\u{200D}' },
+    .{ .code = 86, .plain = '<', .shifted = '>' },
+};
+
+const thai_keys = [_]Key{
+    .{ .code = 2, .plain = 'ๅ', .shifted = '+' },
+    .{ .code = 3, .plain = '/', .shifted = '๑' },
+    .{ .code = 4, .plain = '-', .shifted = '๒' },
+    .{ .code = 5, .plain = 'ภ', .shifted = '๓' },
+    .{ .code = 6, .plain = 'ถ', .shifted = '๔' },
+    .{ .code = 7, .plain = '\u{0E38}', .shifted = '\u{0E39}' },
+    .{ .code = 8, .plain = '\u{0E36}', .shifted = '฿' },
+    .{ .code = 9, .plain = 'ค', .shifted = '๕' },
+    .{ .code = 10, .plain = 'ต', .shifted = '๖' },
+    .{ .code = 11, .plain = 'จ', .shifted = '๗' },
+    .{ .code = 12, .plain = 'ข', .shifted = '๘' },
+    .{ .code = 13, .plain = 'ช', .shifted = '๙' },
+    .{ .code = 16, .plain = 'ๆ', .shifted = '๐' },
+    .{ .code = 17, .plain = 'ไ', .shifted = '"' },
+    .{ .code = 18, .plain = 'ำ', .shifted = 'ฎ' },
+    .{ .code = 19, .plain = 'พ', .shifted = 'ฑ' },
+    .{ .code = 20, .plain = 'ะ', .shifted = 'ธ' },
+    .{ .code = 21, .plain = '\u{0E31}', .shifted = '\u{0E4D}' },
+    .{ .code = 22, .plain = '\u{0E35}', .shifted = '\u{0E4A}' },
+    .{ .code = 23, .plain = 'ร', .shifted = 'ณ' },
+    .{ .code = 24, .plain = 'น', .shifted = 'ฯ' },
+    .{ .code = 25, .plain = 'ย', .shifted = 'ญ' },
+    .{ .code = 26, .plain = 'บ', .shifted = 'ฐ' },
+    .{ .code = 27, .plain = 'ล', .shifted = ',' },
+    .{ .code = 30, .plain = 'ฟ', .shifted = 'ฤ' },
+    .{ .code = 31, .plain = 'ห', .shifted = 'ฆ' },
+    .{ .code = 32, .plain = 'ก', .shifted = 'ฏ' },
+    .{ .code = 33, .plain = 'ด', .shifted = 'โ' },
+    .{ .code = 34, .plain = 'เ', .shifted = 'ฌ' },
+    .{ .code = 35, .plain = '\u{0E49}', .shifted = '\u{0E47}' },
+    .{ .code = 36, .plain = '\u{0E48}', .shifted = '\u{0E4B}' },
+    .{ .code = 37, .plain = 'า', .shifted = 'ษ' },
+    .{ .code = 38, .plain = 'ส', .shifted = 'ศ' },
+    .{ .code = 39, .plain = 'ว', .shifted = 'ซ' },
+    .{ .code = 40, .plain = 'ง', .shifted = '.' },
+    .{ .code = 41, .plain = '_', .shifted = '%' },
+    .{ .code = 43, .plain = 'ฃ', .shifted = 'ฅ' },
+    .{ .code = 44, .plain = 'ผ', .shifted = '(' },
+    .{ .code = 45, .plain = 'ป', .shifted = ')' },
+    .{ .code = 46, .plain = 'แ', .shifted = 'ฉ' },
+    .{ .code = 47, .plain = 'อ', .shifted = 'ฮ' },
+    .{ .code = 48, .plain = '\u{0E34}', .shifted = '\u{0E3A}' },
+    .{ .code = 49, .plain = '\u{0E37}', .shifted = '\u{0E4C}' },
+    .{ .code = 50, .plain = 'ท', .shifted = '?' },
+    .{ .code = 51, .plain = 'ม', .shifted = 'ฒ' },
+    .{ .code = 52, .plain = 'ใ', .shifted = 'ฬ' },
+    .{ .code = 53, .plain = 'ฝ', .shifted = 'ฦ' },
+    .{ .code = 57, .plain = ' ', .shifted = ' ', .altgr = '\u{200B}' },
     .{ .code = 86, .plain = '<', .shifted = '>' },
 };
 
@@ -2307,6 +2375,7 @@ pub fn textIn(comptime l: Language, comptime s: []const u8) []const u8 {
         .punjabi => lookup(&punjabi.punjabi, s),
         .gujarati => lookup(&gujarati.gujarati, s),
         .kannada => lookup(&kannada.kannada, s),
+        .thai => lookup(&thai.thai, s),
         .malayalam => lookup(&malayalam.malayalam, s),
         .odia => lookup(&odia.odia, s),
         .korean => lookup(&korean.korean, s),
@@ -2365,6 +2434,7 @@ pub const persian = @import("persian.zig");
 pub const punjabi = @import("punjabi.zig");
 pub const gujarati = @import("gujarati.zig");
 pub const kannada = @import("kannada.zig");
+pub const thai = @import("thai.zig");
 pub const malayalam = @import("malayalam.zig");
 pub const odia = @import("odia.zig");
 pub const korean = @import("korean.zig");
@@ -2375,7 +2445,7 @@ pub const dutch = @import("dutch.zig");
 pub const romanian = @import("romanian.zig");
 
 /// The kinds of language, by their words and ways.
-pub const Family = enum { english, spanish, chinese, french, german, portuguese, japanese, arabic, maori, samoan, tongan, hindi, marathi, bengali, telugu, tamil, urdu, russian, ukrainian, turkish, vietnamese, indonesian, italian, persian, punjabi, gujarati, korean, swahili, polish, malay, dutch, romanian, nepali, kannada, malayalam, odia };
+pub const Family = enum { english, spanish, chinese, french, german, portuguese, japanese, arabic, maori, samoan, tongan, hindi, marathi, bengali, telugu, tamil, urdu, russian, ukrainian, turkish, vietnamese, indonesian, italian, persian, punjabi, gujarati, korean, swahili, polish, malay, dutch, romanian, nepali, kannada, malayalam, odia, thai };
 
 /// American spelling, where it differs (Canada spells as Britain does).
 const us_spelling = [_][2][]const u8{
@@ -2635,6 +2705,13 @@ const calendars = std.enums.directEnumArray(Family, Calendar, 0, .{
         .today = "आज",
         .yesterday = "हिजो",
     },
+    .thai = .{
+        .months = .{ "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค." },
+        .months_long = .{ "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม" },
+        .weekdays = .{ "วันอาทิตย์", "วันจันทร์", "วันอังคาร", "วันพุธ", "วันพฤหัสบดี", "วันศุกร์", "วันเสาร์" },
+        .today = "วันนี้",
+        .yesterday = "เมื่อวาน",
+    },
     .kannada = .{
         .months = .{ "ಜನ", "ಫೆಬ್ರ", "ಮಾರ್ಚ್", "ಏಪ್ರಿ", "ಮೇ", "ಜೂನ್", "ಜುಲೈ", "ಆಗ", "ಸೆಪ್ಟೆಂ", "ಅಕ್ಟೋ", "ನವೆಂ", "ಡಿಸೆಂ" },
         .months_long = .{ "ಜನವರಿ", "ಫೆಬ್ರವರಿ", "ಮಾರ್ಚ್", "ಏಪ್ರಿಲ್", "ಮೇ", "ಜೂನ್", "ಜುಲೈ", "ಆಗಸ್ಟ್", "ಸೆಪ್ಟೆಂಬರ್", "ಅಕ್ಟೋಬರ್", "ನವೆಂಬರ್", "ಡಿಸೆಂಬರ್" },
@@ -2701,8 +2778,8 @@ pub fn plural(n: anytype) []const u8 {
 }
 
 /// A date in full, with its day of the week: "Monday, 16 November 2026",
-/// "lunes, 16 de noviembre de 2026", "lundi 16 novembre 2026" or
-/// "2026年11月16日 星期一".
+/// "lunes, 16 de noviembre de 2026", "lundi 16 novembre 2026",
+/// "2026年11月16日 星期一" or "วันจันทร์ที่ 16 พฤศจิกายน พ.ศ. 2569".
 pub fn formatFullDate(buf: []u8, weekday: u3, day: u32, month: u32, year: u32) []const u8 {
     var date_buf: [48]u8 = undefined;
     const date = formatLongDate(&date_buf, day, month, year);
@@ -2710,6 +2787,7 @@ pub fn formatFullDate(buf: []u8, weekday: u3, day: u32, month: u32, year: u32) [
         .chinese, .japanese, .turkish, .korean => std.fmt.bufPrint(buf, "{s} {s}", .{ date, weekdayName(weekday) }),
         .french, .italian, .persian, .dutch => std.fmt.bufPrint(buf, "{s} {s}", .{ weekdayName(weekday), date }),
         .arabic, .urdu => std.fmt.bufPrint(buf, "{s}، {s}", .{ weekdayName(weekday), date }),
+        .thai => std.fmt.bufPrint(buf, "{s}ที่ {s}", .{ weekdayName(weekday), date }),
         else => std.fmt.bufPrint(buf, "{s}, {s}", .{ weekdayName(weekday), date }),
     } catch "";
 }
@@ -2742,6 +2820,8 @@ pub fn formatDate(buf: []u8, day_in: u32, month_in: u32, year_in: u32, with_year
         month = d.month;
         year = d.year;
     }
+    // Thailand counts years from the Buddha's death (the Buddhist Era).
+    if (current.family() == .thai) year += buddhist_era;
     const m = calendar().months[@min(month, 12) -| 1];
     const y: ?u32 = if (with_year) year else null;
     return (switch (current.family()) {
@@ -2757,7 +2837,8 @@ pub fn formatDate(buf: []u8, day_in: u32, month_in: u32, year_in: u32, with_year
 }
 
 /// A date in full: "7 October 2026", "October 7, 2026", "7 de octubre de
-/// 2026", "7 octobre 2026", "7. Oktober 2026" or "2026年10月7日".
+/// 2026", "7 octobre 2026", "7. Oktober 2026", "2026年10月7日" or Thailand's
+/// "7 ตุลาคม พ.ศ. 2569" (its years the Buddhist Era's).
 pub fn formatLongDate(buf: []u8, day_in: u32, month_in: u32, year_in: u32) []const u8 {
     var day = day_in;
     var month = month_in;
@@ -2768,6 +2849,8 @@ pub fn formatLongDate(buf: []u8, day_in: u32, month_in: u32, year_in: u32) []con
         month = d.month;
         year = d.year;
     }
+    // Thailand counts years from the Buddha's death (the Buddhist Era).
+    if (current.family() == .thai) year += buddhist_era;
     const m = calendar().months_long[@min(month, 12) -| 1];
     return (switch (current.family()) {
         .russian => std.fmt.bufPrint(buf, "{d} {s} {d} г.", .{ day, m, year }),
@@ -2777,9 +2860,13 @@ pub fn formatLongDate(buf: []u8, day_in: u32, month_in: u32, year_in: u32) []con
         .korean => std.fmt.bufPrint(buf, "{d}년 {d}월 {d}일", .{ year, month, day }),
         .spanish, .portuguese => std.fmt.bufPrint(buf, "{d} de {s} de {d}", .{ day, m, year }),
         .german => std.fmt.bufPrint(buf, "{d}. {s} {d}", .{ day, m, year }),
+        .thai => std.fmt.bufPrint(buf, "{d} {s} พ.ศ. {d}", .{ day, m, year }),
         else => if (current.monthFirst()) std.fmt.bufPrint(buf, "{s} {d}, {d}", .{ m, day, year }) else std.fmt.bufPrint(buf, "{d} {s} {d}", .{ day, m, year }),
     }) catch "";
 }
+
+/// How many years the Buddhist Era is ahead (2026 is 2569 in Thailand).
+const buddhist_era = 543;
 
 /// When something happened, against `now` (both in seconds since 1970, in
 /// UTC, the only time the system has): "Today, 10:32", "Yesterday, 6:05
@@ -2795,7 +2882,7 @@ pub fn formatWhen(buf: []u8, secs: i64, now: i64) []const u8 {
         var clock_buf: [16]u8 = undefined;
         const clock = formatClock(&clock_buf, in_day / 3600, in_day / 60 % 60);
         const word = if (day == today) calendar().today else calendar().yesterday;
-        if (current.family() == .chinese or current.family() == .japanese or current.family() == .korean) return std.fmt.bufPrint(buf, "{s} {s}", .{ word, clock }) catch "";
+        if (current.family() == .chinese or current.family() == .japanese or current.family() == .korean or current.family() == .thai) return std.fmt.bufPrint(buf, "{s} {s}", .{ word, clock }) catch "";
         if (current.rightToLeft()) return std.fmt.bufPrint(buf, "{s}، {s}", .{ word, clock }) catch "";
         return std.fmt.bufPrint(buf, "{s}, {s}", .{ word, clock }) catch "";
     }
@@ -3141,6 +3228,21 @@ test "Punjabi and Gujarati: their words, dates and InScript keyboards" {
     try testing.expectEqual(@as(?u21, 'ક'), Keyboard.gu.char(37, false, false, false));
     try testing.expectEqual(@as(?u21, '૧'), Keyboard.gu.char(2, false, false, true));
     try testing.expectEqual(Keyboard.gu, Language.gu_in.keyboard());
+}
+
+test "Thai: its words, Buddhist Era dates and Kedmanee keyboard" {
+    defer current = .en_gb;
+    var buf: [96]u8 = undefined;
+    current = .th_th;
+    try testing.expectEqualStrings("การ\u{200b}ตั้งค่า", text("Settings"));
+    try testing.expectEqualStrings("วันพุธที่ 7 ตุลาคม พ.ศ. 2569", formatFullDate(&buf, 3, 7, 10, 2026));
+    try testing.expectEqualStrings("7 ต.ค. 2569", formatDate(&buf, 7, 10, 2026, true));
+    try testing.expectEqualStrings("18:05", formatClock(&buf, 18, 5));
+    try testing.expectEqualStrings("Asia/Bangkok", Language.th_th.timeZone().name());
+    try testing.expectEqual(Keyboard.th, Language.th_th.keyboard());
+    try testing.expectEqual(@as(?u21, 'ก'), Keyboard.th.char(32, false, false, false));
+    try testing.expectEqual(@as(?u21, 0x0E48), Keyboard.th.char(36, false, false, false));
+    try testing.expectEqual(@as(?u21, 0x200B), Keyboard.th.char(57, false, false, true));
 }
 
 test "Kannada, Malayalam and Odia: their words, dates and InScript keyboards" {
