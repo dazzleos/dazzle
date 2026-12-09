@@ -13,6 +13,11 @@
 //!   the last back. Punctuation is Chinese (，。？！).
 //!   Shift, pressed and let go alone, switches between Chinese and
 //!   English.
+//! * Zhuyin (Bopomofo), for Chinese as Taiwan writes it
+//!   (`Language.zhuyin`): its keys' symbols are composed as pinyin's
+//!   letters are ("ㄋㄧˇㄏㄠˇ"), a tone mark ending a syllable, and the
+//!   candidates are Traditional characters (你, 擬, 呢, …), chosen with
+//!   Space, Up and Down (its digit keys are symbols too).
 //! * Romaji, for Japanese (`Language.romaji`): lower-case letters are
 //!   composed, and show as the hiragana they read as ("nihon": にほん).
 //!   The candidates are the hiragana, the words and kanji read so (日本),
@@ -41,6 +46,7 @@ const std = @import("std");
 const kete = @import("kete");
 const widget = kete.ui.widget;
 const pinyin_table = @import("pinyin_table.zig");
+const zhuyin_table = @import("zhuyin_table.zig");
 const kana_table = @import("kana_table.zig");
 const japanese_words = @import("japanese_words.zig");
 const conversion = @import("conversion.zig");
@@ -54,14 +60,17 @@ pub const Language = enum {
     none,
     /// Chinese, by pinyin (Simplified characters).
     pinyin,
+    /// Chinese, by Zhuyin (Traditional characters).
+    zhuyin,
     /// Japanese, by romaji (kana and kanji).
     romaji,
     /// Korean, by the 2-set keyboard's letters (Hangul syllables).
     hangul,
 };
 
-/// What is composed.
-pub const Kind = enum { pinyin, kana, hangul };
+/// What is composed: Chinese syllables (pinyin's or Zhuyin's), kana or
+/// a Hangul syllable.
+pub const Kind = enum { chinese, kana, hangul };
 
 /// A candidate: what is put in, and what the popup shows of it.
 pub const Candidate = struct {
@@ -79,8 +88,8 @@ const pool_size = 7 * page_size;
 
 pub const InputMethod = struct {
     language: Language = .none,
-    /// For `pinyin` and `romaji`: letters type Chinese or Japanese (Shift,
-    /// tapped alone, switches).
+    /// Keys type the language (Chinese, Japanese or Korean), or English
+    /// (Shift, tapped alone, switches).
     native: bool = true,
     /// Shift is down, and no other key has been since.
     shift_alone: bool = false,
@@ -150,6 +159,12 @@ pub const InputMethod = struct {
         return .{ .begin = n, .end = n };
     }
 
+    /// Whether digits choose candidates (not Zhuyin's: its digit keys
+    /// type its symbols).
+    pub fn digitsChoose(im: *const InputMethod) bool {
+        return im.language != .zhuyin;
+    }
+
     /// Whether candidates show.
     pub fn showing(im: *const InputMethod) bool {
         return im.composing != null and im.count > 0;
@@ -172,21 +187,22 @@ pub const InputMethod = struct {
         if (k.pressed) im.shift_alone = false;
         if (!k.pressed or k.ctrl) return .{};
         if (im.composing) |kind| return switch (kind) {
-            .pinyin => im.pinyinKey(k),
+            .chinese => im.chineseKey(k),
             .kana => im.kanaKey(k),
             .hangul => im.hangulKey(k),
         };
         const c = k.char orelse return .{};
-        if (im.language == .hangul) {
-            if (im.native) {
-                if (!hangul.isJamo(c)) return .{};
-                im.start(.hangul, "");
-                return im.hangulKey(k);
-            }
-            // English: the key as a US keyboard's (`k.char` is), put in
-            // here (the app would type the letter on its key).
+        // Korean or Zhuyin switched to English: the key as a US keyboard's
+        // (`k.char` is), put in here (the app would type the symbol on its
+        // key).
+        if ((im.language == .hangul or im.language == .zhuyin) and !im.native) {
             const n = std.unicode.utf8Encode(c, &im.commit_buf) catch return .{};
             return .{ .taken = true, .commit = im.commit_buf[0..n] };
+        }
+        if (im.language == .hangul) {
+            if (!hangul.isJamo(c)) return .{};
+            im.start(.hangul, "");
+            return im.hangulKey(k);
         }
         if (im.language == .romaji and im.native) {
             if (c >= 'a' and c <= 'z') {
@@ -196,10 +212,11 @@ pub const InputMethod = struct {
             }
             if (japanesePunctuation(c)) |p| return .{ .taken = true, .commit = p };
         }
-        if (im.language == .pinyin and im.native) {
-            if (c >= 'a' and c <= 'z') {
-                im.start(.pinyin, &.{@intCast(c)});
-                im.findPinyin();
+        if ((im.language == .pinyin or im.language == .zhuyin) and im.native) {
+            if (im.syllableLetter(c)) {
+                var b: [4]u8 = undefined;
+                im.start(.chinese, b[0 .. std.unicode.utf8Encode(c, &b) catch return .{}]);
+                im.findChinese();
                 return .{ .taken = true, .preedit = true };
             }
             if (chinesePunctuation(c)) |p| return .{ .taken = true, .commit = p };
@@ -229,7 +246,18 @@ pub const InputMethod = struct {
         im.len = im.syllable.text(&im.buf).len;
     }
 
-    fn pinyinKey(im: *InputMethod, k: Key) Outcome {
+    /// Whether `c` spells Chinese syllables: pinyin's letters, or
+    /// Zhuyin's symbols.
+    fn syllableLetter(im: *const InputMethod, c: u21) bool {
+        return if (im.language == .zhuyin) c >= 'ㄅ' and c <= 'ㄩ' else c >= 'a' and c <= 'z';
+    }
+
+    /// The syllables, and the characters read so, of its language.
+    fn syllables(im: *const InputMethod) []const struct { []const u8, []const u8 } {
+        return if (im.language == .zhuyin) &zhuyin_table.syllables else &pinyin_table.syllables;
+    }
+
+    fn chineseKey(im: *InputMethod, k: Key) Outcome {
         switch (k.key) {
             // Dropped.
             .escape => {
@@ -239,7 +267,8 @@ pub const InputMethod = struct {
             .enter, .keypad_enter => return im.commitRaw(true),
             .backspace => {
                 im.len -= 1;
-                if (im.len == 0) im.reset() else im.findPinyin();
+                while (im.len > 0 and im.buf[im.len] & 0xc0 == 0x80) im.len -= 1;
+                if (im.len == 0) im.reset() else im.findChinese();
                 return .{ .taken = true, .preedit = true };
             },
             .up, .down, .page_up, .page_down => {
@@ -258,11 +287,13 @@ pub const InputMethod = struct {
             }
             return .{ .taken = true };
         }
-        if ((c >= 'a' and c <= 'z') or c == '\'') {
-            if (im.len == im.buf.len) return .{ .taken = true };
-            im.buf[im.len] = @intCast(c);
-            im.len += 1;
-            im.findPinyin();
+        if (im.syllableLetter(c) or separator(c)) {
+            var b: [4]u8 = undefined;
+            const n = std.unicode.utf8Encode(c, &b) catch return .{ .taken = true };
+            if (im.len + n > im.buf.len) return .{ .taken = true };
+            @memcpy(im.buf[im.len..][0..n], b[0..n]);
+            im.len += n;
+            im.findChinese();
             return .{ .taken = true, .preedit = true };
         }
         // Punctuation: the chosen character, then it.
@@ -527,22 +558,28 @@ pub const InputMethod = struct {
         const text = im.commit_buf[0..cand.text.len];
         @memcpy(text, cand.text);
         const used = switch (im.composing.?) {
-            .pinyin => im.syllable_len,
+            .chinese => im.syllable_len,
             .kana => if (cand.consumes > 0) cand.consumes else im.len,
             .hangul => im.len,
         };
         if (used < im.len) {
             const rest = im.len - used;
             std.mem.copyForwards(u8, im.buf[0..rest], im.buf[used..im.len]);
-            // A separator left at the front goes.
+            // Separators left at the front go.
             var skip: usize = 0;
-            while (skip < rest and im.buf[skip] == '\'') skip += 1;
+            while (skip < rest) {
+                const n = std.unicode.utf8ByteSequenceLength(im.buf[skip]) catch break;
+                if (skip + n > rest) break;
+                const c = std.unicode.utf8Decode(im.buf[skip..][0..n]) catch break;
+                if (!separator(c)) break;
+                skip += n;
+            }
             std.mem.copyForwards(u8, im.buf[0 .. rest - skip], im.buf[skip..rest]);
             im.len = rest - skip;
             if (im.len == 0) im.reset() else {
                 im.first = 0;
                 im.selected = 0;
-                if (im.composing == .kana) im.findKana() else im.findPinyin();
+                if (im.composing == .kana) im.findKana() else im.findChinese();
             }
         } else im.reset();
         return .{ .taken = true, .commit = text, .preedit = true };
@@ -552,7 +589,7 @@ pub const InputMethod = struct {
     fn move(im: *InputMethod, down: bool) void {
         if (im.count == 0) return;
         const total = switch (im.composing.?) {
-            .pinyin => charCount(im.chars),
+            .chinese => charCount(im.chars),
             .kana => im.pool_len,
             .hangul => 0,
         };
@@ -574,7 +611,7 @@ pub const InputMethod = struct {
     }
 
     fn fillPage(im: *InputMethod) void {
-        if (im.composing == .kana) im.fillKana() else im.fillPinyin();
+        if (im.composing == .kana) im.fillKana() else im.fillChinese();
     }
 
     /// The kana what is composed reads as, and the candidates for it.
@@ -645,27 +682,29 @@ pub const InputMethod = struct {
     /// The candidates for the first syllable of what is composed: the
     /// longest that is one ("xian" rather than "xi"), or, if none is (the
     /// start of one: "zh"), the first characters of those it starts.
-    fn findPinyin(im: *InputMethod) void {
+    fn findChinese(im: *InputMethod) void {
         im.first = 0;
         im.selected = 0;
         const text = im.composed();
+        const table = im.syllables();
         var best: ?usize = null;
-        var len: usize = @min(text.len, 6);
+        // The longest syllable: pinyin's 6 letters, Zhuyin's 3 symbols.
+        var len: usize = @min(text.len, 9);
         while (len > 0) : (len -= 1) {
-            if (syllableIndex(text[0..len])) |i| {
+            if (syllableIndex(table, text[0..len])) |i| {
                 best = i;
                 break;
             }
         }
         if (best) |i| {
             im.syllable_len = len;
-            im.chars = pinyin_table.syllables[i][1];
+            im.chars = table[i][1];
         } else {
             // The start of syllables: each one's first character.
             im.syllable_len = text.len;
             im.chars = "";
             im.count = 0;
-            for (pinyin_table.syllables) |s| {
+            for (table) |s| {
                 if (im.count == page_size) break;
                 if (!std.mem.startsWith(u8, s[0], text)) continue;
                 const first_len = std.unicode.utf8ByteSequenceLength(s[1][0]) catch continue;
@@ -674,11 +713,11 @@ pub const InputMethod = struct {
             }
             return;
         }
-        im.fillPinyin();
+        im.fillChinese();
     }
 
     /// The page of `chars` from `first`.
-    fn fillPinyin(im: *InputMethod) void {
+    fn fillChinese(im: *InputMethod) void {
         im.count = 0;
         var it = (std.unicode.Utf8View.init(im.chars) catch return).iterator();
         var i: usize = 0;
@@ -692,19 +731,28 @@ pub const InputMethod = struct {
     }
 };
 
-fn syllableIndex(s: []const u8) ?usize {
-    // Sorted by syllable.
+/// Where `s` is in `table` (sorted by syllable), if it is.
+fn syllableIndex(table: []const struct { []const u8, []const u8 }, s: []const u8) ?usize {
     var lo: usize = 0;
-    var hi: usize = pinyin_table.syllables.len;
+    var hi: usize = table.len;
     while (lo < hi) {
         const mid = (lo + hi) / 2;
-        switch (std.mem.order(u8, pinyin_table.syllables[mid][0], s)) {
+        switch (std.mem.order(u8, table[mid][0], s)) {
             .eq => return mid,
             .lt => lo = mid + 1,
             .gt => hi = mid,
         }
     }
     return null;
+}
+
+/// What ends a Chinese syllable: pinyin's apostrophe ("xi'an"), or a
+/// Zhuyin tone mark.
+fn separator(c: u21) bool {
+    return switch (c) {
+        '\'', 'ˊ', 'ˇ', 'ˋ', '˙' => true,
+        else => false,
+    };
 }
 
 fn charCount(s: []const u8) usize {
@@ -993,6 +1041,34 @@ test "pinyin: past the end of a page, the next" {
     for (0..page_size) |_| _ = press(&im, .down, null);
     try testing.expectEqual(@as(usize, page_size), im.first);
     try testing.expect(!std.mem.eql(u8, im.candidates[0].text, "是"));
+}
+
+/// The keys typing `symbols`, one at a time.
+fn typeSymbols(im: *InputMethod, symbols: []const u8) void {
+    var it = (std.unicode.Utf8View.init(symbols) catch unreachable).iterator();
+    while (it.nextCodepoint()) |c| _ = im.key(.{ .key = .a, .pressed = true, .char = c });
+}
+
+test "zhuyin: Traditional characters for each syllable, a tone mark ending it" {
+    var im: InputMethod = .{ .language = .zhuyin };
+    typeSymbols(&im, "ㄋㄧˇㄏㄠˇ");
+    try testing.expectEqualStrings("ㄋㄧˇㄏㄠˇ", im.composed());
+    try testing.expectEqualStrings("你", im.candidates[0].text);
+    try testing.expectEqualStrings("你", press(&im, .space, ' ').commit.?);
+    // The tone mark goes with the syllable.
+    try testing.expectEqualStrings("ㄏㄠˇ", im.composed());
+    try testing.expectEqualStrings("好", press(&im, .space, ' ').commit.?);
+    try testing.expect(im.composing == null);
+    // Traditional, not Simplified.
+    typeSymbols(&im, "ㄍㄨㄛˊ");
+    try testing.expectEqualStrings("國", im.candidates[0].text);
+    // Backspace takes back a symbol (not a byte).
+    _ = press(&im, .backspace, null);
+    _ = press(&im, .backspace, null);
+    try testing.expectEqualStrings("ㄍㄨ", im.composed());
+    _ = press(&im, .escape, null);
+    // A symbol starts a syllable; a tone mark alone does not.
+    try testing.expect(!press(&im, .digit_3, 'ˇ').taken);
 }
 
 test "romaji: kana as typed, and Enter puts in the hiragana" {

@@ -58,7 +58,7 @@ pub const part_fonts = [_]PartFont{
         .part = "DroidSansFallbackDazzle.ttf",
         .licence = "DroidSansFallback-LICENSE.txt",
         .packs = &.{ "zh", "ja" },
-        .sources = &.{ "src/locale/chinese.zig", "src/locale/japanese.zig", "src/locale/locale.zig" },
+        .sources = &.{ "src/locale/chinese.zig", "src/locale/chinese_traditional.zig", "src/locale/japanese.zig", "src/locale/locale.zig" },
     },
     // Korean: Noto Sans CJK KR's Hangul, as TrueType (see
     // tools/make_korean_font.py).

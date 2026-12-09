@@ -67,6 +67,7 @@ pub const Ime = struct {
         if (secret(ti)) return false;
         ime.im.language = switch (s.keyboard_layout) {
             .pinyin => .pinyin,
+            .zhuyin => .zhuyin,
             .romaji => .romaji,
             .ko => .hangul,
             else => .none,
@@ -79,8 +80,10 @@ pub const Ime = struct {
         const ctrl = m.held[1] > 0;
         const caps = m.locked & keyboard.lock != 0;
         const altgr = m.held[4] > 0;
-        // Korean switched to English: its keys as a US keyboard's.
-        const layout = if (ime.im.language == .hangul and !ime.im.native) locale.Keyboard.us else s.keyboard_layout;
+        // Korean and Zhuyin switched to English: their keys as a US
+        // keyboard's.
+        const own_keys = ime.im.language == .hangul or ime.im.language == .zhuyin;
+        const layout = if (own_keys and !ime.im.native) locale.Keyboard.us else s.keyboard_layout;
         const k: kete.ui.widget.Event.Key = .{
             .key = kete.window.evdev.keyOf(code),
             .pressed = pressed,
@@ -193,8 +196,8 @@ fn secret(ti: *const TextInput) bool {
     return ti.content_hint & p.zwp_text_input_v3.content_hint.sensitive_data != 0;
 }
 
-/// The candidates, one to a row: a character (or kana) and its number,
-/// which types it.
+/// The candidates, one to a row: a character (or kana) and, if digits
+/// choose them, its number.
 const View = struct {
     im: *const input_method.InputMethod,
     scale: f32,
@@ -207,10 +210,11 @@ const View = struct {
         const rows = a.alloc(kete.Widget, im.count) catch return cx.make(kete.Column{});
         for (im.candidates[0..im.count], rows, 0..) |cand, *row, i| {
             const text = cx.make(kete.Text{ .text = cand.text, .style = .{ .size = @round(22 * s), .color = t.on_surface }, .wrap = false, .ellipsis = true });
-            const children: []const kete.Widget = &.{
-                cx.make(kete.Text{ .text = cx.fmt("{d}", .{i + 1}), .style = .{ .size = @round(14 * s), .color = t.on_surface_variant }, .wrap = false }),
-                cx.make(kete.Expanded{ .child = text }),
-            };
+            const number = cx.make(kete.Text{ .text = cx.fmt("{d}", .{i + 1}), .style = .{ .size = @round(14 * s), .color = t.on_surface_variant }, .wrap = false });
+            const children: []const kete.Widget = if (im.digitsChoose())
+                &.{ number, cx.make(kete.Expanded{ .child = text }) }
+            else
+                &.{cx.make(kete.Expanded{ .child = text })};
             row.* = cx.make(kete.RoundedBox{
                 .color = if (i == im.selected) t.secondary_container else kete.gfx.Color.argb(0),
                 .radius = .all(@round(8 * s)),

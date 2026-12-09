@@ -87,6 +87,10 @@ pub const Language = enum {
     nl_nl,
     /// Romanian (Română).
     ro_ro,
+    /// Chinese as Taiwan writes it (Traditional characters).
+    zh_tw,
+    /// Nepali (नेपाली).
+    ne_np,
 
     /// Its code, as BCP 47 writes it: "en-GB".
     pub fn code(l: Language) []const u8 {
@@ -137,6 +141,8 @@ pub const Language = enum {
             .ms_my => "ms-MY",
             .nl_nl => "nl-NL",
             .ro_ro => "ro-RO",
+            .zh_tw => "zh-TW",
+            .ne_np => "ne-NP",
         };
     }
 
@@ -175,6 +181,8 @@ pub const Language = enum {
             .ms_my => .malay,
             .nl_nl => .dutch,
             .ro_ro => .romanian,
+            .zh_tw => .chinese,
+            .ne_np => .nepali,
         };
     }
 
@@ -191,7 +199,7 @@ pub const Language = enum {
     /// the code it is published by.
     pub fn languagePack(l: Language) ?[]const u8 {
         return switch (l) {
-            .zh_cn => "zh",
+            .zh_cn, .zh_tw => "zh",
             .ja_jp => "ja",
             .ru_ru => "ru",
             .ko_kr => "ko",
@@ -258,6 +266,8 @@ pub const Language = enum {
             .ms_my => "Bahasa Melayu",
             .nl_nl => "Nederlands",
             .ro_ro => "Română",
+            .zh_tw => "中文（繁體）",
+            .ne_np => "नेपाली",
         };
     }
 
@@ -275,7 +285,7 @@ pub const Language = enum {
             .maori => "Kia ora",
             .samoan => "Tālofa",
             .tongan => "Mālō e lelei",
-            .hindi, .marathi => "नमस्ते",
+            .hindi, .marathi, .nepali => "नमस्ते",
             .bengali => "নমস্কার",
             .telugu => "నమస్కారం",
             .tamil => "வணக்கம்",
@@ -302,12 +312,12 @@ pub const Language = enum {
     /// them (English, Chinese, Hindi, Spanish, Arabic, French, Bengali,
     /// Portuguese, Russian, Indonesian, Urdu, Punjabi, German, Japanese,
     /// Marathi, Telugu, Turkish, Vietnamese, Tamil, Korean, Swahili,
-    /// Persian, Italian, Gujarati, Malay, Polish, Ukrainian, Romanian,
-    /// Dutch),
+    /// Persian, Italian, Gujarati, Malay, Polish, Ukrainian, Nepali,
+    /// Romanian, Dutch),
     /// and each one's places by how many speak it there.
     pub const by_speakers = [_]Language{
         .en_us, .en_gb, .en_ca, .en_au, .en_nz,
-        .zh_cn,
+        .zh_cn, .zh_tw,
         .hi_in,
         .es_mx, .es_co, .es_es, .es_ar, .es_us, .es_pe, .es_cl,
         .ar_eg,
@@ -333,6 +343,7 @@ pub const Language = enum {
         .ms_my,
         .pl_pl,
         .uk_ua,
+        .ne_np,
         .ro_ro,
         .nl_nl,
         .mi_nz,
@@ -384,6 +395,8 @@ pub const Language = enum {
             .ms_my => "Malay",
             .nl_nl => "Dutch",
             .ro_ro => "Romanian",
+            .zh_tw => "Chinese (Traditional)",
+            .ne_np => "Nepali",
             else => l.name(),
         };
     }
@@ -432,6 +445,8 @@ pub const Language = enum {
             .ms_my => "Asia/Kuala_Lumpur",
             .nl_nl => "Europe/Amsterdam",
             .ro_ro => "Europe/Bucharest",
+            .zh_tw => "Asia/Taipei",
+            .ne_np => "Asia/Kathmandu",
         }) orelse .utc;
     }
 
@@ -475,6 +490,8 @@ pub const Language = enum {
             .pl_pl => &.{ .pl, .us },
             .nl_nl => &.{ .us_intl, .us },
             .ro_ro => &.{ .ro, .us },
+            .zh_tw => &.{ .zhuyin, .us },
+            .ne_np => &.{ .np, .deva, .us },
         };
     }
 
@@ -510,6 +527,8 @@ pub const Language = enum {
             .pl_pl => .pl,
             .nl_nl => .us_intl,
             .ro_ro => .ro,
+            .zh_tw => .zhuyin,
+            .ne_np => .np,
             // Canada's French keyboard is QWERTY: the US one, to start.
             else => .us,
         };
@@ -530,6 +549,8 @@ pub const Language = enum {
         @"12_hour_korean",
         /// 6:05 PTG
         @"12_hour_malay",
+        /// 下午6:05
+        @"12_hour_chinese",
     };
 
     pub fn clock(l: Language) Clock {
@@ -537,11 +558,12 @@ pub const Language = enum {
             .en_gb, .es_es, .es_ar, .es_cl, .zh_cn, .fr_fr, .fr_ca, .de_de, .pt_br, .pt_pt, .ja_jp => .@"24_hour",
             .en_us, .en_ca => .@"12_hour_upper",
             .en_au, .en_nz, .mi_nz, .sm_ws, .to_to, .hi_in => .@"12_hour_lower",
-            .mr_in, .bn_bd, .bn_in, .te_in, .ta_in, .ur_pk, .pa_in, .gu_in => .@"12_hour_upper",
+            .mr_in, .bn_bd, .bn_in, .te_in, .ta_in, .ur_pk, .pa_in, .gu_in, .ne_np => .@"12_hour_upper",
             .ru_ru, .uk_ua, .tr_tr, .vi_vn, .id_id, .it_it, .fa_ir => .@"24_hour",
             .sw_ke, .sw_tz, .pl_pl, .nl_nl, .ro_ro => .@"24_hour",
             .ms_my => .@"12_hour_malay",
             .ko_kr => .@"12_hour_korean",
+            .zh_tw => .@"12_hour_chinese",
             .es_mx, .es_co, .es_pe, .es_us => .@"12_hour_spanish",
             .ar_eg => .@"12_hour_arabic",
         };
@@ -626,6 +648,14 @@ pub const Keyboard = enum {
     /// the US keyboard, AltGr typing é ë ï ö ü and the like, and the
     /// accents (´ ¨ ` ~ ^) as dead keys.
     us_intl,
+    /// Zhuyin (Bopomofo), Taiwan's standard (Dai-Chien) keyboard: its keys
+    /// type the symbols, made into Traditional characters by the shell's
+    /// input method (see its input_method.zig).
+    zhuyin,
+    /// Nepali (XKB's "np"): Devanagari's letters where they sound like the
+    /// US keyboard's (क on K, र on R), with Western digits (AltGr,
+    /// Nepali's).
+    np,
 
     pub fn name(k: Keyboard) []const u8 {
         return switch (k) {
@@ -660,6 +690,8 @@ pub const Keyboard = enum {
             .pl => "Polski (programisty)",
             .ro => "Română (standard)",
             .us_intl => "English (US, international)",
+            .zhuyin => "中文（注音）",
+            .np => "नेपाली",
         };
     }
 
@@ -669,7 +701,7 @@ pub const Keyboard = enum {
     pub fn iso(k: Keyboard) bool {
         return switch (k) {
             .gb, .es, .latam, .fr, .de, .br, .pt, .tr, .it, .ro => true,
-            .us, .pinyin, .romaji, .ar, .mi, .sm, .to, .deva, .bn, .te, .ta, .ur, .ru, .ua, .vn, .ir, .pa, .gu, .ko, .pl, .us_intl => false,
+            .us, .pinyin, .romaji, .ar, .mi, .sm, .to, .deva, .bn, .te, .ta, .ur, .ru, .ua, .vn, .ir, .pa, .gu, .ko, .pl, .us_intl, .zhuyin, .np => false,
         };
     }
 
@@ -679,7 +711,7 @@ pub const Keyboard = enum {
     pub fn languagePack(k: Keyboard) ?[]const u8 {
         return switch (k) {
             .romaji => "ja",
-            .pinyin => "zh",
+            .pinyin, .zhuyin => "zh",
             // every syllable it can make, to show
             .ko => "ko",
             else => null,
@@ -728,6 +760,8 @@ pub const Keyboard = enum {
             .pl => &pl_keys,
             .ro => &ro_keys,
             .us_intl => &us_intl_keys,
+            .zhuyin => &zhuyin_keys,
+            .np => &np_keys,
         };
     }
 
@@ -1453,6 +1487,80 @@ const ro_keys = blk: {
     break :blk keys;
 };
 
+/// Zhuyin's (Dai-Chien): the US keyboard, its digits, letters and , . / ;
+/// - typing Bopomofo (ㄅ on 1, ㄆ on Q, ㄇ on A, ㄈ on Z) and the tone marks
+/// (ˇ ˋ ˊ ˙ on 3 4 6 7); Shift with , and . types them (，and 。 in
+/// Chinese).
+const zhuyin_keys = blk: {
+    @setEvalBranchQuota(20_000);
+    var keys = us_keys;
+    const qwerty = "1234567890-qwertyuiopasdfghjkl;zxcvbnm,./";
+    const symbols = codepoints("ㄅㄉˇˋㄓˊ˙ㄚㄞㄢㄦㄆㄊㄍㄐㄔㄗㄧㄛㄟㄣㄇㄋㄎㄑㄕㄘㄨㄜㄠㄤㄈㄌㄏㄒㄖㄙㄩㄝㄡㄥ");
+    for (&keys) |*k| if (std.mem.indexOfScalar(u8, qwerty, std.math.cast(u8, k.plain) orelse 0)) |i| {
+        switch (k.plain) {
+            ',', '.' => k.shifted = k.plain,
+            else => {},
+        }
+        k.plain = symbols[i];
+    };
+    break :blk keys;
+};
+
+/// Nepali's, from XKB's "np": what a key types alone, with Shift, and
+/// with AltGr (and both). The digits are Western, AltGr typing Nepali's;
+/// AltGr types the US keyboard's punctuation the letters took.
+const np_keys = [_]Key{
+    .{ .code = 41, .plain = 'ऽ', .shifted = '\u{093C}', .altgr = '`', .altgr_shifted = '~' },
+    .{ .code = 2, .plain = '1', .shifted = '!', .altgr = '१' },
+    .{ .code = 3, .plain = '2', .shifted = '@', .altgr = '२' },
+    .{ .code = 4, .plain = '3', .shifted = '#', .altgr = '३' },
+    .{ .code = 5, .plain = '4', .shifted = '$', .altgr = '४' },
+    .{ .code = 6, .plain = '5', .shifted = '%', .altgr = '५' },
+    .{ .code = 7, .plain = '6', .shifted = '^', .altgr = '६' },
+    .{ .code = 8, .plain = '7', .shifted = '&', .altgr = '७' },
+    .{ .code = 9, .plain = '8', .shifted = '*', .altgr = '८' },
+    .{ .code = 10, .plain = '9', .shifted = '(', .altgr = '९' },
+    .{ .code = 11, .plain = '0', .shifted = ')', .altgr = '०' },
+    .{ .code = 12, .plain = '-', .shifted = '\u{0952}', .altgr_shifted = '_' },
+    .{ .code = 13, .plain = '\u{200D}', .shifted = '\u{200C}', .altgr = '=', .altgr_shifted = '+' },
+    .{ .code = 16, .plain = 'ट', .shifted = 'ठ' },
+    .{ .code = 17, .plain = '\u{094C}', .shifted = 'औ' },
+    .{ .code = 18, .plain = '\u{0947}', .shifted = '\u{0948}' },
+    .{ .code = 19, .plain = 'र', .shifted = '\u{0943}' },
+    .{ .code = 20, .plain = 'त', .shifted = 'थ' },
+    .{ .code = 21, .plain = 'य', .shifted = 'ञ' },
+    .{ .code = 22, .plain = '\u{0941}', .shifted = '\u{0942}' },
+    .{ .code = 23, .plain = '\u{093F}', .shifted = '\u{0940}' },
+    .{ .code = 24, .plain = '\u{094B}', .shifted = 'ओ' },
+    .{ .code = 25, .plain = 'प', .shifted = 'फ' },
+    .{ .code = 26, .plain = 'इ', .shifted = 'ई', .altgr = '[', .altgr_shifted = '{' },
+    .{ .code = 27, .plain = 'ए', .shifted = 'ऐ', .altgr = ']', .altgr_shifted = '}' },
+    .{ .code = 30, .plain = '\u{093E}', .shifted = 'आ' },
+    .{ .code = 31, .plain = 'स', .shifted = 'श' },
+    .{ .code = 32, .plain = 'द', .shifted = 'ध' },
+    .{ .code = 33, .plain = 'उ', .shifted = 'ऊ' },
+    .{ .code = 34, .plain = 'ग', .shifted = 'घ' },
+    .{ .code = 35, .plain = 'ह', .shifted = 'अ' },
+    .{ .code = 36, .plain = 'ज', .shifted = 'झ' },
+    .{ .code = 37, .plain = 'क', .shifted = 'ख' },
+    .{ .code = 38, .plain = 'ल', .shifted = '॥' },
+    .{ .code = 39, .plain = ';', .shifted = ':' },
+    .{ .code = 40, .plain = '\'', .shifted = '"' },
+    .{ .code = 43, .plain = 'ॐ', .shifted = '\u{0903}', .altgr = '\\', .altgr_shifted = '|' },
+    .{ .code = 44, .plain = 'ष', .shifted = 'ऋ' },
+    .{ .code = 45, .plain = 'ड', .shifted = 'ढ' },
+    .{ .code = 46, .plain = 'च', .shifted = 'छ' },
+    .{ .code = 47, .plain = 'व', .shifted = '\u{0901}' },
+    .{ .code = 48, .plain = 'ब', .shifted = 'भ' },
+    .{ .code = 49, .plain = 'न', .shifted = 'ण' },
+    .{ .code = 50, .plain = 'म', .shifted = '\u{0902}' },
+    .{ .code = 51, .plain = ',', .shifted = 'ङ', .altgr = '<' },
+    .{ .code = 52, .plain = '।', .shifted = '.', .altgr = '>' },
+    .{ .code = 53, .plain = '\u{094D}', .shifted = '?', .altgr = '/' },
+    .{ .code = 57, .plain = ' ', .shifted = ' ' },
+    .{ .code = 86, .plain = '<', .shifted = '>' },
+};
+
 /// US international with AltGr dead keys: the US keyboard, AltGr typing
 /// the accented letters (é on E, ë on R, ï on J ...), and the accents as
 /// dead keys on AltGr and ` ' 6.
@@ -1966,6 +2074,7 @@ pub fn textIn(comptime l: Language, comptime s: []const u8) []const u8 {
         .es_es => lookup(&spanish.spain, s),
         .fr_ca => lookup(&french.canada, s),
         .pt_pt => lookup(&portuguese.portugal, s),
+        .zh_tw => lookup(&chinese_traditional.taiwan, s),
         else => null,
     };
     if (own) |t| return t;
@@ -2002,6 +2111,7 @@ pub fn textIn(comptime l: Language, comptime s: []const u8) []const u8 {
         .malay => lookup(&malay.malay, s),
         .dutch => lookup(&dutch.dutch, s),
         .romanian => lookup(&romanian.romanian, s),
+        .nepali => lookup(&nepali.nepali, s),
     };
     return t orelse @compileError("no " ++ @tagName(l.family()) ++ " for \"" ++ s ++ "\" (see " ++ @tagName(l.family()) ++ ".zig)");
 }
@@ -2034,6 +2144,8 @@ pub const maori = @import("maori.zig");
 pub const samoan = @import("samoan.zig");
 pub const tongan = @import("tongan.zig");
 pub const hindi = @import("hindi.zig");
+pub const nepali = @import("nepali.zig");
+pub const chinese_traditional = @import("chinese_traditional.zig");
 pub const marathi = @import("marathi.zig");
 pub const bengali = @import("bengali.zig");
 pub const telugu = @import("telugu.zig");
@@ -2056,7 +2168,7 @@ pub const dutch = @import("dutch.zig");
 pub const romanian = @import("romanian.zig");
 
 /// The kinds of language, by their words and ways.
-pub const Family = enum { english, spanish, chinese, french, german, portuguese, japanese, arabic, maori, samoan, tongan, hindi, marathi, bengali, telugu, tamil, urdu, russian, ukrainian, turkish, vietnamese, indonesian, italian, persian, punjabi, gujarati, korean, swahili, polish, malay, dutch, romanian };
+pub const Family = enum { english, spanish, chinese, french, german, portuguese, japanese, arabic, maori, samoan, tongan, hindi, marathi, bengali, telugu, tamil, urdu, russian, ukrainian, turkish, vietnamese, indonesian, italian, persian, punjabi, gujarati, korean, swahili, polish, malay, dutch, romanian, nepali };
 
 /// American spelling, where it differs (Canada spells as Britain does).
 const us_spelling = [_][2][]const u8{
@@ -2309,6 +2421,13 @@ const calendars = std.enums.directEnumArray(Family, Calendar, 0, .{
         .today = "Azi",
         .yesterday = "Ieri",
     },
+    .nepali = .{
+        .months = .{ "जनवरी", "फेब्रुअरी", "मार्च", "अप्रिल", "मे", "जुन", "जुलाई", "अगस्ट", "सेप्टेम्बर", "अक्टोबर", "नोभेम्बर", "डिसेम्बर" },
+        .months_long = .{ "जनवरी", "फेब्रुअरी", "मार्च", "अप्रिल", "मे", "जुन", "जुलाई", "अगस्ट", "सेप्टेम्बर", "अक्टोबर", "नोभेम्बर", "डिसेम्बर" },
+        .weekdays = .{ "आइतबार", "सोमबार", "मङ्गलबार", "बुधबार", "बिहिबार", "शुक्रबार", "शनिबार" },
+        .today = "आज",
+        .yesterday = "हिजो",
+    },
 });
 
 /// A date in the Solar Hijri calendar Iran keeps (the Gregorian `year`,
@@ -2378,6 +2497,7 @@ pub fn formatClock(buf: []u8, hour: u32, minute: u32) []const u8 {
         .@"12_hour_arabic" => std.fmt.bufPrint(buf, "{d}:{d:0>2} {s}", .{ h12, minute, if (hour < 12) "ص" else "م" }),
         .@"12_hour_korean" => std.fmt.bufPrint(buf, "{s} {d}:{d:0>2}", .{ if (hour < 12) "오전" else "오후", h12, minute }),
         .@"12_hour_malay" => std.fmt.bufPrint(buf, "{d}:{d:0>2} {s}", .{ h12, minute, if (hour < 12) "PG" else "PTG" }),
+        .@"12_hour_chinese" => std.fmt.bufPrint(buf, "{s}{d}:{d:0>2}", .{ if (hour < 12) "上午" else "下午", h12, minute }),
     } catch "";
 }
 
@@ -2862,6 +2982,41 @@ test "Swahili, Polish, Malay, Dutch and Romanian: words, dates, clocks and keybo
     try testing.expectEqual(@as(?u21, '\''), Keyboard.us_intl.char(40, false, false, false));
     try testing.expectEqual(@as(?u21, dead_acute), Keyboard.us_intl.char(40, false, false, true));
     try testing.expectEqual(@as(?u21, 'è'), compose(Keyboard.us_intl.char(41, false, false, true).?, 'e'));
+}
+
+test "Traditional Chinese and Nepali: words, dates, clocks and keyboards" {
+    defer current = .en_gb;
+    var buf: [96]u8 = undefined;
+    current = .zh_tw;
+    try testing.expectEqualStrings("設定", text("Settings"));
+    try testing.expectEqualStrings("軟體", text("Software"));
+    try testing.expectEqualStrings("2026年10月7日 星期三", formatFullDate(&buf, 3, 7, 10, 2026));
+    try testing.expectEqualStrings("下午6:05", formatClock(&buf, 18, 5));
+    try testing.expectEqualStrings("上午9:30", formatClock(&buf, 9, 30));
+    try testing.expectEqualStrings("Asia/Taipei", Language.zh_tw.timeZone().name());
+    try testing.expectEqualStrings("zh", Language.zh_tw.languagePack().?);
+    current = .ne_np;
+    try testing.expectEqualStrings("सेटिङहरू", text("Settings"));
+    try testing.expectEqualStrings("बुधबार, 7 अक्टोबर 2026", formatFullDate(&buf, 3, 7, 10, 2026));
+    try testing.expectEqualStrings("आज 5 मिनेट बाँकी", bufPrint(&buf, "{d} minute{s} left today", .{ 5, plural(5) }));
+    try testing.expectEqualStrings("6:05 PM", formatClock(&buf, 18, 5));
+    try testing.expectEqualStrings("Asia/Kathmandu", Language.ne_np.timeZone().name());
+
+    // Zhuyin: its keys type Bopomofo and tone marks, Shift , and . the
+    // punctuation
+    try testing.expectEqual(Keyboard.zhuyin, Language.zh_tw.keyboard());
+    try testing.expectEqual(@as(?u21, 'ㄅ'), Keyboard.zhuyin.char(2, false, false, false));
+    try testing.expectEqual(@as(?u21, 'ˇ'), Keyboard.zhuyin.char(4, false, false, false));
+    try testing.expectEqual(@as(?u21, 'ㄆ'), Keyboard.zhuyin.char(16, false, false, false));
+    try testing.expectEqual(@as(?u21, 'ㄥ'), Keyboard.zhuyin.char(53, false, false, false));
+    try testing.expectEqual(@as(?u21, ','), Keyboard.zhuyin.char(51, true, false, false));
+    try testing.expectEqualStrings("zh", Keyboard.zhuyin.languagePack().?);
+    // Nepali: क on K, Western digits (AltGr, Nepali's)
+    try testing.expectEqual(Keyboard.np, Language.ne_np.keyboard());
+    try testing.expectEqual(@as(?u21, 'क'), Keyboard.np.char(37, false, false, false));
+    try testing.expectEqual(@as(?u21, 'ख'), Keyboard.np.char(37, true, false, false));
+    try testing.expectEqual(@as(?u21, '5'), Keyboard.np.char(6, false, false, false));
+    try testing.expectEqual(@as(?u21, '५'), Keyboard.np.char(6, false, false, true));
 }
 
 test "the Solar Hijri calendar" {

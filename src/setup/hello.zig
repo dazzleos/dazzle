@@ -325,10 +325,12 @@ test "a word for each language, the most spoken first, with its places in order"
     try testing.expectEqualStrings("Hello", words[0].text);
     try testing.expectEqual(@as(usize, 5), words[0].languages.len);
     try testing.expectEqual(Language.en_us, words[0].languages[0]);
+    // Chinese's greeting, Simplified and Traditional.
     try testing.expectEqualStrings("你好", words[1].text);
-    // Hindi's greeting, which Marathi shares.
+    try testing.expectEqualSlices(Language, &.{ .zh_cn, .zh_tw }, words[1].languages);
+    // Hindi's greeting, which Marathi and Nepali share.
     try testing.expectEqualStrings("नमस्ते", words[2].text);
-    try testing.expectEqualSlices(Language, &.{ .hi_in, .mr_in }, words[2].languages);
+    try testing.expectEqualSlices(Language, &.{ .hi_in, .mr_in, .ne_np }, words[2].languages);
     try testing.expectEqual(Language.es_mx, words[3].languages[0]);
     var n: usize = 0;
     for (words) |w| n += w.languages.len;
