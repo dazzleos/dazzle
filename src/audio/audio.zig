@@ -11,6 +11,7 @@ const sys = @import("sys");
 pub const wav = @import("wav.zig");
 pub const alsa = @import("alsa.zig");
 pub const aac = @import("aac.zig");
+pub const mp3 = @import("mp3.zig");
 /// Playing sound, through the sound manager (apps play at once, mixed).
 pub const stream = @import("stream.zig");
 pub const Stream = stream.Stream;
@@ -542,6 +543,7 @@ test {
     _ = stream;
     _ = mixer;
     _ = aac;
+    _ = mp3;
 }
 
 test "classifyCard identifies Headphones, HDMI and USB audio outputs" {
