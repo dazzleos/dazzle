@@ -1060,14 +1060,14 @@ test "a language pack is listed as an app is, with the language's icon" {
     const d = view.sample();
     var actions: Actions = .{};
     const list = [_]store.App{
-        .{ .name = "dazzle-language-ja", .title = "Japanese input", .description = "Converts kana to kanji a phrase at a time", .icon = "", .file = "dazzle-language-ja.tar.xz", .size = 3 << 20, .sha256 = "", .language = "ja" },
+        .{ .name = "dazzle-language-ja", .title = "Japanese language support", .description = "Full support for Japanese", .icon = "", .file = "dazzle-language-ja.tar.xz", .size = 3 << 20, .sha256 = "", .language = "ja" },
     };
     const settings: Settings = .{ .commit = "x", .actions = &actions, .system = &d.sys, .usage = d.usage, .network = &d.net, .apps = .{ .list = &list, .installed = &.{false}, .updatable = &.{false} } };
     u.frame(1920, 960, 0, settings);
     u.root.?.state(Settings.State).page = .apps;
     u.root.?.state(Settings.State).software.tab = .available;
     u.frame(1920, 960, 1, settings);
-    const row = view.up(view.findText(u.root.?, "Japanese input").?, kete.Pressable).?;
+    const row = view.up(view.findText(u.root.?, "Japanese language support").?, kete.Pressable).?;
     try testing.expect(view.findIcon(row, .language) != null);
     // Its page: Install, as an app's.
     view.click(u, row);
