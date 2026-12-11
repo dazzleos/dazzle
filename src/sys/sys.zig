@@ -24,6 +24,7 @@ const linux = std.os.linux;
 pub const network = @import("network.zig");
 pub const system = @import("system.zig");
 pub const media = @import("media.zig");
+pub const ipc = @import("ipc.zig");
 pub const speech = @import("speech.zig");
 pub const reader = @import("reader.zig");
 pub const log = @import("log.zig");
@@ -43,6 +44,7 @@ test {
     _ = network;
     _ = system;
     _ = media;
+    _ = ipc;
     _ = speech;
     _ = reader;
     _ = log;
