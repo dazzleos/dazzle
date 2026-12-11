@@ -44,6 +44,10 @@ pub const key_left = 105;
 pub const key_right = 106;
 pub const key_down = 108;
 pub const key_delete = 111;
+/// The keyboard's volume keys.
+pub const key_mute = 113;
+pub const key_volumedown = 114;
+pub const key_volumeup = 115;
 /// The power button (the Pi 5's, the Pi 500's power key, the Pi 400's
 /// Fn+F10).
 pub const key_power = 116;

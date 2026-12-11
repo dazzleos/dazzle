@@ -206,6 +206,21 @@ pub const VolumeStatus = struct {
     pub fn active(v: VolumeStatus) bool {
         return !v.muted and v.volume > 0;
     }
+
+    /// How much a volume key turns it up or down.
+    pub const step = 5;
+
+    /// The volume after the keyboard's volume key `code` is pressed (null
+    /// if it is not one): up or down a step (heard again, if it was
+    /// muted), or muted (or heard again).
+    pub fn afterKey(v: VolumeStatus, code: u32) ?VolumeStatus {
+        return switch (code) {
+            evdev.key_mute => .{ .volume = v.volume, .muted = !v.muted },
+            evdev.key_volumeup => .{ .volume = @min(100, v.volume +| step), .muted = false },
+            evdev.key_volumedown => .{ .volume = v.volume -| step, .muted = false },
+            else => null,
+        };
+    }
 };
 
 pub fn readVolumeStatus() VolumeStatus {
@@ -1846,4 +1861,18 @@ test "an app installed grows in, one removed shrinks out, and the others move al
     try testing.expectEqual(@as(usize, 2), d.entries_len);
     try testing.expectEqual(two, d.boxWidth());
     try testing.expectEqual(@as(?usize, 0), d.hit(d.iconRect(0).x + 1, d.iconRect(0).y + 1));
+}
+
+test "the volume keys turn the volume up, down, and mute it" {
+    const v: VolumeStatus = .{ .volume = 80, .muted = false };
+    try testing.expectEqual(VolumeStatus{ .volume = 85, .muted = false }, v.afterKey(evdev.key_volumeup).?);
+    try testing.expectEqual(VolumeStatus{ .volume = 75, .muted = false }, v.afterKey(evdev.key_volumedown).?);
+    try testing.expectEqual(VolumeStatus{ .volume = 80, .muted = true }, v.afterKey(evdev.key_mute).?);
+    // Muted, turning it up or down is heard again.
+    try testing.expectEqual(VolumeStatus{ .volume = 75, .muted = false }, (VolumeStatus{ .volume = 80, .muted = true }).afterKey(evdev.key_volumedown).?);
+    try testing.expectEqual(VolumeStatus{ .volume = 80, .muted = false }, (VolumeStatus{ .volume = 80, .muted = true }).afterKey(evdev.key_mute).?);
+    // No further than 0 and 100.
+    try testing.expectEqual(@as(u8, 100), (VolumeStatus{ .volume = 98 }).afterKey(evdev.key_volumeup).?.volume);
+    try testing.expectEqual(@as(u8, 0), (VolumeStatus{ .volume = 3 }).afterKey(evdev.key_volumedown).?.volume);
+    try testing.expect(v.afterKey(evdev.key_a) == null);
 }

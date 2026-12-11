@@ -1100,6 +1100,12 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                     }
                     continue;
                 }
+                // The volume keys are the shell's, whatever shows (even
+                // locked): the volume up, down, or muted, and kept.
+                if (e == .key) if (dock.volume.afterKey(e.key.code)) |v| {
+                    if (e.key.pressed) setVolume(v, true, &quick, &dock, &renderer, &audio_devices, &quick_dirty);
+                    continue;
+                };
                 // The power menu showing: the keys and the pointer (and
                 // touches) are its; Escape closes it.
                 if (power.shown) {
