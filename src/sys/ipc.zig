@@ -703,6 +703,72 @@ pub const Client = struct {
     }
 };
 
+/// A subscription to service `service`'s `topic` at `path` (another path
+/// can be given, for testing), whose events are each a `T`: the latest
+/// is what is wanted (a manager's status, say). Its `fd`, while connected,
+/// is readable when `poll` has something.
+pub fn Subscription(comptime T: type, comptime path: []const u8, comptime service: []const u8, comptime topic: []const u8) type {
+    return struct {
+        const Self = @This();
+
+        client: ?Client = null,
+        fd: ?linux.fd_t = null,
+
+        pub fn deinit(s: *Self) void {
+            if (s.client) |*c| c.deinit();
+            s.client = null;
+            s.fd = null;
+        }
+
+        /// Connects and subscribes if not already connected.
+        pub fn connect(s: *Self) void {
+            _ = s.connectTo(path);
+        }
+
+        pub fn connectTo(s: *Self, at: []const u8) ?linux.fd_t {
+            if (s.fd) |fd| return fd;
+            var c = Client.connect(std.heap.page_allocator, at, service) catch return null;
+            _ = c.subscribe(topic) catch {
+                c.deinit();
+                return null;
+            };
+            s.client = c;
+            s.fd = c.fd;
+            return c.fd;
+        }
+
+        /// Reads what has come without blocking (connecting first if need
+        /// be), returning the latest event's value if one came.
+        pub fn poll(s: *Self) ?T {
+            return s.pollFrom(path);
+        }
+
+        pub fn pollFrom(s: *Self, at: []const u8) ?T {
+            _ = s.connectTo(at) orelse return null;
+            const c = &s.client.?;
+            var latest: ?T = null;
+            while (true) {
+                var pfd = [_]linux.pollfd{.{ .fd = c.fd, .events = linux.POLL.IN, .revents = 0 }};
+                if (linux.poll(&pfd, 1, 0) == 0) break;
+                c.ready() catch {
+                    s.deinit();
+                    break;
+                };
+                while (c.next() catch {
+                    s.deinit();
+                    return latest;
+                }) |f| {
+                    if (f.kind != .event or !std.mem.eql(u8, f.name, topic)) continue;
+                    var scratch: [256]u8 = undefined;
+                    var arena: std.heap.FixedBufferAllocator = .init(&scratch);
+                    latest = f.as(T, arena.allocator()) catch continue;
+                }
+            }
+            return latest;
+        }
+    };
+}
+
 // --- Tests -------------------------------------------------------------------
 
 const testing = std.testing;

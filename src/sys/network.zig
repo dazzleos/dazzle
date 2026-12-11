@@ -4,48 +4,28 @@
 //! /os/sockets/network, and answers only the setup app, the settings app,
 //! and the shell, checked by the program the connecting process runs.
 //!
-//! A client connects, sends a request and reads the report until the
-//! manager closes the connection. The requests are:
+//! The protocol is `sys.ipc`'s, service "network". Each request
+//! (`Request`) is a call named after it ("status", "ethernet" or "wifi"),
+//! its payload the arguments, answered with the `Report` after it; a client
+//! may subscribe to "status", the `Report` each time it changes. Requests
+//! are made by `scanRequest`, `connectRequest`, `ethernetRequest` and the
+//! like:
 //!
 //!     status
-//!     ethernet [<adapter>] dhcp
-//!     ethernet [<adapter>] static <address>/<prefix> <gateway, or ->
-//!     wifi [<adapter>] scan
-//!     wifi [<adapter>] address dhcp
-//!     wifi [<adapter>] address static <address>/<prefix> <gateway, or ->
-//!     wifi [<adapter>] connect <SSID in hex> <passphrase in hex, or - for open/saved>
-//!     wifi [<adapter>] hotspot <SSID in hex> <passphrase in hex, or -> [<address>/<prefix> [<upstream, or ->]]
-//!     wifi [<adapter>] disconnect
+//!     ethernet(EthernetRequest)  how a wired adapter gets its address
+//!     wifi(WifiRequest)          scan; the Wi-Fi client's address; connect
+//!                                to a network; start a hotspot; disconnect
 //!
-//! and the report:
-//!
-//!     ethernet eth0 static 192.168.1.50/24 192.168.1.1 up speed 100 192.168.1.50
-//!     wifi adapter wlan0 b8:27:eb:01:02:03 up
-//!     wifi address dhcp - -
-//!     wifi scanning
-//!     wifi connection connected none 486f6d65 192.168.1.50 24
-//!     wifi hotspot off none 44617a7a6c65 - 10.42.0.1 24 -
-//!     wifi hotspot_client aa:bb:cc:dd:ee:ff 10.42.0.10 6c6170746f70
-//!     wifi network -5400 2437 wpa2 486f6d65 736563726574313233
-//!     end
-//!
-//! Each line before "end" starts with what it is about: "ethernet" or
-//! "wifi". "status" only reports; "wifi scan" also scans for Wi-Fi networks
-//! if the last scan is old. "ethernet" reports each wired adapter (or "-"
-//! while there is none), how it gets its address ("dhcp", or "static"
-//! with its address, prefix and gateway), "up" if a cable is plugged in
-//! (with the link's speed in Mb/s, if known), and its current IPv4
-//! address. "wifi adapter" names each Wi-Fi adapter (or "wifi none"
-//! says there is none); "wifi address" reports how the Wi-Fi client gets
-//! its address; "wifi scanning" says a scan is under way; each "wifi
-//! network" is one scanned network: its signal in mBm (hundredths of dBm),
-//! the frequency in MHz of its strongest access point, its security
-//! (open/wep/wpa/wpa2/wpa3/enterprise), its SSID in hexadecimal, and any
-//! saved passphrase in hexadecimal. "wifi connection" is the state of
-//! joining a network, and "wifi hotspot" (plus any "wifi hotspot_client"
-//! lines) reports access point mode. Persistent settings and saved Wi-Fi
+//! "status" only reports; a Wi-Fi scan also scans for networks if the last
+//! scan is old. The report has each wired adapter, how it gets its
+//! address, whether a cable is plugged in (and the link's speed) and its
+//! address; the Wi-Fi adapters, how the Wi-Fi client gets its address,
+//! whether a scan is under way, the networks scanned (strongest first,
+//! with any saved passphrase), the state of joining a network, and the
+//! hotspot's (and its clients). Persistent settings and saved Wi-Fi
 //! credentials are stored in `/data/system/network`. A client the manager
-//! does not serve gets "denied\n".
+//! does not serve fails "denied"; a request that is not right,
+//! "bad_arguments".
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -87,9 +67,9 @@ pub const Security = enum {
 };
 
 pub const Network = struct {
-    ssid_buf: [32]u8 = undefined,
+    ssid_buf: [32]u8 = @splat(0),
     ssid_len: u8 = 0,
-    pass_buf: [63]u8 = undefined,
+    pass_buf: [63]u8 = @splat(0),
     pass_len: u8 = 0,
     /// Hundredths of dBm.
     signal_mbm: i32 = 0,
@@ -185,12 +165,12 @@ pub const Failure = enum {
 pub const Connection = struct {
     state: ConnectionState = .idle,
     failure: Failure = .none,
-    ssid_buf: [32]u8 = undefined,
+    ssid_buf: [32]u8 = @splat(0),
     ssid_len: u8 = 0,
     address: ?[4]u8 = null,
     prefix: u6 = 24,
     addressing: Addressing = .dhcp,
-    adapter_buf: [16]u8 = undefined,
+    adapter_buf: [16]u8 = @splat(0),
     adapter_len: u8 = 0,
 
     pub fn ssid(c: *const Connection) []const u8 {
@@ -223,7 +203,7 @@ pub const max_hotspot_clients = 8;
 pub const HotspotClient = struct {
     mac: [6]u8 = @splat(0),
     address: ?[4]u8 = null,
-    name_buf: [32]u8 = undefined,
+    name_buf: [32]u8 = @splat(0),
     name_len: u8 = 0,
 
     pub fn name(c: *const HotspotClient) []const u8 {
@@ -277,6 +257,14 @@ pub const HotspotNetwork = struct {
         };
     }
 
+    /// Whether it is one `parse` or `parseHost` would make.
+    pub fn valid(n: HotspotNetwork) bool {
+        if (n.prefix < 8 or n.prefix > 26) return false;
+        const a = std.mem.readInt(u32, &n.address, .big);
+        if (a & ~maskBits(n.prefix) != 0 or n.address[0] == 0 or n.address[0] >= 224) return false;
+        return if (n.host_ip) |hip| n.validHostIp(hip) else true;
+    }
+
     pub fn validHostIp(n: HotspotNetwork, ip: Ip4) bool {
         const mask = maskBits(n.prefix);
         const net_u32 = std.mem.readInt(u32, &n.address, .big) & mask;
@@ -317,17 +305,17 @@ pub const HotspotNetwork = struct {
 pub const Hotspot = struct {
     state: HotspotState = .off,
     failure: Failure = .none,
-    ssid_buf: [32]u8 = undefined,
+    ssid_buf: [32]u8 = @splat(0),
     ssid_len: u8 = 0,
-    pass_buf: [63]u8 = undefined,
+    pass_buf: [63]u8 = @splat(0),
     pass_len: u8 = 0,
     address: ?[4]u8 = null,
     prefix: u6 = 24,
-    upstream_buf: [16]u8 = undefined,
+    upstream_buf: [16]u8 = @splat(0),
     upstream_len: u8 = 0,
-    adapter_buf: [16]u8 = undefined,
+    adapter_buf: [16]u8 = @splat(0),
     adapter_len: u8 = 0,
-    clients: [max_hotspot_clients]HotspotClient = undefined,
+    clients: [max_hotspot_clients]HotspotClient = @splat(.{}),
     client_len: usize = 0,
 
     pub fn upstream(h: *const Hotspot) []const u8 {
@@ -407,65 +395,57 @@ pub const Hotspot = struct {
     }
 };
 
+/// `name` in `buf`, its length in `len` (cut to fit).
+fn setName(buf: []u8, len: *u8, name: []const u8) void {
+    len.* = @intCast(@min(name.len, buf.len));
+    @memcpy(buf[0..len.*], name[0..len.*]);
+}
+
 /// A request to scan for Wi-Fi networks (on `adapter` if given).
-pub fn scanRequest(buf: []u8, adapter: []const u8) []const u8 {
-    var w: std.Io.Writer = .fixed(buf);
-    if (adapter.len > 0) w.print("wifi scan {s}\n", .{adapter}) catch {} else w.writeAll("wifi scan\n") catch {};
-    return w.buffered();
+pub fn scanRequest(adapter: []const u8) Request {
+    var r: Request = .{ .wifi = .{ .scan = .{} } };
+    setName(&r.wifi.scan.adapter_buf, &r.wifi.scan.adapter_len, adapter);
+    return r;
 }
 
 /// A request to leave the Wi-Fi network (on `adapter` if given).
-pub fn disconnectRequest(buf: []u8, adapter: []const u8) []const u8 {
-    var w: std.Io.Writer = .fixed(buf);
-    if (adapter.len > 0) w.print("wifi disconnect {s}\n", .{adapter}) catch {} else w.writeAll("wifi disconnect\n") catch {};
-    return w.buffered();
+pub fn disconnectRequest(adapter: []const u8) Request {
+    var r: Request = .{ .wifi = .{ .disconnect = .{} } };
+    setName(&r.wifi.disconnect.adapter_buf, &r.wifi.disconnect.adapter_len, adapter);
+    return r;
 }
 
 /// A request to join a network.
-pub fn connectRequest(buf: []u8, ssid: []const u8, passphrase: []const u8) []const u8 {
-    return connectAdapterRequest(buf, "", ssid, passphrase);
+pub fn connectRequest(ssid: []const u8, passphrase: []const u8) Request {
+    return connectAdapterRequest("", ssid, passphrase);
 }
 
 /// A request to join a network on `adapter` (or the default adapter when empty).
-pub fn connectAdapterRequest(buf: []u8, adapter: []const u8, ssid: []const u8, passphrase: []const u8) []const u8 {
-    var w: std.Io.Writer = .fixed(buf);
-    if (adapter.len > 0) w.print("wifi connect {s} {x} ", .{ adapter, ssid }) catch {} else w.print("wifi connect {x} ", .{ssid}) catch {};
-    if (passphrase.len == 0) w.writeAll("-") catch {} else w.print("{x}", .{passphrase}) catch {};
-    w.writeAll("\n") catch {};
-    return w.buffered();
+pub fn connectAdapterRequest(adapter: []const u8, ssid: []const u8, passphrase: []const u8) Request {
+    return .{ .wifi = .{ .connect = WifiRequest.Connect.of(adapter, ssid, passphrase) } };
 }
 
 /// A request to start a Wi-Fi hotspot.
-pub fn hotspotRequest(buf: []u8, ssid: []const u8, passphrase: []const u8) []const u8 {
-    return hotspotAdapterRequest(buf, "", ssid, passphrase);
+pub fn hotspotRequest(ssid: []const u8, passphrase: []const u8) Request {
+    return hotspotAdapterRequest("", ssid, passphrase);
 }
 
 /// A request to start a Wi-Fi hotspot on `adapter` (or the default adapter when empty).
-pub fn hotspotAdapterRequest(buf: []u8, adapter: []const u8, ssid: []const u8, passphrase: []const u8) []const u8 {
-    return hotspotNetworkRequest(buf, adapter, ssid, passphrase, .{});
+pub fn hotspotAdapterRequest(adapter: []const u8, ssid: []const u8, passphrase: []const u8) Request {
+    return hotspotNetworkRequest(adapter, ssid, passphrase, .{});
 }
 
 /// A request to start a Wi-Fi hotspot with a chosen IPv4 network.
-pub fn hotspotNetworkRequest(buf: []u8, adapter: []const u8, ssid: []const u8, passphrase: []const u8, network: HotspotNetwork) []const u8 {
-    return hotspotFullRequest(buf, adapter, ssid, passphrase, network, "");
+pub fn hotspotNetworkRequest(adapter: []const u8, ssid: []const u8, passphrase: []const u8, network: HotspotNetwork) Request {
+    return hotspotFullRequest(adapter, ssid, passphrase, network, "");
 }
 
 /// A request to start a Wi-Fi hotspot with a chosen IPv4 network and upstream interface.
-pub fn hotspotFullRequest(buf: []u8, adapter: []const u8, ssid: []const u8, passphrase: []const u8, network: HotspotNetwork, upstream: []const u8) []const u8 {
-    var w: std.Io.Writer = .fixed(buf);
-    if (adapter.len > 0) w.print("wifi hotspot {s} {x} ", .{ adapter, ssid }) catch {} else w.print("wifi hotspot {x} ", .{ssid}) catch {};
-    if (passphrase.len == 0) w.writeAll("-") catch {} else w.print("{x}", .{passphrase}) catch {};
-    if (!std.mem.eql(u8, &network.address, &HotspotNetwork.default.address) or network.prefix != HotspotNetwork.default.prefix) {
-        w.print(" {f}", .{network}) catch {};
-    }
-    if (network.host_ip) |hip| {
-        if (!std.mem.eql(u8, &hip, &network.defaultServerIp())) {
-            w.print(" ip={d}.{d}.{d}.{d}", .{ hip[0], hip[1], hip[2], hip[3] }) catch {};
-        }
-    }
-    if (upstream.len > 0) w.print(" via={s}", .{upstream}) catch {};
-    w.writeAll("\n") catch {};
-    return w.buffered();
+pub fn hotspotFullRequest(adapter: []const u8, ssid: []const u8, passphrase: []const u8, network: HotspotNetwork, upstream: []const u8) Request {
+    var c = WifiRequest.Connect.of(adapter, ssid, passphrase);
+    c.network = network;
+    setName(&c.upstream_buf, &c.upstream_len, upstream);
+    return .{ .wifi = .{ .hotspot = c } };
 }
 
 pub const Ip4 = [4]u8;
@@ -486,6 +466,10 @@ pub const Static = struct {
         const gw = std.mem.trim(u8, gateway, " ");
         if (gw.len == 0 or std.mem.eql(u8, gw, "-")) return .{ .address = address, .prefix = prefix };
         return .{ .address = address, .prefix = prefix, .gateway = parseIp4(gw) orelse return null };
+    }
+
+    pub fn valid(st: Static) bool {
+        return st.prefix > 0 and st.prefix <= 32;
     }
 
     /// "192.168.1.50/24 192.168.1.1" (or "... -" without a gateway).
@@ -510,46 +494,47 @@ pub const Addressing = union(enum) {
 };
 
 /// The request choosing how the wired adapter gets its address.
-pub fn ethernetRequest(buf: []u8, a: Addressing) []const u8 {
-    return ethernetAdapterRequest(buf, "", a);
+pub fn ethernetRequest(a: Addressing) Request {
+    return ethernetAdapterRequest("", a);
 }
 
 /// The request choosing how the wired adapter `adapter` gets its address.
-pub fn ethernetAdapterRequest(buf: []u8, adapter: []const u8, a: Addressing) []const u8 {
-    var w: std.Io.Writer = .fixed(buf);
-    if (adapter.len > 0) w.print("ethernet {s} ", .{adapter}) catch {} else w.writeAll("ethernet ") catch {};
-    switch (a) {
-        .dhcp => w.writeAll("dhcp\n") catch {},
-        .static => |st| w.print("static {f}\n", .{st}) catch {},
-    }
-    return w.buffered();
+pub fn ethernetAdapterRequest(adapter: []const u8, a: Addressing) Request {
+    return .{ .ethernet = .of(adapter, a) };
 }
 
 /// The request choosing how the Wi-Fi adapter `adapter` gets its address in Client mode.
-pub fn wifiAddressRequest(buf: []u8, adapter: []const u8, a: Addressing) []const u8 {
-    var w: std.Io.Writer = .fixed(buf);
-    if (adapter.len > 0) w.print("wifi address {s} ", .{adapter}) catch {} else w.writeAll("wifi address ") catch {};
-    switch (a) {
-        .dhcp => w.writeAll("dhcp\n") catch {},
-        .static => |st| w.print("static {f}\n", .{st}) catch {},
-    }
-    return w.buffered();
+pub fn wifiAddressRequest(adapter: []const u8, a: Addressing) Request {
+    return .{ .wifi = .{ .address = .of(adapter, a) } };
 }
 
 pub const EthernetRequest = struct {
-    adapter_buf: [16]u8 = undefined,
+    adapter_buf: [16]u8 = @splat(0),
     adapter_len: u8 = 0,
     addressing: Addressing,
 
     pub fn adapter(r: *const EthernetRequest) []const u8 {
         return r.adapter_buf[0..r.adapter_len];
     }
+
+    pub fn of(name: []const u8, a: Addressing) EthernetRequest {
+        var r: EthernetRequest = .{ .addressing = a };
+        setName(&r.adapter_buf, &r.adapter_len, name);
+        return r;
+    }
+
+    fn valid(r: *const EthernetRequest) bool {
+        return r.adapter_len <= r.adapter_buf.len and switch (r.addressing) {
+            .dhcp => true,
+            .static => |st| st.valid(),
+        };
+    }
 };
 
 /// A Wi-Fi request.
 pub const WifiRequest = union(enum) {
     scan: struct {
-        adapter_buf: [16]u8 = undefined,
+        adapter_buf: [16]u8 = @splat(0),
         adapter_len: u8 = 0,
 
         pub fn adapter(s: *const @This()) []const u8 {
@@ -557,7 +542,7 @@ pub const WifiRequest = union(enum) {
         }
     },
     disconnect: struct {
-        adapter_buf: [16]u8 = undefined,
+        adapter_buf: [16]u8 = @splat(0),
         adapter_len: u8 = 0,
 
         pub fn adapter(d: *const @This()) []const u8 {
@@ -569,14 +554,14 @@ pub const WifiRequest = union(enum) {
     hotspot: Connect,
 
     pub const Connect = struct {
-        adapter_buf: [16]u8 = undefined,
+        adapter_buf: [16]u8 = @splat(0),
         adapter_len: u8 = 0,
-        ssid_buf: [32]u8,
-        ssid_len: u8,
-        pass_buf: [63]u8,
-        pass_len: u8,
+        ssid_buf: [32]u8 = @splat(0),
+        ssid_len: u8 = 0,
+        pass_buf: [63]u8 = @splat(0),
+        pass_len: u8 = 0,
         network: HotspotNetwork = .{},
-        upstream_buf: [16]u8 = undefined,
+        upstream_buf: [16]u8 = @splat(0),
         upstream_len: u8 = 0,
 
         pub fn adapter(c: *const @This()) []const u8 {
@@ -594,20 +579,91 @@ pub const WifiRequest = union(enum) {
         pub fn upstream(c: *const @This()) []const u8 {
             return c.upstream_buf[0..c.upstream_len];
         }
+
+        pub fn of(adapter_name: []const u8, ssid_text: []const u8, pass: []const u8) Connect {
+            var c: Connect = .{};
+            setName(&c.adapter_buf, &c.adapter_len, adapter_name);
+            setName(&c.ssid_buf, &c.ssid_len, ssid_text);
+            setName(&c.pass_buf, &c.pass_len, pass);
+            return c;
+        }
+
+        fn valid(c: *const Connect) bool {
+            return c.adapter_len <= c.adapter_buf.len and c.ssid_len <= c.ssid_buf.len and
+                c.pass_len <= c.pass_buf.len and c.upstream_len <= c.upstream_buf.len and c.network.valid();
+        }
     };
+
+    fn valid(r: *const WifiRequest) bool {
+        return switch (r.*) {
+            .scan => |sc| sc.adapter_len <= sc.adapter_buf.len,
+            .disconnect => |dc| dc.adapter_len <= dc.adapter_buf.len,
+            .address => |*a| a.valid(),
+            .connect, .hotspot => |*c| c.valid(),
+        };
+    }
 };
 
 pub const Request = union(enum) {
     status,
-    subscribe,
     ethernet: EthernetRequest,
     wifi: WifiRequest,
 
-    pub fn parse(line: []const u8) ?Request {
-        var f = std.mem.tokenizeAny(u8, line, " \n");
+    /// Whether it is one the manager can do (its names fit, its addresses
+    /// are addresses): what comes over the socket is checked.
+    pub fn valid(r: *const Request) bool {
+        return switch (r.*) {
+            .status => true,
+            .ethernet => |*e| e.valid(),
+            .wifi => |*w| w.valid(),
+        };
+    }
+
+    /// Its line in the settings file (see `fromLine`).
+    pub fn line(r: Request, buf: []u8) []const u8 {
+        var w: std.Io.Writer = .fixed(buf);
+        switch (r) {
+            .status => w.writeAll("status\n") catch {},
+            .ethernet => |e| writeAddressing(&w, "ethernet", e.adapter(), e.addressing),
+            .wifi => |wr| switch (wr) {
+                .scan => |sc| if (sc.adapter_len > 0) w.print("wifi scan {s}\n", .{sc.adapter()}) catch {} else w.writeAll("wifi scan\n") catch {},
+                .disconnect => |dc| if (dc.adapter_len > 0) w.print("wifi disconnect {s}\n", .{dc.adapter()}) catch {} else w.writeAll("wifi disconnect\n") catch {},
+                .address => |a| writeAddressing(&w, "wifi address", a.adapter(), a.addressing),
+                .connect, .hotspot => |c| {
+                    w.print("wifi {s} ", .{@tagName(wr)}) catch {};
+                    if (c.adapter_len > 0) w.print("{s} ", .{c.adapter()}) catch {};
+                    w.print("{x} ", .{c.ssid()}) catch {};
+                    if (c.pass_len == 0) w.writeAll("-") catch {} else w.print("{x}", .{c.passphrase()}) catch {};
+                    if (wr == .hotspot) {
+                        const n = c.network;
+                        if (!std.mem.eql(u8, &n.address, &HotspotNetwork.default.address) or n.prefix != HotspotNetwork.default.prefix) w.print(" {f}", .{n}) catch {};
+                        if (n.host_ip) |hip| if (!std.mem.eql(u8, &hip, &n.defaultServerIp())) {
+                            w.print(" ip={d}.{d}.{d}.{d}", .{ hip[0], hip[1], hip[2], hip[3] }) catch {};
+                        };
+                        if (c.upstream_len > 0) w.print(" via={s}", .{c.upstream()}) catch {};
+                    }
+                    w.writeAll("\n") catch {};
+                },
+            },
+        }
+        return w.buffered();
+    }
+
+    fn writeAddressing(w: *std.Io.Writer, what: []const u8, adapter: []const u8, a: Addressing) void {
+        if (adapter.len > 0) w.print("{s} {s} ", .{ what, adapter }) catch {} else w.print("{s} ", .{what}) catch {};
+        switch (a) {
+            .dhcp => w.writeAll("dhcp\n") catch {},
+            .static => |st| w.print("static {f}\n", .{st}) catch {},
+        }
+    }
+
+    /// A request from its line in the settings file (as the manager's
+    /// protocol once had it: SSIDs and passphrases in hex); null if it is
+    /// not one.
+    pub fn fromLine(text: []const u8) ?Request {
+        var f = std.mem.tokenizeAny(u8, text, " \n");
         const kind = f.next() orelse return null;
         if (std.mem.eql(u8, kind, "status")) return .status;
-        if (std.mem.eql(u8, kind, "subscribe")) return .subscribe;
         if (std.mem.eql(u8, kind, "ethernet")) {
             const first = f.next() orelse return null;
             var er: EthernetRequest = .{ .addressing = .dhcp };
@@ -674,7 +730,7 @@ pub const Request = union(enum) {
             toks[tok_len] = t;
             tok_len += 1;
         }
-        var r: WifiRequest.Connect = .{ .ssid_buf = undefined, .ssid_len = 0, .pass_buf = undefined, .pass_len = 0 };
+        var r: WifiRequest.Connect = .{};
         var host_ip_override: ?Ip4 = null;
         var net_cidr: ?[]const u8 = null;
         while (is_hotspot and tok_len > 2) {
@@ -719,7 +775,7 @@ pub const Request = union(enum) {
 };
 
 pub const Adapter = struct {
-    name_buf: [16]u8 = undefined,
+    name_buf: [16]u8 = @splat(0),
     name_len: u8 = 0,
     mac: [6]u8 = @splat(0),
     up: bool = false,
@@ -745,20 +801,20 @@ pub const Ethernet = struct {
 
 pub const Report = struct {
     ethernet: Ethernet = .{},
-    ethernets: [max_adapters]Ethernet = undefined,
+    ethernets: [max_adapters]Ethernet = @splat(.{}),
     ethernet_len: usize = 0,
     /// The Wi-Fi adapter (or the first / active one when there are several).
     adapter: ?Adapter = null,
-    adapters: [max_adapters]Adapter = undefined,
+    adapters: [max_adapters]Adapter = @splat(.{}),
     adapter_len: usize = 0,
     scanning: bool = false,
     connection: Connection = .{},
     hotspot: Hotspot = .{},
-    networks: [max_networks]Network = undefined,
+    networks: [max_networks]Network = @splat(.{}),
     len: usize = 0,
     /// Whether the network has name servers configured (and the clock set).
     ready: bool = false,
-    /// The manager refused the client.
+    /// The manager refused the client (as `ask` says; never sent).
     denied: bool = false,
 
     pub fn slice(r: *const Report) []const Network {
@@ -864,338 +920,39 @@ pub const Report = struct {
         if (e.address) |ip| w.print(" {d}.{d}.{d}.{d}", .{ ip[0], ip[1], ip[2], ip[3] }) catch {};
         w.writeAll("\n") catch {};
     }
-
-    pub fn write(r: *const Report, buf: []u8) []const u8 {
-        var w: std.Io.Writer = .fixed(buf);
-        const eths = r.ethernetAdapters();
-        if (eths.len == 0) {
-            writeEthernet(&w, &r.ethernet);
-        } else for (eths) |*e| {
-            writeEthernet(&w, e);
-        }
-        const wifis = r.wifiAdapters();
-        if (wifis.len == 0) {
-            w.writeAll("wifi none\n") catch {};
-        } else for (wifis) |*a| {
-            const m = a.mac;
-            w.print("wifi adapter {s} {x:0>2}:{x:0>2}:{x:0>2}:{x:0>2}:{x:0>2}:{x:0>2} {s}\n", .{ a.name(), m[0], m[1], m[2], m[3], m[4], m[5], if (a.up) "up" else "down" }) catch {};
-        }
-        if (r.scanning) w.writeAll("wifi scanning\n") catch {};
-        const c = &r.connection;
-        w.print("wifi connection {s} {s} ", .{ @tagName(c.state), @tagName(c.failure) }) catch {};
-        if (c.ssid_len == 0) w.writeAll("-") catch {} else w.print("{x}", .{c.ssid()}) catch {};
-        if (c.address) |a| {
-            if (c.prefix != 24) {
-                w.print(" {d}.{d}.{d}.{d}/{d}", .{ a[0], a[1], a[2], a[3], c.prefix }) catch {};
-            } else {
-                w.print(" {d}.{d}.{d}.{d}", .{ a[0], a[1], a[2], a[3] }) catch {};
-            }
-        } else w.writeAll(" -") catch {};
-        if (c.adapter_len > 0) w.print(" {s}", .{c.adapter()}) catch {};
-        switch (c.addressing) {
-            .dhcp => {},
-            .static => |st| w.print(" static {f}", .{st}) catch {},
-        }
-        w.writeAll("\n") catch {};
-        const h = &r.hotspot;
-        if (h.state != .off or h.ssid_len > 0) {
-            w.print("wifi hotspot {s} {s} ", .{ @tagName(h.state), @tagName(h.failure) }) catch {};
-            if (h.ssid_len == 0) w.writeAll("-") catch {} else w.print("{x}", .{h.ssid()}) catch {};
-            if (h.pass_len == 0) w.writeAll(" -") catch {} else w.print(" {x}", .{h.passphrase()}) catch {};
-            if (h.address) |a| {
-                if (h.prefix != 24) {
-                    w.print(" {d}.{d}.{d}.{d}/{d}", .{ a[0], a[1], a[2], a[3], h.prefix }) catch {};
-                } else {
-                    w.print(" {d}.{d}.{d}.{d}", .{ a[0], a[1], a[2], a[3] }) catch {};
-                }
-            } else w.writeAll(" -") catch {};
-            if (h.adapter_len > 0) w.print(" {s}", .{h.adapter()}) catch {};
-            if (h.upstream_len > 0) w.print(" via={s}", .{h.upstream()}) catch {};
-            w.writeAll("\n") catch {};
-            for (h.clientSlice()) |*cl| {
-                const m = cl.mac;
-                w.print("wifi client {x:0>2}:{x:0>2}:{x:0>2}:{x:0>2}:{x:0>2}:{x:0>2} ", .{ m[0], m[1], m[2], m[3], m[4], m[5] }) catch {};
-                if (cl.address) |a| w.print("{d}.{d}.{d}.{d} ", .{ a[0], a[1], a[2], a[3] }) catch {} else w.writeAll("- ") catch {};
-                if (cl.name_len == 0) w.writeAll("-\n") catch {} else w.print("{x}\n", .{cl.name()}) catch {};
-            }
-        }
-        for (r.slice()) |*n| {
-            if (n.pass_len > 0) {
-                w.print("wifi network {d} {d} {s} {x} {x}\n", .{ n.signal_mbm, n.freq_mhz, @tagName(n.security), n.ssid(), n.passphrase() }) catch {};
-            } else {
-                w.print("wifi network {d} {d} {s} {x}\n", .{ n.signal_mbm, n.freq_mhz, @tagName(n.security), n.ssid() }) catch {};
-            }
-        }
-        if (r.ready) w.writeAll("ready\n") catch {};
-        w.writeAll("end\n") catch {};
-        return w.buffered();
-    }
-
-    /// Reads a report; null if it is incomplete (no "end").
-    pub fn parse(text: []const u8) ?Report {
-        var r: Report = .{};
-        var lines = std.mem.tokenizeScalar(u8, text, '\n');
-        while (lines.next()) |line| {
-            var f = std.mem.tokenizeScalar(u8, line, ' ');
-            var kind = f.next() orelse continue;
-            if (std.mem.eql(u8, kind, "end")) return r;
-            // Wi-Fi's lines say what about it after "wifi".
-            const is_wifi = std.mem.eql(u8, kind, "wifi");
-            if (is_wifi) kind = f.next() orelse continue;
-            if (is_wifi != !(std.mem.eql(u8, kind, "ethernet") or std.mem.eql(u8, kind, "ready") or std.mem.eql(u8, kind, "denied"))) continue;
-            if (std.mem.eql(u8, kind, "denied")) {
-                r.denied = true;
-                return r;
-            } else if (std.mem.eql(u8, kind, "ready")) {
-                r.ready = true;
-            } else if (std.mem.eql(u8, kind, "scanning")) {
-                r.scanning = true;
-            } else if (std.mem.eql(u8, kind, "ethernet")) {
-                const name = f.next() orelse continue;
-                var e: Ethernet = .{};
-                if (!std.mem.eql(u8, name, "-")) {
-                    var a: Adapter = .{};
-                    a.setName(name);
-                    e.adapter = a;
-                }
-                if (std.mem.eql(u8, f.next() orelse "", "static")) {
-                    const cidr = f.next() orelse continue;
-                    if (Static.parse(cidr, f.next() orelse "-")) |st| e.addressing = .{ .static = st };
-                }
-                while (f.next()) |tok| {
-                    if (std.mem.eql(u8, tok, "up")) {
-                        if (e.adapter) |*a| a.up = true;
-                    } else if (std.mem.eql(u8, tok, "speed")) {
-                        const mbps = std.fmt.parseInt(u32, f.next() orelse break, 10) catch 0;
-                        if (e.adapter) |*a| a.speed = mbps;
-                    } else if (parseIp4(tok)) |ip| {
-                        e.address = ip;
-                    }
-                }
-                if (e.adapter != null or r.ethernet_len > 0) {
-                    r.addEthernet(e);
-                } else {
-                    r.ethernet = e;
-                }
-            } else if (std.mem.eql(u8, kind, "connection")) {
-                var c: Connection = .{};
-                c.state = std.meta.stringToEnum(ConnectionState, f.next() orelse continue) orelse .idle;
-                c.failure = std.meta.stringToEnum(Failure, f.next() orelse continue) orelse .none;
-                const hex = f.next() orelse continue;
-                if (!std.mem.eql(u8, hex, "-") and hex.len <= 64 and hex.len % 2 == 0) {
-                    c.ssid_len = @intCast((std.fmt.hexToBytes(&c.ssid_buf, hex) catch continue).len);
-                }
-                if (f.next()) |addr| if (!std.mem.eql(u8, addr, "-")) {
-                    if (std.mem.indexOfScalar(u8, addr, '/')) |slash| {
-                        c.address = parseIp4(addr[0..slash]);
-                        c.prefix = std.fmt.parseInt(u6, addr[slash + 1 ..], 10) catch 24;
-                    } else {
-                        c.address = parseIp4(addr);
-                    }
-                };
-                while (f.next()) |tok| {
-                    if (std.mem.eql(u8, tok, "static")) {
-                        const cidr = f.next() orelse break;
-                        if (Static.parse(cidr, f.next() orelse "-")) |st| c.addressing = .{ .static = st };
-                    } else if (std.mem.eql(u8, tok, "dhcp")) {
-                        c.addressing = .dhcp;
-                    } else if (!std.mem.eql(u8, tok, "-")) {
-                        c.setAdapter(tok);
-                    }
-                }
-                r.connection = c;
-            } else if (std.mem.eql(u8, kind, "hotspot")) {
-                var h: Hotspot = .{};
-                h.state = std.meta.stringToEnum(HotspotState, f.next() orelse continue) orelse .off;
-                h.failure = std.meta.stringToEnum(Failure, f.next() orelse continue) orelse .none;
-                const ssid_hex = f.next() orelse continue;
-                if (!std.mem.eql(u8, ssid_hex, "-") and ssid_hex.len <= 64 and ssid_hex.len % 2 == 0) {
-                    h.ssid_len = @intCast((std.fmt.hexToBytes(&h.ssid_buf, ssid_hex) catch continue).len);
-                }
-                const pass_hex = f.next() orelse continue;
-                if (!std.mem.eql(u8, pass_hex, "-") and pass_hex.len <= 126 and pass_hex.len % 2 == 0) {
-                    h.pass_len = @intCast((std.fmt.hexToBytes(&h.pass_buf, pass_hex) catch continue).len);
-                }
-                if (f.next()) |addr| if (!std.mem.eql(u8, addr, "-")) {
-                    if (std.mem.indexOfScalar(u8, addr, '/')) |slash| {
-                        h.address = parseIp4(addr[0..slash]);
-                        h.prefix = std.fmt.parseInt(u6, addr[slash + 1 ..], 10) catch 24;
-                    } else {
-                        h.address = parseIp4(addr);
-                    }
-                };
-                while (f.next()) |tok| {
-                    if (std.mem.startsWith(u8, tok, "via=")) {
-                        h.setUpstream(tok[4..]);
-                    } else if (!std.mem.eql(u8, tok, "-")) {
-                        h.setAdapter(tok);
-                    }
-                }
-                r.hotspot = h;
-            } else if (std.mem.eql(u8, kind, "client")) {
-                var cl: HotspotClient = .{};
-                var mac = std.mem.tokenizeScalar(u8, f.next() orelse continue, ':');
-                for (&cl.mac) |*b| b.* = std.fmt.parseInt(u8, mac.next() orelse "0", 16) catch 0;
-                if (f.next()) |addr| if (!std.mem.eql(u8, addr, "-")) {
-                    cl.address = parseIp4(addr);
-                };
-                if (f.next()) |name_hex| if (!std.mem.eql(u8, name_hex, "-") and name_hex.len <= 64 and name_hex.len % 2 == 0) {
-                    cl.name_len = @intCast((std.fmt.hexToBytes(&cl.name_buf, name_hex) catch continue).len);
-                };
-                r.hotspot.addClient(cl);
-            } else if (std.mem.eql(u8, kind, "adapter")) {
-                var a: Adapter = .{};
-                a.setName(f.next() orelse continue);
-                var mac = std.mem.tokenizeScalar(u8, f.next() orelse "", ':');
-                for (&a.mac) |*b| b.* = std.fmt.parseInt(u8, mac.next() orelse "0", 16) catch 0;
-                a.up = std.mem.eql(u8, f.next() orelse "", "up");
-                r.addAdapter(a);
-            } else if (std.mem.eql(u8, kind, "network")) {
-                var n: Network = .{};
-                n.signal_mbm = std.fmt.parseInt(i32, f.next() orelse continue, 10) catch continue;
-                n.freq_mhz = std.fmt.parseInt(u32, f.next() orelse continue, 10) catch continue;
-                n.security = std.meta.stringToEnum(Security, f.next() orelse continue) orelse .open;
-                const hex = f.next() orelse continue;
-                var bytes: [32]u8 = undefined;
-                const decoded = std.fmt.hexToBytes(bytes[0..@min(bytes.len, hex.len / 2)], hex[0 .. @min(bytes.len, hex.len / 2) * 2]) catch continue;
-                n.setSsid(decoded);
-                if (f.next()) |pass_hex| {
-                    if (!std.mem.eql(u8, pass_hex, "-") and pass_hex.len <= 126 and pass_hex.len % 2 == 0) {
-                        n.pass_len = @intCast((std.fmt.hexToBytes(&n.pass_buf, pass_hex) catch continue).len);
-                    }
-                }
-                if (r.len < max_networks) {
-                    r.networks[r.len] = n;
-                    r.len += 1;
-                }
-            }
-        }
-        return null;
-    }
 };
 
-/// Sends the network manager a request ("wifi scan\n", or one from
-/// `connectRequest` or `ethernetRequest`, ...) and returns its report. Null
-/// if the manager cannot be reached.
-pub fn ask(request: []const u8) ?Report {
-    const path = socket_path;
-    const fd: linux.fd_t = @intCast(sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0)) catch return null);
-    defer sys.close(fd);
-    var addr: linux.sockaddr.un = .{ .path = @splat(0) };
-    @memcpy(addr.path[0..path.len], path);
-    _ = sys.check(linux.connect(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un))) catch return null;
-    _ = sys.check(linux.write(fd, request.ptr, request.len)) catch return null;
-    // The manager answers at once (but turning a passphrase into a key
-    // takes it a moment); do not hold up the window long if it does not.
-    var buf: [4096]u8 = undefined;
-    var len: usize = 0;
-    const deadline = sys.nowNs() + 3 * std.time.ns_per_s;
-    while (len < buf.len) {
-        const now = sys.nowNs();
-        if (now >= deadline) return null;
-        var pfd = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
-        if (linux.poll(&pfd, 1, @intCast((deadline - now) / std.time.ns_per_ms + 1)) == 0) return null;
-        const n = sys.check(linux.read(fd, buf[len..].ptr, buf.len - len)) catch return null;
-        if (n == 0) break;
-        len += n;
-    }
-    return Report.parse(buf[0..len]);
+/// The service's name.
+pub const service = "network";
+
+/// Sends the manager `request` and returns its report (`denied` if it was
+/// refused); null if it cannot be reached, does not understand, or does
+/// not answer in time.
+pub fn ask(request: Request) ?Report {
+    return askAt(socket_path, request);
 }
 
-/// Extracts the first complete report from `text`, returning it and how
-/// many bytes of `text` it consumed.
-fn takeReport(text: []const u8) ?struct { report: Report, consumed: usize } {
-    var pos: usize = 0;
-    while (pos < text.len) {
-        const nl = std.mem.indexOfScalarPos(u8, text, pos, '\n') orelse return null;
-        const line = std.mem.trim(u8, text[pos..nl], " \r");
-        pos = nl + 1;
-        if (std.mem.eql(u8, line, "end") or std.mem.eql(u8, line, "denied")) {
-            const report = Report.parse(text[0..pos]) orelse return null;
-            return .{ .report = report, .consumed = pos };
-        }
-    }
-    return null;
+pub fn askAt(path: []const u8, request: Request) ?Report {
+    var mem: [16 * 1024]u8 = undefined;
+    var fba: std.heap.FixedBufferAllocator = .init(&mem);
+    var c = sys.ipc.Client.connect(fba.allocator(), path, service) catch return null;
+    defer c.deinit();
+    var scratch: [64]u8 = undefined;
+    var arena: std.heap.FixedBufferAllocator = .init(&scratch);
+    // The manager answers at once (but turning a passphrase into a key
+    // takes it a moment); do not hold up the window long if it does not.
+    const answer = switch (request) {
+        inline else => |args, tag| c.callWait(Report, @tagName(tag), args, arena.allocator(), 3000),
+    } catch return null;
+    return switch (answer) {
+        .ok => |r| r,
+        .err => |e| if (std.mem.eql(u8, e.code, "denied")) .{ .denied = true } else null,
+    };
 }
 
 /// A live connection to the network manager that receives a new `Report`
-/// whenever the network state changes.
-pub const Subscription = struct {
-    fd: ?linux.fd_t = null,
-    buf: [8192]u8 = undefined,
-    len: usize = 0,
-
-    pub fn deinit(s: *Subscription) void {
-        if (s.fd) |fd| sys.close(fd);
-        s.fd = null;
-        s.len = 0;
-    }
-
-    /// Connects and subscribes if not already connected.
-    pub fn connect(s: *Subscription) void {
-        _ = s.connectTo(socket_path);
-    }
-
-    pub fn connectTo(s: *Subscription, path: []const u8) ?linux.fd_t {
-        if (s.fd) |fd| return fd;
-        const fd: linux.fd_t = @intCast(sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0)) catch return null);
-        var addr: linux.sockaddr.un = .{ .path = @splat(0) };
-        if (path.len >= addr.path.len) {
-            sys.close(fd);
-            return null;
-        }
-        @memcpy(addr.path[0..path.len], path);
-        _ = sys.check(linux.connect(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un))) catch {
-            sys.close(fd);
-            return null;
-        };
-        const req = "subscribe\n";
-        _ = sys.check(linux.write(fd, req.ptr, req.len)) catch {
-            sys.close(fd);
-            return null;
-        };
-        s.fd = fd;
-        s.len = 0;
-        return fd;
-    }
-
-    /// Reads any reports that have arrived without blocking, returning the
-    /// latest complete `Report` if at least one arrived.
-    pub fn poll(s: *Subscription) ?Report {
-        return s.pollFrom(socket_path);
-    }
-
-    pub fn pollFrom(s: *Subscription, path: []const u8) ?Report {
-        const fd = s.connectTo(path) orelse return null;
-        while (s.len < s.buf.len) {
-            const rc = linux.read(fd, s.buf[s.len..].ptr, s.buf.len - s.len);
-            switch (linux.errno(rc)) {
-                .SUCCESS => {
-                    if (rc == 0) {
-                        s.deinit();
-                        break;
-                    }
-                    s.len += rc;
-                },
-                .INTR => continue,
-                .AGAIN => break,
-                else => {
-                    s.deinit();
-                    break;
-                },
-            }
-        }
-        var latest: ?Report = null;
-        while (takeReport(s.buf[0..s.len])) |got| {
-            if (!got.report.denied) latest = got.report;
-            const rem = s.len - got.consumed;
-            std.mem.copyForwards(u8, s.buf[0..rem], s.buf[got.consumed..s.len]);
-            s.len = rem;
-        }
-        if (s.len == s.buf.len) s.len = 0;
-        return latest;
-    }
-};
+/// whenever the network changes.
+pub const Subscription = sys.ipc.Subscription(Report, socket_path, service, "status");
 
 const testing = std.testing;
 
@@ -1232,102 +989,20 @@ test "networks are listed once each, strongest first, without hidden ones" {
     try testing.expectEqualStrings("n28", full.slice()[0].ssid());
 }
 
-test "reports go through the socket as text and come back the same" {
-    var r: Report = .{ .scanning = true };
-    var a: Adapter = .{ .mac = .{ 0xb8, 0x27, 0xeb, 1, 2, 3 }, .up = true };
-    a.setName("wlan0");
-    r.addAdapter(a);
-    var a2: Adapter = .{ .mac = .{ 0xb8, 0x27, 0xeb, 4, 5, 6 }, .up = false };
-    a2.setName("wlan1");
-    r.addAdapter(a2);
-    r.add(net("Home", -5400, 2437, .wpa2));
-    r.add(net("Café net", -6100, 5180, .wpa3));
-    var buf: [1024]u8 = undefined;
-    const text = r.write(&buf);
-    try testing.expect(std.mem.startsWith(u8, text, "ethernet - dhcp\nwifi adapter wlan0 b8:27:eb:01:02:03 up\nwifi adapter wlan1 b8:27:eb:04:05:06 down\nwifi scanning\nwifi connection idle none - -\nwifi network -5400 2437 wpa2 486f6d65\n"));
-    const back = Report.parse(text).?;
-    try testing.expectEqualStrings("wlan0", back.adapter.?.name());
-    try testing.expectEqual(@as(usize, 2), back.wifiAdapters().len);
-    try testing.expectEqualStrings("wlan1", back.wifiAdapters()[1].name());
-    try testing.expectEqual(a.mac, back.adapter.?.mac);
-    try testing.expect(back.scanning and !back.denied);
-    try testing.expectEqual(@as(usize, 2), back.len);
-    try testing.expectEqualStrings("Café net", back.slice()[1].ssid());
-    try testing.expectEqual(Security.wpa3, back.slice()[1].security);
+test "requests made, and checked" {
+    const c = connectRequest("Home", "correct horse").wifi.connect;
+    try testing.expectEqualStrings("", c.adapter());
+    try testing.expectEqualStrings("Home", c.ssid());
+    try testing.expectEqualStrings("correct horse", c.passphrase());
+    try testing.expectEqualStrings("wlan1", connectAdapterRequest("wlan1", "Home", "").wifi.connect.adapter());
+    try testing.expectEqualStrings("wlan1", scanRequest("wlan1").wifi.scan.adapter());
+    try testing.expectEqualStrings("", disconnectRequest("").wifi.disconnect.adapter());
+    const h = hotspotFullRequest("wlan0", "dazzle", "hunter22", HotspotNetwork.parse("10.42.0.0/24").?, "eth0").wifi.hotspot;
+    try testing.expectEqualStrings("dazzle", h.ssid());
+    try testing.expectEqualStrings("hunter22", h.passphrase());
+    try testing.expectEqualStrings("eth0", h.upstream());
+    try testing.expectEqual(Ip4{ 10, 42, 0, 0 }, h.network.address);
 
-    try testing.expect(Report.parse("wifi none\nwifi network -5400") == null);
-    try testing.expect(Report.parse("denied\n").?.denied);
-    try testing.expect(Report.parse("wifi none\nend\n").?.adapter == null);
-    // Wi-Fi's words are only read after "wifi".
-    try testing.expect(!Report.parse("scanning\nend\n").?.scanning);
-}
-
-test "requests and the connection state go through the socket" {
-    var buf: [256]u8 = undefined;
-    const req = connectRequest(&buf, "Home", "correct horse");
-    try testing.expectEqualStrings("wifi connect 486f6d65 636f727265637420686f727365\n", req);
-    const r = Request.parse(req).?.wifi.connect;
-    try testing.expectEqualStrings("", r.adapter());
-    try testing.expectEqualStrings("Home", r.ssid_buf[0..r.ssid_len]);
-    try testing.expectEqualStrings("correct horse", r.pass_buf[0..r.pass_len]);
-    const req_wlan1 = connectAdapterRequest(&buf, "wlan1", "Home", "correct horse");
-    const r_wlan1 = Request.parse(req_wlan1).?.wifi.connect;
-    try testing.expectEqualStrings("wlan1", r_wlan1.adapter());
-    try testing.expectEqualStrings("Home", r_wlan1.ssid_buf[0..r_wlan1.ssid_len]);
-    const open = Request.parse(connectRequest(&buf, "Cafe", "")).?.wifi.connect;
-    try testing.expectEqual(@as(u8, 0), open.pass_len);
-    try testing.expect(Request.parse("wifi scan\n").?.wifi == .scan);
-    try testing.expectEqualStrings("wlan1", Request.parse("wifi scan wlan1\n").?.wifi.scan.adapter());
-    try testing.expect(Request.parse("wifi disconnect\n").?.wifi == .disconnect);
-    try testing.expectEqualStrings("wlan1", Request.parse("wifi disconnect wlan1\n").?.wifi.disconnect.adapter());
-    try testing.expect(Request.parse("wifi connect zz -\n") == null);
-    try testing.expect(Request.parse("scan\n") == null);
-    try testing.expect(Request.parse("wifi\n") == null);
-    try testing.expect(Request.parse("reboot\n") == null);
-
-    var rep: Report = .{};
-    rep.connection = .{ .state = .connected, .address = .{ 192, 168, 1, 50 } };
-    rep.connection.setSsid("Home");
-    rep.connection.setAdapter("wlan1");
-    var out: [512]u8 = undefined;
-    const back = Report.parse(rep.write(&out)).?;
-    try testing.expectEqual(ConnectionState.connected, back.connection.state);
-    try testing.expectEqualStrings("Home", back.connection.ssid());
-    try testing.expectEqualStrings("wlan1", back.connection.adapter());
-    try testing.expectEqual([4]u8{ 192, 168, 1, 50 }, back.connection.address.?);
-    rep.connection = .{ .state = .failed, .failure = .wrong_password };
-    const failed = Report.parse(rep.write(&out)).?;
-    try testing.expectEqual(Failure.wrong_password, failed.connection.failure);
-    try testing.expect(failed.connection.address == null and failed.connection.ssid_len == 0);
-
-    const hreq = hotspotAdapterRequest(&buf, "wlan0", "dazzle", "hunter22");
-    try testing.expectEqualStrings("wifi hotspot wlan0 64617a7a6c65 68756e7465723232\n", hreq);
-    const hr = Request.parse(hreq).?.wifi.hotspot;
-    try testing.expectEqualStrings("wlan0", hr.adapter());
-    try testing.expectEqualStrings("dazzle", hr.ssid());
-    try testing.expectEqualStrings("hunter22", hr.passphrase());
-
-    rep.hotspot = .{ .state = .active, .address = .{ 192, 168, 4, 1 } };
-    rep.hotspot.setSsid("dazzle");
-    rep.hotspot.setPassphrase("hunter22");
-    rep.hotspot.setAdapter("wlan0");
-    var cl: HotspotClient = .{ .mac = .{ 0xa4, 0x5e, 0x60, 0x12, 0x34, 0x56 }, .address = .{ 192, 168, 4, 10 } };
-    cl.setName("laptop");
-    rep.hotspot.addClient(cl);
-    const hback = Report.parse(rep.write(&out)).?;
-    try testing.expectEqual(HotspotState.active, hback.hotspot.state);
-    try testing.expectEqualStrings("dazzle", hback.hotspot.ssid());
-    try testing.expectEqualStrings("hunter22", hback.hotspot.passphrase());
-    try testing.expectEqualStrings("wlan0", hback.hotspot.adapter());
-    try testing.expectEqual([4]u8{ 192, 168, 4, 1 }, hback.hotspot.address.?);
-    try testing.expectEqual(@as(usize, 1), hback.hotspot.clientSlice().len);
-    try testing.expectEqual(cl.mac, hback.hotspot.clientSlice()[0].mac);
-    try testing.expectEqual([4]u8{ 192, 168, 4, 10 }, hback.hotspot.clientSlice()[0].address.?);
-    try testing.expectEqualStrings("laptop", hback.hotspot.clientSlice()[0].name());
-}
-
-test "the wired adapter's addressing goes through the socket" {
-    var buf: [256]u8 = undefined;
     const st = Static.parse("192.168.1.50/24", "192.168.1.1").?;
     try testing.expectEqual(Ip4{ 192, 168, 1, 50 }, st.address);
     try testing.expectEqual(@as(u6, 24), st.prefix);
@@ -1337,67 +1012,140 @@ test "the wired adapter's addressing goes through the socket" {
     try testing.expect(Static.parse("10.0.0.2/33", "") == null);
     try testing.expect(Static.parse("10.0.0.2", "") == null);
     try testing.expect(Static.parse("10.0.0.2/8", "10.0.0.256") == null);
+    const eth1 = ethernetAdapterRequest("eth1", .{ .static = st }).ethernet;
+    try testing.expectEqualStrings("eth1", eth1.adapter());
+    try testing.expectEqual(st, eth1.addressing.static);
+    try testing.expect(ethernetRequest(.dhcp).ethernet.addressing == .dhcp);
 
-    const req = ethernetRequest(&buf, .{ .static = st });
-    try testing.expectEqualStrings("ethernet static 192.168.1.50/24 192.168.1.1\n", req);
-    try testing.expectEqual(st, Request.parse(req).?.ethernet.addressing.static);
-    const req_eth1 = ethernetAdapterRequest(&buf, "eth1", .{ .static = st });
-    try testing.expectEqualStrings("ethernet eth1 static 192.168.1.50/24 192.168.1.1\n", req_eth1);
-    try testing.expectEqualStrings("eth1", Request.parse(req_eth1).?.ethernet.adapter());
-    try testing.expectEqual(st, Request.parse(req_eth1).?.ethernet.addressing.static);
-    try testing.expect(Request.parse(ethernetRequest(&buf, .dhcp)).?.ethernet.addressing == .dhcp);
-    try testing.expectEqualStrings("eth1", Request.parse(ethernetAdapterRequest(&buf, "eth1", .dhcp)).?.ethernet.adapter());
-    try testing.expect(Request.parse("ethernet static 10.0.0.2/8 -\n").?.ethernet.addressing.static.gateway == null);
-    try testing.expect(Request.parse("ethernet static nonsense\n") == null);
-    try testing.expect(Request.parse("status\n").? == .status);
-    try testing.expect(Request.parse("subscribe\n").? == .subscribe);
+    // As the settings file keeps them (as the protocol once said them).
+    var buf: [256]u8 = undefined;
+    try testing.expectEqualStrings("wifi connect 486f6d65 636f727265637420686f727365\n", connectRequest("Home", "correct horse").line(&buf));
+    try testing.expectEqualStrings("wifi hotspot wlan0 64617a7a6c65 68756e7465723232\n", hotspotAdapterRequest("wlan0", "dazzle", "hunter22").line(&buf));
+    try testing.expectEqualStrings("wifi hotspot 64617a7a6c65 - 10.42.0.0/24 ip=10.42.0.9 via=eth0\n", hotspotFullRequest("", "dazzle", "", HotspotNetwork.parseHost("10.42.0.9/24").?, "eth0").line(&buf));
+    try testing.expectEqualStrings("ethernet static 192.168.1.50/24 192.168.1.1\n", ethernetRequest(.{ .static = st }).line(&buf));
+    try testing.expectEqualStrings("ethernet eth1 dhcp\n", ethernetAdapterRequest("eth1", .dhcp).line(&buf));
+    try testing.expectEqualStrings("wifi address wlan0 dhcp\n", wifiAddressRequest("wlan0", .dhcp).line(&buf));
+    try testing.expectEqualStrings("wifi disconnect wlan1\n", disconnectRequest("wlan1").line(&buf));
+    for ([_]Request{ connectAdapterRequest("wlan1", "Café", ""), hotspotFullRequest("", "dazzle", "", HotspotNetwork.parseHost("10.42.0.9/24").?, "eth0"), ethernetAdapterRequest("eth1", .{ .static = st }), scanRequest("wlan1"), disconnectRequest("") }) |r| {
+        try testing.expectEqualDeep(r, Request.fromLine(r.line(&buf)).?);
+    }
+    try testing.expect(Request.fromLine("wifi connect zz -\n") == null);
+    try testing.expect(Request.fromLine("reboot\n") == null);
 
-    var r: Report = .{};
-    var a: Adapter = .{};
-    a.setName("eth0");
-    r.addEthernet(.{ .adapter = a, .addressing = .{ .static = Static.parse("10.0.0.2/8", "-").? } });
-    var a2: Adapter = .{};
-    a2.setName("eth1");
-    r.addEthernet(.{ .adapter = a2, .addressing = .dhcp });
-    var out: [512]u8 = undefined;
-    const text = r.write(&out);
-    try testing.expect(std.mem.startsWith(u8, text, "ethernet eth0 static 10.0.0.2/8 -\nethernet eth1 dhcp\n"));
-    const back = Report.parse(text).?;
+    // What comes over the socket is checked.
+    for ([_]Request{ .status, connectRequest("Home", "pw"), scanRequest(""), hotspotRequest("dazzle", ""), ethernetRequest(.{ .static = st }), wifiAddressRequest("wlan0", .dhcp) }) |r|
+        try testing.expect(r.valid());
+    var bad = connectRequest("Home", "pw");
+    bad.wifi.connect.ssid_len = 40;
+    try testing.expect(!bad.valid());
+    bad = scanRequest("");
+    bad.wifi.scan.adapter_len = 17;
+    try testing.expect(!bad.valid());
+    try testing.expect(!ethernetRequest(.{ .static = .{ .address = .{ 10, 0, 0, 2 }, .prefix = 40 } }).valid());
+    try testing.expect(!hotspotNetworkRequest("", "x", "", .{ .address = .{ 10, 42, 0, 5 }, .prefix = 24 }).valid());
+    try testing.expect(!hotspotNetworkRequest("", "x", "", .{ .prefix = 63 }).valid());
+    try testing.expect(!hotspotNetworkRequest("", "x", "", .{ .host_ip = .{ 10, 0, 0, 1 } }).valid());
+    try testing.expect(hotspotNetworkRequest("", "x", "", .{ .host_ip = .{ 192, 168, 4, 9 } }).valid());
+}
+
+test "asked and subscribed to, through a manager" {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/dazzle-network-test-{d}", .{linux.getpid()}, 0);
+    var server = try sys.ipc.Server.listen(testing.allocator, path, service, 0o600);
+    defer {
+        server.deinit();
+        _ = linux.unlink(path);
+    }
+    // As the manager answers: the report, its connection the network
+    // asked to join; then published to the subscriber.
+    const Manager = struct {
+        fn run(s: *sys.ipc.Server) void {
+            var r: Report = .{ .scanning = true, .ready = true };
+            var a: Adapter = .{ .mac = .{ 0xb8, 0x27, 0xeb, 1, 2, 3 }, .up = true };
+            a.setName("wlan0");
+            r.addAdapter(a);
+            var a2: Adapter = .{ .mac = .{ 0xb8, 0x27, 0xeb, 4, 5, 6 } };
+            a2.setName("wlan1");
+            r.addAdapter(a2);
+            r.add(net("Home", -5400, 2437, .wpa2));
+            r.add(net("Café net", -6100, 5180, .wpa3));
+            var e: Adapter = .{ .up = true, .speed = 100 };
+            e.setName("eth0");
+            r.addEthernet(.{ .adapter = e, .addressing = .{ .static = Static.parse("10.0.0.2/8", "-").? }, .address = .{ 10, 0, 0, 2 } });
+            r.hotspot = .{ .state = .active, .address = .{ 192, 168, 4, 1 } };
+            r.hotspot.setSsid("dazzle");
+            var cl: HotspotClient = .{ .mac = .{ 0xa4, 0x5e, 0x60, 0x12, 0x34, 0x56 }, .address = .{ 192, 168, 4, 10 } };
+            cl.setName("laptop");
+            r.hotspot.addClient(cl);
+            var answered: usize = 0;
+            var published = false;
+            while (answered < 2 or !published) {
+                var fds: [1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
+                const n = s.pollFds(&fds);
+                _ = linux.poll(&fds, n, 50);
+                s.ready(fds[0..n]);
+                while (s.next()) |call| {
+                    answered += 1;
+                    var scratch: [64]u8 = undefined;
+                    var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+                    if (std.mem.eql(u8, call.frame.name, "wifi")) {
+                        const w = call.frame.as(WifiRequest, fba.allocator()) catch unreachable;
+                        r.connection = .{ .state = .connecting };
+                        r.connection.setSsid(w.connect.ssid());
+                        r.connection.setAdapter(w.connect.adapter());
+                    }
+                    s.reply(call, r);
+                }
+                for (0..sys.ipc.Server.max_clients) |i| if (!published and s.subscribed(i, "status")) {
+                    r.connection.state = .connected;
+                    r.connection.address = .{ 192, 168, 1, 50 };
+                    s.publish("status", r);
+                    published = true;
+                };
+            }
+        }
+    };
+    const thread = try std.Thread.spawn(.{}, Manager.run, .{&server});
+    const back = askAt(path, .status).?;
+    try testing.expectEqualStrings("wlan0", back.adapter.?.name());
+    try testing.expectEqual(@as(usize, 2), back.wifiAdapters().len);
+    try testing.expectEqualStrings("wlan1", back.wifiAdapters()[1].name());
+    try testing.expectEqual([6]u8{ 0xb8, 0x27, 0xeb, 1, 2, 3 }, back.adapter.?.mac);
+    try testing.expect(back.scanning and back.ready and !back.denied);
+    try testing.expectEqual(@as(usize, 2), back.len);
+    try testing.expectEqualStrings("Café net", back.slice()[1].ssid());
+    try testing.expectEqual(Security.wpa3, back.slice()[1].security);
     try testing.expectEqualStrings("eth0", back.ethernet.adapter.?.name());
-    try testing.expectEqual(r.ethernet.addressing.static, back.addressingFor("eth0").static);
-    try testing.expect(back.addressingFor("eth1") == .dhcp);
-    try testing.expect(!back.ethernetCarrier() and !back.ethernetConnected() and !back.ready);
-    try testing.expect(Report.parse("ethernet - dhcp\nwifi none\nend\n").?.ethernet.adapter == null);
-
-    var r2: Report = .{ .ready = true };
-    var a3: Adapter = .{ .up = true, .speed = 100 };
-    a3.setName("eth0");
-    r2.addEthernet(.{ .adapter = a3, .addressing = .dhcp, .address = .{ 192, 168, 1, 20 } });
-    const back2 = Report.parse(r2.write(&out)).?;
-    try testing.expect(back2.ethernetCarrier());
-    try testing.expect(back2.ethernetConnected());
-    try testing.expectEqual(@as(u32, 100), back2.ethernet.adapter.?.speed);
-    try testing.expectEqual(Ip4{ 192, 168, 1, 20 }, back2.ethernet.address.?);
-    try testing.expect(back2.ready);
-
-    // A subscription reads back-to-back reports and returns the latest complete one.
-    var pair: [2]linux.fd_t = undefined;
-    try testing.expectEqual(@as(usize, 0), linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0, &pair));
-    defer sys.close(pair[1]);
-    var sub: Subscription = .{ .fd = pair[0] };
+    try testing.expect(back.ethernetCarrier() and back.ethernetConnected());
+    try testing.expectEqual(@as(u32, 100), back.ethernet.adapter.?.speed);
+    try testing.expectEqual(Ip4{ 10, 0, 0, 2 }, back.addressingFor("eth0").static.address);
+    try testing.expectEqualStrings("dazzle", back.hotspot.ssid());
+    try testing.expectEqualStrings("laptop", back.hotspot.clientSlice()[0].name());
+    try testing.expectEqual([4]u8{ 192, 168, 4, 10 }, back.hotspot.clientSlice()[0].address.?);
+    const joining = askAt(path, connectAdapterRequest("wlan1", "Home", "correct horse")).?;
+    try testing.expectEqual(ConnectionState.connecting, joining.connection.state);
+    try testing.expectEqualStrings("Home", joining.connection.ssid());
+    try testing.expectEqualStrings("wlan1", joining.connection.adapter());
+    var sub: Subscription = .{};
     defer sub.deinit();
-    _ = linux.write(pair[1], text.ptr, text.len);
-    const text2 = r2.write(&out);
-    _ = linux.write(pair[1], text2.ptr, text2.len);
-    const got = sub.poll().?;
-    try testing.expect(got.ready and got.ethernetConnected());
+    _ = sub.connectTo(path).?;
+    const deadline = sys.nowNs() + 2 * std.time.ns_per_s;
+    const published = while (sys.nowNs() < deadline) {
+        var pfd = [_]linux.pollfd{.{ .fd = sub.fd.?, .events = linux.POLL.IN, .revents = 0 }};
+        _ = linux.poll(&pfd, 1, 100);
+        if (sub.pollFrom(path)) |got| break got;
+    } else null;
+    thread.join();
+    try testing.expectEqual(ConnectionState.connected, published.?.connection.state);
+    try testing.expectEqual([4]u8{ 192, 168, 1, 50 }, published.?.connection.address.?);
+    try testing.expect(askAt("/tmp/dazzle-network-test-none", .status) == null);
 }
 
 /// Credentials for a known Wi-Fi network.
 pub const SavedNetwork = struct {
-    ssid_buf: [32]u8 = undefined,
+    ssid_buf: [32]u8 = @splat(0),
     ssid_len: u8 = 0,
-    pass_buf: [63]u8 = undefined,
+    pass_buf: [63]u8 = @splat(0),
     pass_len: u8 = 0,
 
     pub fn ssid(s: *const SavedNetwork) []const u8 {
@@ -1415,7 +1163,7 @@ pub const Config = struct {
     ethernets: [max_adapters]EthernetRequest = undefined,
     ethernet_len: usize = 0,
     wifi_addressing: Addressing = .dhcp,
-    wifi_address_adapter_buf: [16]u8 = undefined,
+    wifi_address_adapter_buf: [16]u8 = @splat(0),
     wifi_address_adapter_len: u8 = 0,
     wifi_mode: WifiMode = .none,
     saved_networks: [max_networks]SavedNetwork = undefined,
@@ -1491,7 +1239,7 @@ pub const Config = struct {
     /// Updates `c` with `req`. Returns whether the persistent configuration changed.
     pub fn apply(c: *Config, req: Request) bool {
         switch (req) {
-            .status, .subscribe => return false,
+            .status => return false,
             .ethernet => |er| {
                 const name = er.adapter();
                 if (name.len == 0) {
@@ -1561,22 +1309,22 @@ pub const Config = struct {
         var w: std.Io.Writer = .fixed(buf);
         var line_buf: [256]u8 = undefined;
         if (c.ethernet_len == 0) {
-            w.writeAll(ethernetAdapterRequest(&line_buf, "", c.ethernet_default)) catch {};
+            w.writeAll(ethernetAdapterRequest("", c.ethernet_default).line(&line_buf)) catch {};
         } else {
             if (c.ethernet_default != .dhcp) {
-                w.writeAll(ethernetAdapterRequest(&line_buf, "", c.ethernet_default)) catch {};
+                w.writeAll(ethernetAdapterRequest("", c.ethernet_default).line(&line_buf)) catch {};
             }
             for (c.ethernets[0..c.ethernet_len]) |*e| {
-                w.writeAll(ethernetAdapterRequest(&line_buf, e.adapter(), e.addressing)) catch {};
+                w.writeAll(ethernetAdapterRequest(e.adapter(), e.addressing).line(&line_buf)) catch {};
             }
         }
-        w.writeAll(wifiAddressRequest(&line_buf, c.wifiAddressAdapter(), c.wifi_addressing)) catch {};
+        w.writeAll(wifiAddressRequest(c.wifiAddressAdapter(), c.wifi_addressing).line(&line_buf)) catch {};
         for (c.saved_networks[0..c.saved_len]) |*sn| {
             w.print("wifi saved {x} ", .{sn.ssid()}) catch {};
             if (sn.pass_len == 0) w.writeAll("-\n") catch {} else w.print("{x}\n", .{sn.passphrase()}) catch {};
         }
         if (c.saved_access_point) |*ap| if (c.wifi_mode != .access_point) {
-            const hs_line = hotspotFullRequest(&line_buf, ap.adapter(), ap.ssid(), ap.passphrase(), ap.network, ap.upstream());
+            const hs_line = hotspotFullRequest(ap.adapter(), ap.ssid(), ap.passphrase(), ap.network, ap.upstream()).line(&line_buf);
             if (std.mem.startsWith(u8, hs_line, "wifi hotspot ")) {
                 w.writeAll("wifi saved_ap ") catch {};
                 w.writeAll(hs_line["wifi hotspot ".len..]) catch {};
@@ -1585,10 +1333,10 @@ pub const Config = struct {
         switch (c.wifi_mode) {
             .none => {},
             .client => |*con| {
-                w.writeAll(connectAdapterRequest(&line_buf, con.adapter(), con.ssid(), con.passphrase())) catch {};
+                w.writeAll(connectAdapterRequest(con.adapter(), con.ssid(), con.passphrase()).line(&line_buf)) catch {};
             },
             .access_point => |*hs| {
-                w.writeAll(hotspotFullRequest(&line_buf, hs.adapter(), hs.ssid(), hs.passphrase(), hs.network, hs.upstream())) catch {};
+                w.writeAll(hotspotFullRequest(hs.adapter(), hs.ssid(), hs.passphrase(), hs.network, hs.upstream()).line(&line_buf)) catch {};
             },
         }
         return w.buffered();
@@ -1620,12 +1368,12 @@ pub const Config = struct {
             if (std.mem.startsWith(u8, trimmed, "wifi saved_ap ")) {
                 var hs_buf: [256]u8 = undefined;
                 const hs_line = std.fmt.bufPrint(&hs_buf, "wifi hotspot {s}", .{trimmed["wifi saved_ap ".len..]}) catch continue;
-                if (Request.parse(hs_line)) |req| if (req == .wifi and req.wifi == .hotspot) {
+                if (Request.fromLine(hs_line)) |req| if (req == .wifi and req.wifi == .hotspot) {
                     c.saved_access_point = req.wifi.hotspot;
                 };
                 continue;
             }
-            if (Request.parse(trimmed)) |req| {
+            if (Request.fromLine(trimmed)) |req| {
                 _ = c.apply(req);
             }
         }
@@ -1635,15 +1383,14 @@ pub const Config = struct {
 
 test "network Config round-trips Ethernet, Wi-Fi client, saved credentials, and access point settings" {
     var cfg: Config = .{};
-    var req_buf: [256]u8 = undefined;
 
     const eth_st = Static.parse("192.168.1.50/24", "192.168.1.1").?;
-    try testing.expect(cfg.apply(Request.parse(ethernetAdapterRequest(&req_buf, "eth0", .{ .static = eth_st })).?));
+    try testing.expect(cfg.apply(ethernetAdapterRequest("eth0", .{ .static = eth_st })));
 
     const wifi_st = Static.parse("10.0.0.42/24", "10.0.0.1").?;
-    try testing.expect(cfg.apply(Request.parse(wifiAddressRequest(&req_buf, "wlan0", .{ .static = wifi_st })).?));
-    try testing.expect(cfg.apply(Request.parse(connectAdapterRequest(&req_buf, "wlan0", "HomeWiFi", "correct horse")).?));
-    try testing.expect(cfg.apply(Request.parse(connectAdapterRequest(&req_buf, "wlan0", "OfficeWiFi", "battery staple")).?));
+    try testing.expect(cfg.apply(wifiAddressRequest("wlan0", .{ .static = wifi_st })));
+    try testing.expect(cfg.apply(connectAdapterRequest("wlan0", "HomeWiFi", "correct horse")));
+    try testing.expect(cfg.apply(connectAdapterRequest("wlan0", "OfficeWiFi", "battery staple")));
 
     var file_buf: [2048]u8 = undefined;
     const saved = cfg.write(&file_buf);
@@ -1662,7 +1409,7 @@ test "network Config round-trips Ethernet, Wi-Fi client, saved credentials, and 
     // Switching to access_point mode preserves both saved client networks and round-trips AP CIDR & upstream:
     var cfg_hs = loaded;
     const hs_net = HotspotNetwork.parseHost("10.42.0.5/24").?;
-    try testing.expect(cfg_hs.apply(Request.parse(hotspotFullRequest(&req_buf, "wlan0", "DazzleAP", "hunter22", hs_net, "eth0")).?));
+    try testing.expect(cfg_hs.apply(hotspotFullRequest("wlan0", "DazzleAP", "hunter22", hs_net, "eth0")));
     const saved_hs = cfg_hs.write(&file_buf);
     const loaded_hs = Config.parse(saved_hs);
     try testing.expect(loaded_hs.wifi_mode == .access_point);
@@ -1674,7 +1421,7 @@ test "network Config round-trips Ethernet, Wi-Fi client, saved credentials, and 
 
     // Disconnect clears the active Wi-Fi mode while keeping saved client credentials and AP settings:
     var cfg_disc = loaded_hs;
-    try testing.expect(cfg_disc.apply(Request.parse(disconnectRequest(&req_buf, "wlan0")).?));
+    try testing.expect(cfg_disc.apply(disconnectRequest("wlan0")));
     const loaded_disc = Config.parse(cfg_disc.write(&file_buf));
     try testing.expect(loaded_disc.wifi_mode == .none);
     try testing.expectEqualStrings("correct horse", loaded_disc.savedPassphrase("HomeWiFi").?);
@@ -1684,7 +1431,7 @@ test "network Config round-trips Ethernet, Wi-Fi client, saved credentials, and 
 
     // Reconnecting to a saved network without re-sending its passphrase uses the remembered passphrase:
     var cfg_rejoin = loaded_disc;
-    try testing.expect(cfg_rejoin.apply(Request.parse(connectAdapterRequest(&req_buf, "wlan0", "HomeWiFi", "")).?));
+    try testing.expect(cfg_rejoin.apply(connectAdapterRequest("wlan0", "HomeWiFi", "")));
     try testing.expect(cfg_rejoin.wifi_mode == .client);
     try testing.expectEqualStrings("HomeWiFi", cfg_rejoin.wifi_mode.client.ssid());
     try testing.expectEqualStrings("correct horse", cfg_rejoin.wifi_mode.client.passphrase());

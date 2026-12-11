@@ -655,65 +655,7 @@ pub fn askAt(path: []const u8, request: Request, timeout_ms: u64) ?Report {
 
 /// A live connection to the system manager that receives a new `Report`
 /// whenever the system state changes.
-pub const Subscription = struct {
-    client: ?sys.ipc.Client = null,
-    /// Its socket, while connected (to poll: readable when `poll` has
-    /// something).
-    fd: ?linux.fd_t = null,
-
-    pub fn deinit(s: *Subscription) void {
-        if (s.client) |*c| c.deinit();
-        s.client = null;
-        s.fd = null;
-    }
-
-    /// Connects and subscribes if not already connected.
-    pub fn connect(s: *Subscription) void {
-        _ = s.connectTo(socket_path);
-    }
-
-    pub fn connectTo(s: *Subscription, path: []const u8) ?linux.fd_t {
-        if (s.fd) |fd| return fd;
-        var c = sys.ipc.Client.connect(std.heap.page_allocator, path, service) catch return null;
-        _ = c.subscribe("status") catch {
-            c.deinit();
-            return null;
-        };
-        s.client = c;
-        s.fd = c.fd;
-        return c.fd;
-    }
-
-    /// Reads what has come without blocking, returning the latest report
-    /// if one came.
-    pub fn poll(s: *Subscription) ?Report {
-        return s.pollFrom(socket_path);
-    }
-
-    pub fn pollFrom(s: *Subscription, path: []const u8) ?Report {
-        _ = s.connectTo(path) orelse return null;
-        const c = &s.client.?;
-        var latest: ?Report = null;
-        while (true) {
-            var pfd = [_]linux.pollfd{.{ .fd = c.fd, .events = linux.POLL.IN, .revents = 0 }};
-            if (linux.poll(&pfd, 1, 0) == 0) break;
-            c.ready() catch {
-                s.deinit();
-                break;
-            };
-            while (c.next() catch {
-                s.deinit();
-                return latest;
-            }) |f| {
-                if (f.kind != .event or !std.mem.eql(u8, f.name, "status")) continue;
-                var scratch: [64]u8 = undefined;
-                var arena: std.heap.FixedBufferAllocator = .init(&scratch);
-                latest = f.as(Report, arena.allocator()) catch continue;
-            }
-        }
-        return latest;
-    }
-};
+pub const Subscription = sys.ipc.Subscription(Report, socket_path, service, "status");
 
 const testing = std.testing;
 

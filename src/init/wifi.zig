@@ -1146,12 +1146,11 @@ fn readResolvConfDns() ?wifi.Ip4 {
 const testing = std.testing;
 
 test "Manager.loadConfig restores Wi-Fi client, saved credentials, and access point settings at startup" {
-    var req_buf: [256]u8 = undefined;
     var cfg: wifi.Config = .{};
     const st = wifi.Static.parse("192.168.1.99/24", "192.168.1.1").?;
-    _ = cfg.apply(wifi.Request.parse(wifi.wifiAddressRequest(&req_buf, "wlan0", .{ .static = st })).?);
-    _ = cfg.apply(wifi.Request.parse(wifi.connectAdapterRequest(&req_buf, "wlan0", "OldNet", "oldpassword")).?);
-    _ = cfg.apply(wifi.Request.parse(wifi.connectAdapterRequest(&req_buf, "wlan0", "HomeNet", "secret123")).?);
+    _ = cfg.apply(wifi.wifiAddressRequest("wlan0", .{ .static = st }));
+    _ = cfg.apply(wifi.connectAdapterRequest("wlan0", "OldNet", "oldpassword"));
+    _ = cfg.apply(wifi.connectAdapterRequest("wlan0", "HomeNet", "secret123"));
 
     var m: Manager = .{};
     m.loadConfig(&cfg, 1000);
@@ -1173,19 +1172,19 @@ test "Manager.loadConfig restores Wi-Fi client, saved credentials, and access po
     try testing.expectEqualStrings("oldpassword", filled.slice()[0].passphrase());
 
     // Reconnecting to OldNet with an empty passphrase uses its remembered passphrase:
-    m.handle(wifi.Request.parse(wifi.connectAdapterRequest(&req_buf, "wlan0", "OldNet", "")).?.wifi, 2000);
+    m.handle(wifi.connectAdapterRequest("wlan0", "OldNet", "").wifi, 2000);
     try testing.expectEqualStrings("OldNet", m.join.?.ssid());
     try testing.expectEqualStrings("oldpassword", m.join.?.passphrase());
 
     var cfg_hs: wifi.Config = .{};
-    _ = cfg_hs.apply(wifi.Request.parse(wifi.hotspotFullRequest(&req_buf, "wlan0", "DazzleAP", "hunter22", .{}, "eth0")).?);
+    _ = cfg_hs.apply(wifi.hotspotFullRequest("wlan0", "DazzleAP", "hunter22", .{}, "eth0"));
     var m_hs: Manager = .{};
     m_hs.loadConfig(&cfg_hs, 1000);
     try testing.expect(m_hs.pending_hotspot != null);
     try testing.expectEqualStrings("DazzleAP", m_hs.pending_hotspot.?.ssid());
     try testing.expectEqualStrings("eth0", m_hs.pending_hotspot.?.upstream());
     // Stopping the access point keeps its configured SSID, passphrase, address, and upstream:
-    m_hs.handle(wifi.Request.parse(wifi.disconnectRequest(&req_buf, "wlan0")).?.wifi, 2000);
+    m_hs.handle(wifi.disconnectRequest("wlan0").wifi, 2000);
     try testing.expectEqual(wifi.HotspotState.off, m_hs.report.hotspot.state);
     try testing.expectEqualStrings("DazzleAP", m_hs.report.hotspot.ssid());
     try testing.expectEqualStrings("hunter22", m_hs.report.hotspot.passphrase());

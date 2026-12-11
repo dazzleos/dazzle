@@ -442,7 +442,7 @@ const Worker = struct {
         if (sys_rep) |r| w.publishSystem(r);
         if (w.isStopping()) return;
 
-        var net_rep: ?net.Report = net.ask("wifi scan\n");
+        var net_rep: ?net.Report = net.ask(net.scanRequest(""));
         if (net_rep) |r| w.publishNet(r);
 
         var was_wifi_page = false;
@@ -487,7 +487,7 @@ const Worker = struct {
             if (host) |h| {
                 sys_rep = ask(.{ .hostname = h });
                 if (sys_rep) |r| w.publishSystem(r);
-                net_rep = net.ask("wifi scan\n");
+                net_rep = net.ask(net.scanRequest(""));
                 if (net_rep) |r| w.publishNet(r);
                 // If an Ethernet cable is plugged in, wait for the network
                 // manager's subscription to report that DHCP got an address.
@@ -512,15 +512,13 @@ const Worker = struct {
                 next_scan = sys.nowNs() + 5 * std.time.ns_per_s;
             }
             if (conn) |j| {
-                var req_buf: [256]u8 = undefined;
                 print("dazzle-setup: joining \"{s}\"\n", .{j.ssid()});
-                net_rep = net.ask(net.connectRequest(&req_buf, j.ssid(), j.passphrase()));
+                net_rep = net.ask(net.connectRequest(j.ssid(), j.passphrase()));
                 if (net_rep) |r| w.publishNet(r);
                 next_scan = sys.nowNs() + 5 * std.time.ns_per_s;
             }
             if (disc) {
-                var req_buf: [64]u8 = undefined;
-                net_rep = net.ask(net.disconnectRequest(&req_buf, ""));
+                net_rep = net.ask(net.disconnectRequest(""));
                 if (net_rep) |r| w.publishNet(r);
                 next_scan = sys.nowNs() + 5 * std.time.ns_per_s;
             }
@@ -545,7 +543,7 @@ const Worker = struct {
             if (sys.nowNs() >= next_scan) {
                 const need_scan = (on_wifi_page and !wifi_selected) or if (net_rep) |r| r.len == 0 else true;
                 if (need_scan) {
-                    net_rep = net.ask("wifi scan\n");
+                    net_rep = net.ask(net.scanRequest(""));
                     if (net_rep) |r| w.publishNet(r);
                 }
                 next_scan = if (on_wifi_page or net_rep == null or net_rep.?.len == 0)

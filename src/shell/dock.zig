@@ -233,7 +233,7 @@ pub fn networkStatusFromReport(r: sys.network.Report) NetworkStatus {
 }
 
 pub fn readNetworkStatus() NetworkStatus {
-    if (sys.network.ask("status\n")) |r| {
+    if (sys.network.ask(.status)) |r| {
         if (!r.denied) return networkStatusFromReport(r);
     }
     const dir = sys.open("/sys/class/net", .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }) catch return .{ .offline = .{} };
@@ -1623,55 +1623,50 @@ test "with updates, the status box is wider and starts with the update icon" {
 }
 
 test "the network status is Wi-Fi when joined, Ethernet with an address, and offline otherwise" {
+    const Net = sys.network;
+    var wlan0: Net.Adapter = .{ .mac = .{ 0xb8, 0x27, 0xeb, 1, 2, 3 }, .up = true };
+    wlan0.setName("wlan0");
+    var eth0: Net.Adapter = .{ .up = true };
+    eth0.setName("eth0");
+    var home: Net.Network = .{ .signal_mbm = -6200, .freq_mhz = 2437, .security = .wpa2 };
+    home.setSsid("Home");
+    var joined: Net.Connection = .{ .state = .connected, .address = .{ 192, 168, 1, 50 } };
+    joined.setSsid("Home");
+
     // Joined to Wi-Fi with a cable plugged in too: Wi-Fi, with its signal.
-    const r_both = sys.network.Report.parse(
-        \\ethernet eth0 dhcp 10.0.2.15/24 10.0.2.2 up
-        \\wifi adapter wlan0 b8:27:eb:01:02:03 up
-        \\wifi connection connected none 486f6d65 192.168.1.50
-        \\wifi network -6200 2437 wpa2 486f6d65
-        \\end
-        \\
-    ).?;
+    var r_both: Net.Report = .{ .connection = joined };
+    r_both.addEthernet(.{ .adapter = eth0, .address = .{ 10, 0, 2, 15 } });
+    r_both.addAdapter(wlan0);
+    r_both.add(home);
     try testing.expectEqual(NetworkStatus{ .wifi = 3 }, networkStatusFromReport(r_both));
     try testing.expectEqual(icons.Icon.network_wifi_3_bar, networkStatusFromReport(r_both).icon());
 
-    const r_weak = sys.network.Report.parse(
-        \\wifi adapter wlan0 b8:27:eb:01:02:03 up
-        \\wifi connection connected none 486f6d65 192.168.1.50
-        \\wifi network -9000 2437 wpa2 486f6d65
-        \\end
-        \\
-    ).?;
+    var r_weak: Net.Report = .{ .connection = joined };
+    r_weak.addAdapter(wlan0);
+    home.signal_mbm = -9000;
+    r_weak.add(home);
     try testing.expectEqual(NetworkStatus{ .wifi = 0 }, networkStatusFromReport(r_weak));
     try testing.expectEqual(icons.Icon.signal_wifi_0_bar, networkStatusFromReport(r_weak).icon());
 
     // Wi-Fi not joined: Ethernet, if it has an address.
-    const r_eth = sys.network.Report.parse(
-        \\ethernet eth0 dhcp 10.0.2.15/24 10.0.2.2 up
-        \\wifi adapter wlan0 b8:27:eb:01:02:03 up
-        \\end
-        \\
-    ).?;
+    var r_eth: Net.Report = .{};
+    r_eth.addEthernet(.{ .adapter = eth0, .address = .{ 10, 0, 2, 15 } });
+    r_eth.addAdapter(wlan0);
     try testing.expectEqual(NetworkStatus.ethernet, networkStatusFromReport(r_eth));
     try testing.expectEqual(icons.Icon.lan, networkStatusFromReport(r_eth).icon());
 
     // A cable with no address yet, and Wi-Fi not joined: offline.
-    const r_none = sys.network.Report.parse(
-        \\ethernet eth0 dhcp none none up
-        \\wifi adapter wlan0 b8:27:eb:01:02:03 up
-        \\end
-        \\
-    ).?;
+    var r_none: Net.Report = .{};
+    r_none.addEthernet(.{ .adapter = eth0 });
+    r_none.addAdapter(wlan0);
     try testing.expectEqual(NetworkStatus{ .offline = .{ .wifi = true } }, networkStatusFromReport(r_none));
     try testing.expectEqual(icons.Icon.signal_wifi_off, networkStatusFromReport(r_none).icon());
     try testing.expect(!networkStatusFromReport(r_none).connected());
 
     // No Wi-Fi, and no cable.
-    const r_wired_only = sys.network.Report.parse(
-        \\ethernet eth0 dhcp none none down
-        \\end
-        \\
-    ).?;
+    var r_wired_only: Net.Report = .{};
+    eth0.up = false;
+    r_wired_only.addEthernet(.{ .adapter = eth0 });
     try testing.expectEqual(icons.Icon.public_off, networkStatusFromReport(r_wired_only).icon());
 }
 

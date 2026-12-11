@@ -533,18 +533,17 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
         }
         if (actions.wifi_adapter) |ad| wifi_adapter = ad;
         if (actions.connect != null or actions.hotspot != null or actions.disconnect or actions.ethernet != null or actions.wifi_addressing != null or actions.wifi_adapter != null) {
-            var req_buf: [256]u8 = undefined;
-            if (actions.ethernet) |eth| report = info.askManager(info.manager.ethernetAdapterRequest(&req_buf, actions.ethernet_adapter.slice(), eth));
-            if (actions.wifi_addressing) |addr| report = info.askManager(info.manager.wifiAddressRequest(&req_buf, wifi_adapter.slice(), addr));
+            if (actions.ethernet) |eth| report = info.askManager(info.manager.ethernetAdapterRequest(actions.ethernet_adapter.slice(), eth));
+            if (actions.wifi_addressing) |addr| report = info.askManager(info.manager.wifiAddressRequest(wifi_adapter.slice(), addr));
             if (actions.hotspot) |*h| {
                 print("dazzle-settings: starting access point \"{s}\"\n", .{h.ssid()});
-                report = info.askManager(info.manager.hotspotFullRequest(&req_buf, h.adapter.slice(), h.ssid(), h.passphrase(), h.network, h.upstream.slice()));
+                report = info.askManager(info.manager.hotspotFullRequest(h.adapter.slice(), h.ssid(), h.passphrase(), h.network, h.upstream.slice()));
             } else if (actions.connect != null or actions.disconnect) {
-                const req = if (actions.connect) |*j| info.manager.connectAdapterRequest(&req_buf, j.adapter.slice(), j.ssid(), j.passphrase()) else info.manager.disconnectRequest(&req_buf, wifi_adapter.slice());
+                const req = if (actions.connect) |*j| info.manager.connectAdapterRequest(j.adapter.slice(), j.ssid(), j.passphrase()) else info.manager.disconnectRequest(wifi_adapter.slice());
                 if (actions.connect) |*j| print("dazzle-settings: joining \"{s}\"\n", .{j.ssid()});
                 report = info.askManager(req);
             } else if (actions.wifi_adapter != null and actions.wifi_addressing == null) {
-                report = info.askManager(info.manager.scanRequest(&req_buf, wifi_adapter.slice()));
+                report = info.askManager(info.manager.scanRequest(wifi_adapter.slice()));
             }
             actions = .{};
             next_scan = sys.nowNs() + 10 * std.time.ns_per_s;
@@ -565,8 +564,7 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
         if (!window.suspended and wifi_page and now >= next_scan) {
             next_scan = now + 10 * std.time.ns_per_s;
             if (!view.wifiNetworkSelected(window.ui)) {
-                var scan_buf: [64]u8 = undefined;
-                if (info.askManager(info.manager.scanRequest(&scan_buf, wifi_adapter.slice()))) |r| {
+                if (info.askManager(info.manager.scanRequest(wifi_adapter.slice()))) |r| {
                     report = r;
                     dirty = true;
                 }

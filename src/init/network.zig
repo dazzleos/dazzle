@@ -33,7 +33,6 @@ const print = sys.print;
 
 /// How often to look for a wired adapter, and whether it is still there.
 const look_ns = 2 * std.time.ns_per_s;
-const max_clients = 8;
 
 pub fn start() ?linux.pid_t {
     const rc = linux.fork();
@@ -214,25 +213,6 @@ fn networkReady() bool {
     return std.mem.trim(u8, text, " \t\n").len > 0;
 }
 
-fn writeAll(fd: linux.fd_t, bytes: []const u8) bool {
-    var rest = bytes;
-    while (rest.len > 0) {
-        const rc = linux.write(fd, rest.ptr, rest.len);
-        switch (linux.errno(rc)) {
-            .SUCCESS => rest = rest[rc..],
-            .INTR => continue,
-            else => return false,
-        }
-    }
-    return true;
-}
-
-const ClientConn = struct {
-    fd: linux.fd_t,
-    subscribed: bool = false,
-    needs_initial: bool = false,
-};
-
 fn run() !void {
     // Loopback first: some programs talk to themselves over it.
     ipv4.setStatic("lo", .{ 127, 0, 0, 1 }, 8, null) catch {};
@@ -243,7 +223,8 @@ fn run() !void {
         sys.close(fd);
     } else |_| {}
 
-    const listener = try listen(proto.socket_path);
+    var server: sys.ipc.Server = try .listen(std.heap.page_allocator, proto.socket_path, proto.service, 0o600);
+    defer server.deinit();
     const rtnl: ?linux.fd_t = blk: {
         const fd: linux.fd_t = @intCast(sys.check(linux.socket(linux.AF.NETLINK, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, linux.NETLINK.ROUTE)) catch break :blk null);
         // RTMGRP_LINK (1) | RTMGRP_IPV4_IFADDR (0x10) | RTMGRP_IPV4_ROUTE (0x40)
@@ -259,26 +240,26 @@ fn run() !void {
     var ethernet: Ethernet = .{ .default_addressing = config.ethernet_default };
     var w: wifi.Manager = .{};
     w.loadConfig(&config, sys.nowNs());
-    var clients: [max_clients]?ClientConn = @splat(null);
-    var last_report: [4096]u8 = undefined;
-    var last_len: usize = 0;
+    // The report last published, encoded (to see when it changes), and
+    // the subscriber each slot last told (a new one is told it).
+    var last: std.ArrayList(u8) = .empty;
+    var told: [sys.ipc.Server.max_clients]?u32 = @splat(null);
     while (true) {
         const now = sys.nowNs();
         if (config_dirty) config_dirty = !saveConfig(&config);
         ethernet.look(now, &config);
         w.look(now);
 
-        var fds: [5 + max_clients]linux.pollfd = undefined;
-        fds[0] = .{ .fd = listener, .events = linux.POLL.IN, .revents = 0 };
-        fds[1] = .{ .fd = w.eventFd(), .events = linux.POLL.IN, .revents = 0 };
-        fds[2] = .{ .fd = w.eapolFd(), .events = linux.POLL.IN, .revents = 0 };
-        fds[3] = .{ .fd = w.dhcpFd(), .events = linux.POLL.IN, .revents = 0 };
-        fds[4] = .{ .fd = rtnl orelse -1, .events = linux.POLL.IN, .revents = 0 };
-        for (clients, fds[5..]) |c, *f| f.* = .{ .fd = if (c) |conn| conn.fd else -1, .events = linux.POLL.IN, .revents = 0 };
-        _ = linux.poll(&fds, fds.len, 1000);
+        var fds: [4 + 1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
+        fds[0] = .{ .fd = w.eventFd(), .events = linux.POLL.IN, .revents = 0 };
+        fds[1] = .{ .fd = w.eapolFd(), .events = linux.POLL.IN, .revents = 0 };
+        fds[2] = .{ .fd = w.dhcpFd(), .events = linux.POLL.IN, .revents = 0 };
+        fds[3] = .{ .fd = rtnl orelse -1, .events = linux.POLL.IN, .revents = 0 };
+        const n_server = server.pollFds(fds[4..]);
+        _ = linux.poll(&fds, 4 + n_server, 1000);
         const t = sys.nowNs();
 
-        if (fds[4].revents != 0) if (rtnl) |rfd| {
+        if (fds[3].revents != 0) if (rtnl) |rfd| {
             var nl_buf: [1024]u8 = undefined;
             while (linux.errno(linux.recvfrom(rfd, &nl_buf, nl_buf.len, 0, null, null)) == .SUCCESS) {}
             ethernet.looked_ns = 0;
@@ -288,107 +269,71 @@ fn run() !void {
         w.eapol();
         w.dhcp();
         w.tick(t);
-        if (fds[0].revents != 0) {
-            const rc = linux.accept4(listener, null, null, linux.SOCK.CLOEXEC);
-            if (linux.errno(rc) == .SUCCESS) {
-                const fd: linux.fd_t = @intCast(rc);
-                if (!allowed(fd)) {
-                    _ = linux.write(fd, "denied\n", 7);
-                    sys.close(fd);
-                } else for (&clients) |*c| {
-                    if (c.* == null) {
-                        c.* = .{ .fd = fd };
-                        break;
-                    }
-                } else sys.close(fd);
+        server.ready(fds[4..][0..n_server]);
+        while (server.next()) |call| {
+            if (!isAllowedProgram(call.peer.program())) {
+                print("dazzle: network: refused {s} (pid {d})\n", .{ call.peer.program(), call.peer.pid });
+                server.fail(call, "denied", "");
+                continue;
             }
-        }
-        for (&clients, fds[5..]) |*c, f| {
-            const conn = &(c.* orelse continue);
-            if (f.revents == 0) continue;
-            var buf: [256]u8 = undefined;
-            const n = linux.read(conn.fd, &buf, buf.len);
-            if (linux.errno(n) == .SUCCESS and n > 0) if (proto.Request.parse(buf[0..n])) |req| {
-                if (req == .subscribe) {
-                    conn.subscribed = true;
-                    conn.needs_initial = true;
-                    continue;
-                }
-                ethernet.look(t, &config);
-                switch (req) {
-                    .status, .subscribe => {},
-                    .ethernet => |er| ethernet.set(er),
-                    .wifi => |wr| w.handle(wr, t),
-                }
-                if (config.apply(req)) {
-                    config_dirty = !saveConfig(&config);
-                }
-                var report: proto.Report = .{ .ready = networkReady() };
-                ethernet.fill(&report);
-                w.fill(&report);
-                var out: [4096]u8 = undefined;
-                const text = report.write(&out);
-                _ = writeAll(conn.fd, text);
-                if (conn.subscribed) continue;
+            var scratch: [64]u8 = undefined;
+            var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+            const req = request(call.frame, fba.allocator()) orelse {
+                server.fail(call, "bad_arguments", call.frame.name);
+                continue;
             };
-            sys.close(conn.fd);
-            c.* = null;
-        }
-        var report: proto.Report = .{ .ready = networkReady() };
-        ethernet.fill(&report);
-        w.fill(&report);
-        var out: [4096]u8 = undefined;
-        const text = report.write(&out);
-        const changed = !std.mem.eql(u8, text, last_report[0..last_len]);
-        if (changed) {
-            @memcpy(last_report[0..text.len], text);
-            last_len = text.len;
-        }
-        for (&clients) |*slot| {
-            const conn = &(slot.* orelse continue);
-            if (!conn.subscribed) continue;
-            if (changed or conn.needs_initial) {
-                conn.needs_initial = false;
-                if (!writeAll(conn.fd, text)) {
-                    sys.close(conn.fd);
-                    slot.* = null;
-                }
+            ethernet.look(t, &config);
+            switch (req) {
+                .status => {},
+                .ethernet => |er| ethernet.set(er),
+                .wifi => |wr| w.handle(wr, t),
             }
+            if (config.apply(req)) config_dirty = !saveConfig(&config);
+            server.reply(call, report(&ethernet, &w));
         }
+        publish(&server, report(&ethernet, &w), &last, &told);
     }
 }
 
-/// Whether the process at the other end of `fd` runs the settings app.
-fn allowed(fd: linux.fd_t) bool {
-    const Ucred = extern struct { pid: i32, uid: u32, gid: u32 };
-    var cred: Ucred = undefined;
-    var len: linux.socklen_t = @sizeOf(Ucred);
-    if (linux.errno(linux.getsockopt(fd, linux.SOL.SOCKET, linux.SO.PEERCRED, @ptrCast(&cred), &len)) != .SUCCESS) return false;
-    var path_buf: [32]u8 = undefined;
-    const path = std.mem.printSentinel(&path_buf, "/proc/{d}/exe", .{cred.pid}, 0) catch return false;
-    var exe: [256]u8 = undefined;
-    const n = sys.check(linux.readlink(path.ptr, &exe, exe.len)) catch return false;
-    const ok = isAllowedProgram(exe[0..n]);
-    if (!ok) print("dazzle: network: refused {s} (pid {d})\n", .{ exe[0..n], cred.pid });
-    return ok;
+/// How the network is now.
+fn report(ethernet: *Ethernet, w: *wifi.Manager) proto.Report {
+    var r: proto.Report = .{ .ready = networkReady() };
+    ethernet.fill(&r);
+    w.fill(&r);
+    return r;
+}
+
+/// Sends subscribers `r` if it changed, and new ones it as it is.
+fn publish(server: *sys.ipc.Server, r: proto.Report, last: *std.ArrayList(u8), told: []?u32) void {
+    const gpa = std.heap.page_allocator;
+    var now: std.ArrayList(u8) = .empty;
+    defer now.deinit(gpa);
+    sys.ipc.encode(&now, gpa, r) catch return;
+    if (!std.mem.eql(u8, now.items, last.items)) {
+        last.clearRetainingCapacity();
+        last.appendSlice(gpa, now.items) catch {};
+        server.publish("status", r);
+        for (told, 0..) |*t, i| t.* = if (server.subscribed(i, "status")) server.serial(i) else null;
+        return;
+    }
+    for (told, 0..) |*t, i| {
+        if (!server.subscribed(i, "status") or t.* == server.serial(i)) continue;
+        server.eventTo(i, "status", r);
+        t.* = server.serial(i);
+    }
+}
+
+/// The request a call makes, if it is one (and a right one).
+fn request(frame: sys.ipc.Frame, arena: std.mem.Allocator) ?proto.Request {
+    const tag = std.meta.stringToEnum(std.meta.Tag(proto.Request), frame.name) orelse return null;
+    const req = switch (tag) {
+        inline else => |t| @unionInit(proto.Request, @tagName(t), frame.as(@FieldType(proto.Request, @tagName(t)), arena) catch return null),
+    };
+    return if (req.valid()) req else null;
 }
 
 pub fn isAllowedProgram(exe: []const u8) bool {
     return std.mem.eql(u8, exe, proto.allowed_program) or std.mem.eql(u8, exe, proto.setup_program) or std.mem.eql(u8, exe, proto.shell_program);
-}
-
-/// The listening socket, replacing a stale one; only the user can connect.
-fn listen(path: [:0]const u8) !linux.fd_t {
-    const fd: linux.fd_t = @intCast(try sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0)));
-    errdefer sys.close(fd);
-    _ = linux.unlink(path);
-    var addr: linux.sockaddr.un = .{ .path = @splat(0) };
-    if (path.len >= addr.path.len) return error.NameTooLong;
-    @memcpy(addr.path[0..path.len], path);
-    _ = try sys.check(linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un)));
-    _ = linux.fchmodat(linux.AT.FDCWD, path, 0o600);
-    _ = try sys.check(linux.listen(fd, 4));
-    return fd;
 }
 
 test "only the setup, settings and shell programs are answered" {
@@ -400,13 +345,18 @@ test "only the setup, settings and shell programs are answered" {
     try std.testing.expect(!isAllowedProgram("/tmp/dazzle-settings"));
 }
 
-test "a process running another program is refused" {
-    var pair: [2]linux.fd_t = undefined;
-    try std.testing.expectEqual(@as(usize, 0), linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &pair));
-    defer sys.close(pair[0]);
-    defer sys.close(pair[1]);
-    // The other end is this test program.
-    try std.testing.expect(!allowed(pair[0]));
+test "calls are requests, if they are right ones" {
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(std.testing.allocator);
+    const req = proto.connectRequest("Home", "correct horse");
+    try sys.ipc.encode(&bytes, std.testing.allocator, req.wifi);
+    var scratch: [64]u8 = undefined;
+    var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+    const frame: sys.ipc.Frame = .{ .kind = .call, .id = 1, .name = "wifi", .payload = bytes.items };
+    try std.testing.expectEqualDeep(req, request(frame, fba.allocator()).?);
+    try std.testing.expect(request(.{ .kind = .call, .id = 1, .name = "status", .payload = "" }, fba.allocator()).? == .status);
+    try std.testing.expect(request(.{ .kind = .call, .id = 1, .name = "subscribe", .payload = "" }, fba.allocator()) == null);
+    try std.testing.expect(request(.{ .kind = .call, .id = 1, .name = "wifi", .payload = bytes.items[0..5] }, fba.allocator()) == null);
 }
 
 test {
