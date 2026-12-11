@@ -1047,6 +1047,25 @@ const wifi_firmware = [_]struct { name: []const u8, source: []const u8, sha256: 
     .{ .name = "brcmfmac43436s-sdio.txt", .source = "brcm/brcmfmac43436s-sdio.txt", .sha256 = "37a8b85a5a9742761101b764a07bc4d0c8b09f2e180eaea3b503a834277ad595" },
 };
 
+/// The Bluetooth chips' firmware (the same chips as Wi-Fi's: Bluetooth is
+/// on their UART), which the kernel's btbcm driver loads from
+/// /os/firmware/brcm as the chip starts: it asks for
+/// "brcm/<chip>.<board>.hcd" first, then "brcm/<chip>.hcd". From Raspberry
+/// Pi OS's bluez-firmware (pinned by commit and checksum). The Zero 2 W's
+/// are Synaptics' (firmware/LICENCE.synaptics), the rest Cypress'.
+const bluetooth_firmware_commit = "924fde7d1f0613d796e4512ac44ac33e4b91c4e3";
+const bluetooth_firmware = [_]struct { name: []const u8, source: []const u8, sha256: []const u8 }{
+    // CYW43430: the Zero W and the Pi 3 B.
+    .{ .name = "BCM43430A1.hcd", .source = "broadcom/BCM43430A1.hcd", .sha256 = "c096ad4a5c3f06ed7d69eba246bf89ada9acba64a5b6f51b1e9c12f99bb1e1a7" },
+    // CYW43455: the Pi 3 B+, 3 A+, 4 B and 5.
+    .{ .name = "BCM4345C0.hcd", .source = "broadcom/BCM4345C0.hcd", .sha256 = "51c45e77ddad91a19e96dc8fb75295b2087c279940df2634b23baf71b6dea42c" },
+    // CYW43456: the Pi 400 and Compute Module 4.
+    .{ .name = "BCM4345C5.hcd", .source = "broadcom/BCM4345C5.hcd", .sha256 = "fb9f4ec2df5301bd35f416384e103c012c5983024c49aa72fbbaf90177512caa" },
+    // The Zero 2 W's (either chip it comes with).
+    .{ .name = "BCM43430A1.raspberrypi,model-zero-2-w.hcd", .source = "synaptics/SYN43430A1.hcd", .sha256 = "55071227c94d86369d04f9aff3bbfd4197a78a53dc350295123e1a8b048bba8f" },
+    .{ .name = "BCM43430B0.raspberrypi,model-zero-2-w.hcd", .source = "synaptics/SYN43430B0.hcd", .sha256 = "338c2c6631131f516bfc7e64ef0872bd0402e1f98ef9d0c900eef0c814d90a25" },
+};
+
 /// Downloads the files of `dir` that are missing from `url_of(name)`,
 /// then checks them all against their checksums. Returns the check.
 fn fetchPinned(b: *std.Build, dir: []const u8, files: anytype, comptime url_of: fn (*std.Build, @TypeOf(files[0])) []const u8) *std.Build.Step {
@@ -1099,6 +1118,14 @@ fn fetchWifiFirmware(b: *std.Build) *std.Build.Step {
     return fetchPinned(b, fromRoot(b, "build/firmware/wifi"), wifi_firmware, struct {
         fn url(bb: *std.Build, f: @TypeOf(wifi_firmware[0])) []const u8 {
             return bb.fmt("https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/{s}/debian/added-firmware/{s}", .{ wifi_firmware_commit, f.source });
+        }
+    }.url);
+}
+
+fn fetchBluetoothFirmware(b: *std.Build) *std.Build.Step {
+    return fetchPinned(b, fromRoot(b, "build/firmware/bluetooth"), bluetooth_firmware, struct {
+        fn url(bb: *std.Build, f: @TypeOf(bluetooth_firmware[0])) []const u8 {
+            return bb.fmt("https://raw.githubusercontent.com/RPi-Distro/bluez-firmware/{s}/debian/firmware/{s}", .{ bluetooth_firmware_commit, f.source });
         }
     }.url);
 }
@@ -1615,6 +1642,12 @@ pub fn build(b: *std.Build) void {
         run_mkinitramfs.addArg(b.fmt("--file=os/firmware/brcm/{s}={s}", .{ f.name, b.pathJoin(&.{ fromRoot(b, "build/firmware/wifi"), f.name }) }));
     }
     run_mkinitramfs.addPrefixedFileArg("--file=os/firmware/brcm/LICENCE.cypress=", b.path("firmware/LICENCE.cypress"));
+    // And their Bluetooth's.
+    run_mkinitramfs.step.dependOn(fetchBluetoothFirmware(b));
+    for (bluetooth_firmware) |f| {
+        run_mkinitramfs.addArg(b.fmt("--file=os/firmware/brcm/{s}={s}", .{ f.name, b.pathJoin(&.{ fromRoot(b, "build/firmware/bluetooth"), f.name }) }));
+    }
+    run_mkinitramfs.addPrefixedFileArg("--file=os/firmware/brcm/LICENCE.synaptics=", b.path("firmware/LICENCE.synaptics"));
     // The shell's own apps, beside it in /shell (they cannot be removed).
     run_mkinitramfs.addPrefixedArtifactArg("--shell=", settings_exe);
     run_mkinitramfs.addPrefixedArtifactArg("--shell=", setup_exe);
