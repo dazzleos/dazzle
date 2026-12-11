@@ -11,7 +11,7 @@
 //! has none), the user's, with no programs that change user (nosuid), no
 //! devices and no access times (to spare the flash).
 //!
-//! It listens on /os/sockets/media (see `sys.media`): ejecting writes what
+//! It is service "media" (see `sys.media`, `sys.ipc`): ejecting writes what
 //! is left to the drive and unmounts it, unless a file on it is open. A
 //! drive pulled out without being ejected is unmounted all the same, as
 //! soon as nothing uses it.
@@ -27,7 +27,6 @@ const print = sys.print;
 const max_mounts = 16;
 /// umount2: unmount once nothing uses it.
 const mnt_detach = 2;
-const max_clients = 4;
 
 /// What a drive with no label is called.
 const unnamed = "USB drive";
@@ -84,16 +83,15 @@ const Manager = struct {
         const uevents: linux.fd_t = @intCast(try sys.check(linux.socket(linux.AF.NETLINK, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC, linux.NETLINK.KOBJECT_UEVENT)));
         var addr: linux.sockaddr.nl = .{ .pid = 0, .groups = 1 };
         _ = try sys.check(linux.bind(uevents, @ptrCast(&addr), @sizeOf(linux.sockaddr.nl)));
-        const listener = try listen(proto.socket_path);
+        // Only the user can connect.
+        var server = try sys.ipc.Server.listen(std.heap.page_allocator, proto.socket_path, proto.service, 0o600);
         m.scan();
 
-        var clients: [max_clients]?linux.fd_t = @splat(null);
         while (true) {
-            var fds: [2 + max_clients]linux.pollfd = undefined;
+            var fds: [1 + 1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
             fds[0] = .{ .fd = uevents, .events = linux.POLL.IN, .revents = 0 };
-            fds[1] = .{ .fd = listener, .events = linux.POLL.IN, .revents = 0 };
-            for (clients, fds[2..]) |c, *f| f.* = .{ .fd = c orelse -1, .events = linux.POLL.IN, .revents = 0 };
-            _ = linux.poll(&fds, fds.len, -1);
+            const n = 1 + server.pollFds(fds[1..]);
+            _ = linux.poll(&fds, n, -1);
             if (fds[0].revents != 0) {
                 var buf: [4096]u8 = undefined;
                 const rc = linux.recvfrom(uevents, &buf, buf.len, 0, null, null);
@@ -102,32 +100,23 @@ const Manager = struct {
                     .remove => m.remove(e.dev),
                 };
             }
-            if (fds[1].revents != 0) {
-                const rc = linux.accept4(listener, null, null, linux.SOCK.CLOEXEC);
-                if (linux.errno(rc) == .SUCCESS) {
-                    const fd: linux.fd_t = @intCast(rc);
-                    for (&clients) |*c| {
-                        if (c.* == null) {
-                            c.* = fd;
-                            break;
-                        }
-                    } else sys.close(fd);
+            server.ready(fds[1..n]);
+            while (server.next()) |call| {
+                if (!std.mem.eql(u8, call.frame.name, "eject")) {
+                    server.fail(call, "unknown_method", call.frame.name);
+                    continue;
                 }
-            }
-            for (&clients, fds[2..]) |*c, f| {
-                const fd = c.* orelse continue;
-                if (f.revents == 0) continue;
-                var buf: [256]u8 = undefined;
-                const n = linux.read(fd, &buf, buf.len);
-                if (linux.errno(n) == .SUCCESS and n > 0) {
-                    const answer: proto.Answer = if (proto.parseEject(buf[0..n])) |name| m.eject(name) else .failed;
-                    var out: [16]u8 = undefined;
-                    const text = std.fmt.bufPrint(&out, "{s}\n", .{@tagName(answer)}) catch unreachable;
-                    _ = linux.write(fd, text.ptr, text.len);
+                var scratch: [64]u8 = undefined;
+                var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+                const args = call.frame.as(proto.Eject, fba.allocator()) catch {
+                    server.fail(call, "bad_arguments", "");
+                    continue;
+                };
+                if (!proto.validFolder(args.folder)) {
+                    server.fail(call, "bad_arguments", "not a folder's name");
+                    continue;
                 }
-                // One request per connection.
-                sys.close(fd);
-                c.* = null;
+                if (m.eject(args.folder).code()) |code| server.fail(call, code, "") else server.reply(call, {});
             }
         }
     }
@@ -291,20 +280,6 @@ const Uevent = struct {
         return null;
     }
 };
-
-/// The listening socket, replacing a stale one; only the user can connect.
-fn listen(path: [:0]const u8) !linux.fd_t {
-    const fd: linux.fd_t = @intCast(try sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0)));
-    errdefer sys.close(fd);
-    _ = linux.unlink(path);
-    var addr: linux.sockaddr.un = .{ .path = @splat(0) };
-    if (path.len >= addr.path.len) return error.NameTooLong;
-    @memcpy(addr.path[0..path.len], path);
-    _ = try sys.check(linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un)));
-    _ = linux.fchmodat(linux.AT.FDCWD, path, 0o600);
-    _ = try sys.check(linux.listen(fd, 4));
-    return fd;
-}
 
 test "USB drives' uevents" {
     const add = Uevent.parse("add@/devices/platform/soc/20980000.usb/usb1/1-1/1-1:1.0/host0/target0:0:0/0:0:0:0/block/sda/sda1\x00ACTION=add\x00SUBSYSTEM=block\x00DEVNAME=sda1\x00DEVTYPE=partition\x00").?;
