@@ -1,5 +1,5 @@
-//! The Bluetooth page: Bluetooth on or off, the devices paired
-//! (connected or not; each can be forgotten), and adding another: those
+//! The Bluetooth page: the devices paired (connected or not; each can be
+//! forgotten), and adding another: those
 //! found while looking, each to pair with, and, as a keyboard pairs, the
 //! number to type on it.
 
@@ -32,21 +32,19 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
         rows.append(a, b.item(locale.text("Status"), locale.text("No Bluetooth adapter"))) catch {};
         return b.page(rows.items);
     }
-    rows.append(a, cx.make(kete.SwitchRow{
-        .value = r.powered,
-        .on_changed = if (self.actions) |acts| .of(act(cx, acts, .{}), Act.power) else null,
-        .label = locale.text("Bluetooth"),
-    })) catch {};
-    if (!r.powered) return b.page(rows.items);
+    // Turned off (by the system: Settings has no switch for it).
+    if (!r.powered) {
+        rows.append(a, b.item(locale.text("Status"), locale.text("Off"))) catch {};
+        return b.page(rows.items);
+    }
 
     if (pairingBanner(self, b, r)) |w| rows.append(a, w) catch {};
 
-    // Those paired.
-    var any_paired = false;
+    // Those paired, in a card (a row saying there are none, if none).
+    rows.append(a, heading(b, locale.text("Devices"))) catch {};
+    var paired: std.ArrayList(kete.Widget) = .empty;
     for (r.slice()) |*d| if (d.paired) {
-        if (!any_paired) rows.append(a, heading(b, locale.text("Devices"))) catch {};
-        any_paired = true;
-        rows.append(a, cx.make(kete.ListItem{
+        paired.append(a, cx.make(kete.ListItem{
             .headline = nameOf(d),
             .supporting_text = if (d.connected) locale.text("Connected") else locale.text("Not connected"),
             .leading_icon = kindIcon(d.kind),
@@ -56,6 +54,15 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
             }),
         })) catch {};
     };
+    if (paired.items.len == 0) paired.append(a, cx.make(kete.ListItem{
+        .headline = locale.text("No devices connected"),
+        .leading_icon = .bluetooth,
+    })) catch {};
+    rows.append(a, cx.make(kete.Card{
+        .variant = .outlined,
+        .padding = .all(4),
+        .child = cx.make(kete.Column{ .fill = false, .cross_axis_alignment = .stretch, .children = paired.items }),
+    })) catch {};
 
     // Adding another: those found, while looking.
     if (r.scanning) {
@@ -85,13 +92,13 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
     return b.page(rows.items);
 }
 
-/// How pairing goes, above the list: under way, the number to type, done
-/// or not.
+/// How pairing goes, above the list: under way, the number to type, or
+/// that it failed (once done, the device is in the list).
 fn pairingBanner(self: *const Settings, b: Builder, r: *const bt.Report) ?kete.Widget {
     const cx = b.cx;
     const t = cx.theme();
     const p = r.pairing;
-    if (p.state == .none) return null;
+    if (p.state == .none or p.state == .done) return null;
     const name = if (r.find(p.address)) |d| nameOf(d) else locale.text("Unnamed device");
     // The passkey, with its leading zeros (or a PIN, as long as it is).
     var digits_buf: [16]u8 = undefined;
@@ -103,10 +110,9 @@ fn pairingBanner(self: *const Settings, b: Builder, r: *const bt.Report) ?kete.W
     }
     const digits = digits_buf[0..n];
     const text = switch (p.state) {
-        .none => unreachable,
+        .none, .done => unreachable,
         .pairing, .connecting => locale.bufPrint(cx.arena.alloc(u8, 160) catch return null, "Pairing with {s}…", .{name}),
         .typing => locale.bufPrint(cx.arena.alloc(u8, 200) catch return null, "Type {s} on the keyboard, then press Enter", .{digits}),
-        .done => locale.bufPrint(cx.arena.alloc(u8, 160) catch return null, "{s} is connected", .{name}),
         .failed => locale.bufPrint(cx.arena.alloc(u8, 160) catch return null, "Could not pair with {s}", .{name}),
     };
     const busy = p.state == .pairing or p.state == .typing or p.state == .connecting;
@@ -151,10 +157,6 @@ fn kindIcon(k: bt.DeviceKind) kete.IconName {
 const Act = struct {
     actions: *Actions,
     address: bt.Address,
-
-    fn power(x: *Act, on: bool) void {
-        x.actions.bluetooth = .{ .power = on };
-    }
 
     fn look(x: *Act) void {
         x.actions.bluetooth = .{ .scan = true };
@@ -241,4 +243,22 @@ test "without an adapter, the Bluetooth page says so" {
     u.root.?.state(Settings.State).page = .bluetooth;
     u.frame(1920, 960, 1, settings);
     try testing.expect(view.findText(u.root.?, "No Bluetooth adapter") != null);
+}
+
+test "with nothing paired, the Bluetooth page says so, and offers to add a device" {
+    const f = try font.Font.init(@embedFile("FiraSans-Regular.ttf"));
+    const u = try kete.ui.WindowUi.create(testing.allocator, testing.io, &f);
+    defer u.destroy();
+    const d = view.sample();
+    const r: bt.Report = .{ .available = true, .powered = true };
+    var actions: Actions = .{};
+    const settings: Settings = .{ .commit = "x", .actions = &actions, .system = &d.sys, .usage = .{}, .network = &d.net, .bluetooth = &r };
+    u.frame(1920, 960, 0, settings);
+    u.root.?.state(Settings.State).page = .bluetooth;
+    u.frame(1920, 960, 1, settings);
+    try testing.expect(view.findText(u.root.?, "Devices") != null);
+    try testing.expect(view.findText(u.root.?, "No devices connected") != null);
+    try testing.expect(view.findType(u.root.?, kete.SwitchRow) == null);
+    view.click(u, view.findText(u.root.?, "Add device").?);
+    try testing.expect(actions.bluetooth.? == .scan);
 }
