@@ -635,6 +635,20 @@ fn gitCommitTime(b: *std.Build) u64 {
     return std.fmt.parseInt(u64, std.mem.trim(u8, out, " \n"), 10) catch 0;
 }
 
+/// The speech service, dazzle-speech (src/speech), with Reo's library.
+fn addSpeechService(b: *std.Build, reo: *std.Build.Dependency, target: std.Build.ResolvedTarget, sys: *std.Build.Module) *std.Build.Step.Compile {
+    return b.addExecutable(.{ .name = "dazzle-speech", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/speech/main.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .strip = true,
+        .imports = &.{
+            .{ .name = "sys", .module = sys },
+            .{ .name = "reo", .module = reo.module("reo") },
+        },
+    }) });
+}
+
 /// A program's root module. The Pi builds (`pi_build`) are stripped (unless
 /// built for debugging); host tests keep their symbols.
 fn addProgramModule(b: *std.Build, path: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize, m: Modules, shaders: []const ShaderBlob, pi_build: bool) *std.Build.Module {
@@ -1589,16 +1603,7 @@ pub fn build(b: *std.Build) void {
     // of its own; see src/sys/speech.zig), with its dictionaries (English's
     // is built in).
     if (b.lazyDependency("reo", .{ .target = target, .optimize = .ReleaseFast })) |reo| {
-        const service = b.addExecutable(.{ .name = "dazzle-speech", .root_module = b.createModule(.{
-            .root_source_file = b.path("src/speech/main.zig"),
-            .target = target,
-            .optimize = .ReleaseFast,
-            .strip = true,
-            .imports = &.{
-                .{ .name = "sys", .module = pi.sys },
-                .{ .name = "reo", .module = reo.module("reo") },
-            },
-        }) });
+        const service = addSpeechService(b, reo, target, pi.sys);
         run_mkinitramfs.addPrefixedArtifactArg("--program=os/speech/dazzle-speech=", service);
         // (Russian's and Mandarin's, big, come with their language packs.)
         for ([_][]const u8{ "mi", "es", "fr", "de", "pt", "ar", "ja", "hi", "mr", "bn", "te", "ta", "ur", "pa", "gu", "ko", "uk", "tr", "vi", "id", "it", "fa", "sw", "pl", "ms", "nl", "ro", "ne", "kn", "ml", "or" }) |name|
@@ -1762,6 +1767,12 @@ pub fn build(b: *std.Build) void {
     const serve_step = b.step("serve", "Serve zig-out/os and zig-out/apps over HTTPS for testing (arguments after -- go to dazzle-serve)");
     serve_step.dependOn(&run_serve.step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = serve_exe.root_module })).step);
+
+    // The speech service, to run on the build machine (for trying apps
+    // that speak on Linux: dazzle-speech <socket>).
+    const speech_step = b.step("speech", "Build the speech service for the build machine (zig-out/bin/dazzle-speech)");
+    if (b.lazyDependency("reo", .{ .target = b.graph.host, .optimize = .ReleaseFast })) |reo|
+        speech_step.dependOn(&b.addInstallArtifact(addSpeechService(b, reo, b.graph.host, host.sys), .{}).step);
 
     const shaders_step = b.step("shaders", "Compile the shader programs (zig-out/shaders)");
     for (shaders) |s| shaders_step.dependOn(&b.addInstallFile(s.program, b.fmt("shaders/{s}.shader", .{s.name})).step);

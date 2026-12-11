@@ -1,4 +1,6 @@
-//! dazzle-speech: the speech service (see src/sys/speech.zig), with Reo.
+//! dazzle-speech [<socket>]: the speech service (see src/sys/speech.zig),
+//! with Reo. It listens at `sys.speech.socket_path` unless given another
+//! socket (to try apps that speak on Linux: `zig build speech`).
 //! Each client has a voice of its own. Languages other than English need
 //! their dictionary, <name>_dict, in one of `sys.speech.dictionaries_dirs`;
 //! one put there later (a language pack installed) is found when its
@@ -16,7 +18,10 @@ const print = sys.print;
 const chunk_samples = 1024;
 
 pub fn main(init: std.process.Init) u8 {
-    var s: Service = .{ .gpa = init.gpa, .server = ipc.Server.listen(init.gpa, speech.socket_path, speech.service, 0o600) catch |err| {
+    var args = init.minimal.args.iterate();
+    _ = args.next();
+    const path = args.next() orelse speech.socket_path;
+    var s: Service = .{ .gpa = init.gpa, .server = ipc.Server.listen(init.gpa, path, speech.service, 0o600) catch |err| {
         print(sys.log_error ++ "dazzle-speech: cannot listen ({s})\n", .{@errorName(err)});
         return 1;
     } };
