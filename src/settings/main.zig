@@ -186,6 +186,7 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
     // again each second while that page is shown (the shell turns, or
     // another display is used).
     var screen = sys.shell.screen();
+    if (screen) |sc| print("dazzle-settings: the shell says the screen is {d}x{d}, on {s}\n", .{ sc.width, sc.height, @tagName(sc.port) }) else print("dazzle-settings: the shell did not say what the screen is\n", .{});
     // The log of the slot that last did not start properly, and which
     // failure it is of.
     var failed_log: ?failed_start.Summary = null;
