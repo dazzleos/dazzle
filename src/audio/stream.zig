@@ -4,36 +4,42 @@
 //! settings (the output, the volume, muting) and makes each stream the
 //! card's rate.
 //!
-//! An app connects to /os/sockets/sound and sends a line,
-//!
-//!     play <rate>
-//!
-//! then its sound: stereo frames, 16 bit little endian, at that rate.
-//! Nothing is answered. It is heard soon after (the card's buffer is a
-//! few hundredths of a second); an app ahead of it waits, its socket
-//! full, so what it sends is never far ahead of what is heard. Hanging up
-//! ends the stream (what was sent is played out).
+//! An app calls the manager's "play" (service "sound", at
+//! /os/sockets/sound, over sys.ipc) with its rate (`Play`). The answer
+//! (`Playing`) is a socket of the stream's own, which takes its sound:
+//! stereo frames, 16 bit little endian, at that rate. It is heard soon
+//! after (the card's buffer is a few hundredths of a second); an app
+//! ahead of it waits, the socket full, so what it sends is never far
+//! ahead of what is heard. Closing the socket ends the stream (what was
+//! sent is played out).
 
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys");
 
 pub const socket_path = "/os/sockets/sound";
+pub const service = "sound";
 
-/// The longest a "play" line is.
-pub const max_line = 32;
+/// "play"'s arguments.
+pub const Play = struct {
+    /// Frames a second.
+    rate: u32,
 
-/// What an app's socket holds, at most, waiting for the manager (with its
-/// own buffer, how far ahead of what is heard an app can be).
-const send_buffer = 4096;
+    pub fn valid(p: Play) bool {
+        return p.rate >= 4000 and p.rate <= 192_000;
+    }
+};
 
-/// The rate in a "play" line, or null if it is not one.
-pub fn parsePlay(line: []const u8) ?u32 {
-    const rest = std.mem.trimEnd(u8, line, "\r\n");
-    if (!std.mem.startsWith(u8, rest, "play ")) return null;
-    const rate = std.fmt.parseInt(u32, rest["play ".len..], 10) catch return null;
-    return if (rate >= 4000 and rate <= 192_000) rate else null;
-}
+/// "play"'s answer: the stream's socket.
+pub const Playing = struct { socket: sys.ipc.Fd };
+
+/// What a stream's socket holds, at most, waiting for the manager (with
+/// its own buffer, how far ahead of what is heard an app can be): the
+/// manager sets it.
+pub const send_buffer = 4096;
+
+/// How long an app waits for "play" to be answered.
+const timeout_ms = 2000;
 
 /// A stream of sound to the manager.
 pub const Stream = struct {
@@ -51,26 +57,17 @@ pub const Stream = struct {
     }
 
     pub fn openAt(path: []const u8, rate: u32) ?Stream {
-        const fd: linux.fd_t = @intCast(sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0)) catch return null);
-        var addr: linux.sockaddr.un = .{ .path = @splat(0) };
-        if (path.len >= addr.path.len) {
-            sys.close(fd);
-            return null;
-        }
-        @memcpy(addr.path[0..path.len], path);
-        const size: i32 = send_buffer;
-        _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.SNDBUF, std.mem.asBytes(&size), @sizeOf(i32));
-        _ = sys.check(linux.connect(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un))) catch {
-            sys.close(fd);
-            return null;
+        var c = sys.ipc.Client.connect(std.heap.page_allocator, path, service) catch return null;
+        defer c.deinit();
+        var scratch: [256]u8 = undefined;
+        var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+        const result = c.callWait(Playing, "play", Play{ .rate = rate }, fba.allocator(), timeout_ms) catch return null;
+        const playing = switch (result) {
+            .ok => |p| p,
+            .err => return null,
         };
-        var line: [max_line]u8 = undefined;
-        const text = std.fmt.bufPrint(&line, "play {d}\n", .{rate}) catch unreachable;
-        _ = sys.check(linux.sendto(fd, text.ptr, text.len, linux.MSG.NOSIGNAL, null, 0)) catch {
-            sys.close(fd);
-            return null;
-        };
-        return .{ .fd = fd, .rate = rate };
+        if (playing.socket.fd < 0) return null;
+        return .{ .fd = playing.socket.fd, .rate = rate };
     }
 
     pub fn close(s: *Stream) void {
@@ -127,10 +124,54 @@ pub const Stream = struct {
     }
 };
 
-test "play lines" {
-    try std.testing.expectEqual(@as(?u32, 22050), parsePlay("play 22050\n"));
-    try std.testing.expect(parsePlay("play 10\n") == null);
-    try std.testing.expect(parsePlay("record 48000\n") == null);
+test "rates played" {
+    try std.testing.expect((Play{ .rate = 22050 }).valid());
+    try std.testing.expect(!(Play{ .rate = 10 }).valid());
+    try std.testing.expect(!(Play{ .rate = 1_000_000 }).valid());
+}
+
+test "a stream asked for, and the socket it is answered with" {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/dazzle-sound-test-{d}", .{linux.getpid()}, 0);
+    var server = try sys.ipc.Server.listen(std.testing.allocator, path, service, 0o600);
+    defer {
+        server.deinit();
+        _ = linux.unlink(path);
+    }
+    const Opener = struct {
+        fn run(at: []const u8, out: *?Stream) void {
+            out.* = Stream.openAt(at, 22050);
+        }
+    };
+    var opened: ?Stream = null;
+    const thread = try std.Thread.spawn(.{}, Opener.run, .{ path, &opened });
+    var kept: ?linux.fd_t = null;
+    while (kept == null) {
+        var fds: [1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
+        const n = server.pollFds(&fds);
+        try std.testing.expect(linux.poll(&fds, n, 2000) > 0);
+        server.ready(fds[0..n]);
+        while (server.next()) |call| {
+            var scratch: [64]u8 = undefined;
+            var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+            const play = try call.frame.as(Play, fba.allocator());
+            try std.testing.expectEqualStrings("play", call.frame.name);
+            try std.testing.expectEqual(@as(u32, 22050), play.rate);
+            var pair: [2]linux.fd_t = undefined;
+            _ = try sys.check(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &pair));
+            server.reply(call, Playing{ .socket = .{ .fd = pair[1] } });
+            sys.close(pair[1]);
+            kept = pair[0];
+        }
+    }
+    defer sys.close(kept.?);
+    thread.join();
+    var s = opened orelse return error.NotOpened;
+    defer s.close();
+    try std.testing.expectEqual(@as(usize, 1), s.write(&.{.{ 3, 4 }}));
+    var buf: [4]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 4), linux.read(kept.?, &buf, buf.len));
+    try std.testing.expectEqualSlices(u8, &.{ 3, 0, 4, 0 }, &buf);
 }
 
 test "frames reach the other end, little endian" {

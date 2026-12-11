@@ -1,5 +1,6 @@
 //! The sound manager (see the audio module's stream.zig): the one program
-//! that opens the sound card. Apps each send it a stream; it mixes them
+//! that opens the sound card. Apps each ask it for a stream (a socket
+//! pair: it keeps one end, and answers with the other); it mixes them
 //! (each made the card's rate), at the volume the sound settings say, on
 //! the output they choose, a period at a time as the card takes it. It
 //! runs as the Dazzle user, keeping only the right to run in real time,
@@ -19,7 +20,9 @@ const alsa = audio.alsa;
 const mixer = audio.mixer;
 const print = sys.print;
 
-const max_clients = 16;
+const stream = audio.stream;
+
+const max_streams = 16;
 /// The card's buffer: periods of `period_ms`, `periods` of them.
 const timing: alsa.PcmOutput.Timing = .{ .period_ms = 10, .periods = 3 };
 /// The rate asked of the card.
@@ -53,13 +56,10 @@ pub fn start() ?linux.pid_t {
     linux.exit(1);
 }
 
-const Client = struct {
+/// A stream: the manager's end of its socket, and what has come.
+const Stream = struct {
     fd: linux.fd_t,
-    /// Its "play" line, until it has come.
-    line: [audio.stream.max_line]u8 = undefined,
-    line_len: usize = 0,
-    playing: bool = false,
-    source: mixer.Source = .{ .rate = card_rate },
+    source: mixer.Source,
     /// The bytes of a frame read in part.
     partial: [4]u8 = undefined,
     partial_len: usize = 0,
@@ -70,8 +70,8 @@ const Client = struct {
 };
 
 const Manager = struct {
-    listener: linux.fd_t = -1,
-    clients: [max_clients]?*Client = @splat(null),
+    server: sys.ipc.Server = undefined,
+    streams: [max_streams]?*Stream = @splat(null),
     out: ?alsa.PcmOutput = null,
     settings: audio.Settings = .{},
     settings_at: u64 = 0,
@@ -89,19 +89,21 @@ const Manager = struct {
     pending_len: usize = 0,
 
     fn run(m: *Manager) !void {
-        m.listener = try listen(audio.stream.socket_path);
+        m.server = try sys.ipc.Server.listen(std.heap.page_allocator, stream.socket_path, stream.service, 0o600);
         m.settings = audio.loadSettings();
         m.settings_at = sys.nowNs();
+        const ipc_fds = 1 + sys.ipc.Server.max_clients;
         while (true) {
-            var fds: [2 + max_clients]linux.pollfd = undefined;
-            fds[0] = .{ .fd = m.listener, .events = linux.POLL.IN, .revents = 0 };
-            fds[1] = .{ .fd = if (m.out) |o| o.fd else -1, .events = linux.POLL.OUT, .revents = 0 };
-            for (m.clients, fds[2..]) |client, *f| {
+            var fds: [ipc_fds + 1 + max_streams]linux.pollfd = undefined;
+            _ = m.server.pollFds(fds[0..ipc_fds]);
+            const card = &fds[ipc_fds];
+            card.* = .{ .fd = if (m.out) |o| o.fd else -1, .events = linux.POLL.OUT, .revents = 0 };
+            for (m.streams, fds[ipc_fds + 1 ..]) |slot, *f| {
                 f.* = .{ .fd = -1, .events = linux.POLL.IN, .revents = 0 };
-                const c = client orelse continue;
+                const c = slot orelse continue;
                 // Read while there is room for what it sends: otherwise it
                 // waits, its socket full.
-                if (!c.gone and (!c.playing or c.source.room() > 0)) f.fd = c.fd;
+                if (!c.gone and c.source.room() > 0) f.fd = c.fd;
             }
             const now = sys.nowNs();
             var timeout: i32 = @intCast(settings_ns / std.time.ns_per_ms);
@@ -109,10 +111,11 @@ const Manager = struct {
             if (m.quiet_since) |t| timeout = @min(timeout, @as(i32, @intCast((t + idle_ns -| now) / std.time.ns_per_ms + 1)));
             _ = linux.poll(&fds, fds.len, timeout);
 
-            if (fds[0].revents != 0) m.accept();
-            for (&m.clients, fds[2..]) |*slot, f| {
+            m.server.ready(fds[0..ipc_fds]);
+            while (m.server.next()) |call| m.called(call);
+            for (&m.streams, fds[ipc_fds + 1 ..]) |*slot, f| {
                 const c = slot.* orelse continue;
-                if (f.revents != 0) m.read(c);
+                if (f.revents != 0) read(c);
             }
             m.followSettings();
             if (m.out == null and m.anyPlaying()) {
@@ -122,55 +125,50 @@ const Manager = struct {
             }
             // The card gone (a USB one pulled out): opened again when it
             // is next wanted.
-            if (fds[1].revents & (linux.POLL.ERR | linux.POLL.HUP | linux.POLL.NVAL) != 0) {
+            if (card.revents & (linux.POLL.ERR | linux.POLL.HUP | linux.POLL.NVAL) != 0) {
                 print(sys.log_warning ++ "dazzle: sound: the card went\n", .{});
                 m.closeCard();
-            } else if (m.out != null and fds[1].revents != 0) m.fill();
+            } else if (m.out != null and card.revents != 0) m.fill();
             m.dropGone();
             m.letGo();
         }
     }
 
     fn anyPlaying(m: *const Manager) bool {
-        for (m.clients) |client| if (client) |c| if (c.playing) return true;
+        for (m.streams) |slot| if (slot != null) return true;
         return false;
     }
 
-    fn accept(m: *Manager) void {
-        const rc = linux.accept4(m.listener, null, null, linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK);
-        if (linux.errno(rc) != .SUCCESS) return;
-        const fd: linux.fd_t = @intCast(rc);
-        for (&m.clients) |*slot| if (slot.* == null) {
-            const c = std.heap.page_allocator.create(Client) catch break;
-            c.* = .{ .fd = fd };
-            slot.* = c;
-            return;
+    /// A call made: "play", answered with a new stream's socket.
+    fn called(m: *Manager, call: sys.ipc.Server.Call) void {
+        if (!std.mem.eql(u8, call.frame.name, "play")) return m.server.fail(call, "unknown_method", "only play");
+        var scratch: [64]u8 = undefined;
+        var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+        const play = call.frame.as(stream.Play, fba.allocator()) catch return m.server.fail(call, "bad_arguments", "a rate");
+        if (!play.valid()) return m.server.fail(call, "bad_arguments", "a rate from 4000 to 192000");
+        const slot = for (&m.streams) |*slot| {
+            if (slot.* == null) break slot;
+        } else return m.server.fail(call, "busy", "too many streams");
+        var pair: [2]linux.fd_t = undefined;
+        if (linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0, &pair)) != .SUCCESS)
+            return m.server.fail(call, "failed", "no socket");
+        defer sys.close(pair[1]);
+        const size: i32 = stream.send_buffer;
+        _ = linux.setsockopt(pair[1], linux.SOL.SOCKET, linux.SO.SNDBUF, std.mem.asBytes(&size), @sizeOf(i32));
+        // Its end only sends.
+        _ = linux.shutdown(pair[1], linux.SHUT.RD);
+        const c = std.heap.page_allocator.create(Stream) catch {
+            sys.close(pair[0]);
+            return m.server.fail(call, "failed", "out of memory");
         };
-        sys.close(fd);
+        c.* = .{ .fd = pair[0], .source = .{ .rate = play.rate } };
+        slot.* = c;
+        m.quiet_since = null;
+        m.server.reply(call, stream.Playing{ .socket = .{ .fd = pair[1] } });
     }
 
     /// Takes what `c` has sent.
-    fn read(m: *Manager, c: *Client) void {
-        if (!c.playing) {
-            const rc = linux.read(c.fd, c.line[c.line_len..].ptr, 1);
-            if (linux.errno(rc) != .SUCCESS or rc == 0) {
-                c.gone = true;
-                return;
-            }
-            c.line_len += 1;
-            if (c.line[c.line_len - 1] != '\n') {
-                if (c.line_len == c.line.len) c.gone = true;
-                return;
-            }
-            const rate = audio.stream.parsePlay(c.line[0..c.line_len]) orelse {
-                c.gone = true;
-                return;
-            };
-            c.source = .{ .rate = rate };
-            c.playing = true;
-            m.quiet_since = null;
-            return;
-        }
+    fn read(c: *Stream) void {
         if (c.gone or c.source.room() == 0) return;
         var bytes: [mixer.ring_frames * 4]u8 = undefined;
         @memcpy(bytes[0..c.partial_len], c.partial[0..c.partial_len]);
@@ -203,9 +201,9 @@ const Manager = struct {
 
     /// The streams that have ended, and been played, let go.
     fn dropGone(m: *Manager) void {
-        for (&m.clients) |*slot| {
+        for (&m.streams) |*slot| {
             const c = slot.* orelse continue;
-            if (!c.gone or (c.playing and c.source.len > 0 and m.out != null)) continue;
+            if (!c.gone or (c.source.len > 0 and m.out != null)) continue;
             sys.close(c.fd);
             std.heap.page_allocator.destroy(c);
             slot.* = null;
@@ -286,12 +284,11 @@ const Manager = struct {
     fn mix(m: *Manager, frames: usize, rate: u32) void {
         var sum: [2048][2]i32 = undefined;
         @memset(sum[0..frames], .{ 0, 0 });
-        for (m.clients) |client| {
-            const c = client orelse continue;
-            if (!c.playing) continue;
+        for (m.streams) |slot| {
+            const c = slot orelse continue;
             // What it has sent since, taken first: the card may take
             // periods one after another, faster than poll says it has more.
-            m.read(c);
+            read(c);
             const got = c.source.mixInto(sum[0..frames], rate);
             if (got == frames) {
                 c.flowing = true;
@@ -306,14 +303,3 @@ const Manager = struct {
         m.pending_len = frames;
     }
 };
-
-/// A socket listening at `path` (replacing what was there).
-fn listen(path: [:0]const u8) !linux.fd_t {
-    var addr: linux.sockaddr.un = .{ .path = @splat(0) };
-    @memcpy(addr.path[0..path.len], path);
-    _ = linux.unlink(path);
-    const fd: linux.fd_t = @intCast(try sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0)));
-    _ = try sys.check(linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un)));
-    _ = try sys.check(linux.listen(fd, 8));
-    return fd;
-}
