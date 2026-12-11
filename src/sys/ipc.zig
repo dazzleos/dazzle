@@ -390,7 +390,7 @@ pub const Peer = struct {
         return p.program_buf[0..p.program_len];
     }
 
-    fn of(fd: linux.fd_t) Peer {
+    pub fn of(fd: linux.fd_t) Peer {
         var p: Peer = .{};
         // struct ucred.
         const Ucred = extern struct { pid: i32, uid: u32, gid: u32 };

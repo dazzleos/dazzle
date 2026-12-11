@@ -55,7 +55,6 @@ const proto = sys.system;
 const parental = sys.parental;
 const print = sys.print;
 
-const max_clients = 8;
 /// Work on a thread of its own (formatting, or copying the OS slot), so
 /// the manager answers meanwhile.
 const Work = struct {
@@ -156,11 +155,10 @@ const Manager = struct {
     }
 
     fn run(m: *Manager) !void {
-        const path = proto.socket_path;
-        const listener = try listen(path);
+        var server: sys.ipc.Server = try .listen(std.heap.page_allocator, proto.socket_path, proto.service, 0o600);
         defer {
-            sys.close(listener);
-            _ = linux.unlink(path);
+            server.deinit();
+            _ = linux.unlink(proto.socket_path);
         }
         m.readSlots();
         var cmdline: [1024]u8 = undefined;
@@ -180,10 +178,11 @@ const Manager = struct {
         // On the first start, prepare the card's free space in the background
         // at once without waiting for the setup app to ask.
         if (!m.finished and m.report.storage == .unprepared) m.prepare();
-        const Conn = struct { fd: linux.fd_t, who: proto.Client, subscribed: bool = false, needs_initial: bool = false };
-        var clients: [max_clients]?Conn = @splat(null);
-        var last_sent: [1024]u8 = undefined;
-        var last_sent_len: usize = 0;
+        // The report last published, encoded (to see when it changes),
+        // and the subscriber each slot last told (a new one is told it).
+        var last: std.ArrayList(u8) = .empty;
+        defer last.deinit(std.heap.page_allocator);
+        var told: [sys.ipc.Server.max_clients]?u32 = @splat(null);
         while (true) {
             m.tickParental();
             // While formatting or copying, see how it goes now and then.
@@ -197,80 +196,54 @@ const Manager = struct {
                 m.report.update_failure = how;
                 m.readSlots();
             };
+            m.publish(&server, &last, &told);
 
-            {
-                var out: [2048]u8 = undefined;
-                const text = m.report.write(&out);
-                const changed = !std.mem.eql(u8, text, last_sent[0..last_sent_len]);
-                if (changed) {
-                    @memcpy(last_sent[0..text.len], text);
-                    last_sent_len = text.len;
-                }
-                for (&clients) |*c| {
-                    const conn = &(c.* orelse continue);
-                    if (!conn.subscribed) continue;
-                    if (changed or conn.needs_initial) {
-                        conn.needs_initial = false;
-                        const w = linux.write(conn.fd, text.ptr, text.len);
-                        if (linux.errno(w) != .SUCCESS) {
-                            sys.close(conn.fd);
-                            c.* = null;
-                        }
-                    }
-                }
-            }
-
-            var fds: [1 + max_clients]linux.pollfd = undefined;
-            fds[0] = .{ .fd = listener, .events = linux.POLL.IN, .revents = 0 };
-            for (clients, fds[1..]) |c, *f| f.* = .{ .fd = if (c) |conn| conn.fd else -1, .events = linux.POLL.IN, .revents = 0 };
-            _ = linux.poll(&fds, fds.len, if (busy) 100 else 1000);
-            if (fds[0].revents != 0) {
-                const rc = linux.accept4(listener, null, null, linux.SOCK.CLOEXEC);
-                if (linux.errno(rc) == .SUCCESS) {
-                    const fd: linux.fd_t = @intCast(rc);
-                    if (client(fd)) |who| for (&clients) |*c| {
-                        if (c.* == null) {
-                            c.* = .{ .fd = fd, .who = who };
-                            break;
-                        }
-                    } else sys.close(fd) else {
-                        _ = linux.write(fd, "denied\n", 7);
-                        sys.close(fd);
-                    }
-                }
-            }
-            for (&clients, fds[1..]) |*c, f| {
-                const conn = &(c.* orelse continue);
-                if (f.revents == 0) continue;
-                var buf: [320]u8 = undefined;
-                const n = linux.read(conn.fd, &buf, buf.len);
-                if (linux.errno(n) == .SUCCESS and n > 0) if (proto.Request.parse(buf[0..n])) |req| {
-                    if (req.allowedFor(conn.who)) {
-                        if (req == .subscribe) {
-                            conn.subscribed = true;
-                            conn.needs_initial = true;
-                            continue;
-                        }
-                        m.handle(req);
-                        var out: [2048]u8 = undefined;
-                        const text = m.report.write(&out);
-                        _ = linux.write(conn.fd, text.ptr, text.len);
-                        // Said only to the one who gave it.
-                        m.report.password = null;
-                    } else _ = linux.write(conn.fd, "denied\n", 7);
-                };
-                // One request per connection (unless subscribed).
-                sys.close(conn.fd);
-                c.* = null;
-            }
+            var fds: [1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
+            const n = server.pollFds(&fds);
+            _ = linux.poll(&fds, n, if (busy) 100 else 1000);
+            server.ready(fds[0..n]);
+            while (server.next()) |call| m.called(&server, call);
             if (m.restart) restart();
             if (m.power_off) powerOff();
         }
     }
 
+    /// Sends subscribers the report if it changed, and new ones it as it is.
+    fn publish(m: *Manager, server: *sys.ipc.Server, last: *std.ArrayList(u8), told: []?u32) void {
+        var now: std.ArrayList(u8) = .empty;
+        defer now.deinit(std.heap.page_allocator);
+        sys.ipc.encode(&now, std.heap.page_allocator, m.report) catch return;
+        if (!std.mem.eql(u8, now.items, last.items)) {
+            last.clearRetainingCapacity();
+            last.appendSlice(std.heap.page_allocator, now.items) catch {};
+            server.publish("status", m.report);
+            for (told, 0..) |*t, i| t.* = if (server.subscribed(i, "status")) server.serial(i) else null;
+            return;
+        }
+        for (told, 0..) |*t, i| {
+            if (!server.subscribed(i, "status") or t.* == server.serial(i)) continue;
+            server.eventTo(i, "status", m.report);
+            t.* = server.serial(i);
+        }
+    }
+
+    /// A request: checked, done if the client may ask it, and answered
+    /// with the report after it.
+    fn called(m: *Manager, server: *sys.ipc.Server, call: sys.ipc.Server.Call) void {
+        const who = client(call.peer) orelse return server.fail(call, "denied", "");
+        var scratch: [64]u8 = undefined;
+        var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+        const req = request(call.frame, fba.allocator()) orelse return server.fail(call, "bad_arguments", call.frame.name);
+        if (!req.allowedFor(who)) return server.fail(call, "denied", "");
+        m.handle(req);
+        server.reply(call, m.report);
+        // Said only to the one who gave it.
+        m.report.password = null;
+    }
+
     fn handle(m: *Manager, req: proto.Request) void {
         switch (req) {
-            .status, .subscribe => {},
+            .status => {},
             .prepare => switch (m.report.storage) {
                 .unprepared, .failed => m.prepare(),
                 else => {},
@@ -774,34 +747,22 @@ fn powerOff() noreturn {
 
 /// Which app the process at the other end of `fd` runs, if it is one the
 /// manager serves.
-fn client(fd: linux.fd_t) ?proto.Client {
-    const Ucred = extern struct { pid: i32, uid: u32, gid: u32 };
-    var cred: Ucred = undefined;
-    var len: linux.socklen_t = @sizeOf(Ucred);
-    if (linux.errno(linux.getsockopt(fd, linux.SOL.SOCKET, linux.SO.PEERCRED, @ptrCast(&cred), &len)) != .SUCCESS) return null;
-    var path_buf: [32]u8 = undefined;
-    const path = std.mem.printSentinel(&path_buf, "/proc/{d}/exe", .{cred.pid}, 0) catch return null;
-    var exe: [256]u8 = undefined;
-    const n = sys.check(linux.readlink(path.ptr, &exe, exe.len)) catch return null;
-    if (std.mem.eql(u8, exe[0..n], proto.setup_program)) return .setup;
-    if (std.mem.eql(u8, exe[0..n], proto.settings_program)) return .settings;
-    if (std.mem.eql(u8, exe[0..n], proto.shell_program)) return .shell;
-    print("dazzle: system: refused {s} (pid {d})\n", .{ exe[0..n], cred.pid });
+fn client(peer: *const sys.ipc.Peer) ?proto.Client {
+    const exe = peer.program();
+    if (std.mem.eql(u8, exe, proto.setup_program)) return .setup;
+    if (std.mem.eql(u8, exe, proto.settings_program)) return .settings;
+    if (std.mem.eql(u8, exe, proto.shell_program)) return .shell;
+    print("dazzle: system: refused {s} (pid {d})\n", .{ exe, peer.pid });
     return null;
 }
 
-/// The listening socket, replacing a stale one; only the user can connect.
-fn listen(path: [:0]const u8) !linux.fd_t {
-    const fd: linux.fd_t = @intCast(try sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0)));
-    errdefer sys.close(fd);
-    _ = linux.unlink(path);
-    var addr: linux.sockaddr.un = .{ .path = @splat(0) };
-    if (path.len >= addr.path.len) return error.NameTooLong;
-    @memcpy(addr.path[0..path.len], path);
-    _ = try sys.check(linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un)));
-    _ = linux.fchmodat(linux.AT.FDCWD, path, 0o600);
-    _ = try sys.check(linux.listen(fd, 4));
-    return fd;
+/// The request a call makes, if it is one (and a right one).
+fn request(frame: sys.ipc.Frame, arena: std.mem.Allocator) ?proto.Request {
+    const tag = std.meta.stringToEnum(std.meta.Tag(proto.Request), frame.name) orelse return null;
+    const req = switch (tag) {
+        inline else => |t| @unionInit(proto.Request, @tagName(t), frame.as(@FieldType(proto.Request, @tagName(t)), arena) catch return null),
+    };
+    return if (req.valid()) req else null;
 }
 
 test "a process running another program is refused" {
@@ -809,5 +770,22 @@ test "a process running another program is refused" {
     try std.testing.expectEqual(@as(usize, 0), linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &pair));
     defer sys.close(pair[0]);
     defer sys.close(pair[1]);
-    try std.testing.expect(client(pair[0]) == null);
+    try std.testing.expect(client(&sys.ipc.Peer.of(pair[0])) == null);
+}
+
+test "calls are requests, if they are right ones" {
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(std.testing.allocator);
+    const h = proto.Hostname.parse("my-pi").?;
+    try sys.ipc.encode(&bytes, std.testing.allocator, h);
+    var scratch: [64]u8 = undefined;
+    var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+    const frame: sys.ipc.Frame = .{ .kind = .call, .id = 1, .name = "finish", .payload = bytes.items };
+    try std.testing.expectEqualStrings("my-pi", request(frame, fba.allocator()).?.finish.slice());
+    try std.testing.expect(request(.{ .kind = .call, .id = 1, .name = "status", .payload = "" }, fba.allocator()).? == .status);
+    try std.testing.expect(request(.{ .kind = .call, .id = 1, .name = "reboot", .payload = "" }, fba.allocator()) == null);
+    // Not a hostname; and too short to be one.
+    bytes.items[0] = 'M';
+    try std.testing.expect(request(frame, fba.allocator()) == null);
+    try std.testing.expect(request(.{ .kind = .call, .id = 1, .name = "finish", .payload = "my" }, fba.allocator()) == null);
 }

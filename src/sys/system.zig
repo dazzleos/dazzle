@@ -5,68 +5,50 @@
 //! socket, /os/sockets/system, and answers only the setup and settings
 //! apps, checked by the program the connecting process runs.
 //!
-//! A client connects, sends a request and reads the report until the
-//! manager closes the connection. The requests are:
+//! The protocol is `sys.ipc`'s, service "system". Each request
+//! (`Request`) is a call named after it, its payload the arguments, and
+//! answered with the `Report` after it; a client may subscribe to
+//! "status", the `Report` each time it changes:
 //!
 //!     status
 //!     prepare                  give the card's free space a filesystem (setup)
-//!     hostname <hostname>      name the computer (setup)
-//!     finish <hostname>        name the computer, and finish setting up (setup)
-//!     update <sha256> <signature>
-//!                              install the system in update_archive, whose
+//!     hostname(Hostname)       name the computer (setup)
+//!     finish(Hostname)         name the computer, and finish setting up (setup)
+//!     update(Update)           install the system in update_archive, whose
 //!                              SHA-256 and Ed25519 signature these are,
 //!                              into the slot not in use, and start that
-//!                              slot next time (settings)
-//!     restart                  restart the computer (settings)
+//!                              slot next time (settings, and the shell)
+//!     restart                  restart the computer (settings, the shell)
 //!     setup_again              have setup run at the next start (it
 //!                              is marked unfinished: the card's files
 //!                              are kept), and restart (the shell, for
 //!                              remote control: for trying setup)
-//!     boot <a|b>               start that OS slot next time (settings):
+//!     boot('a' or 'b')         start that OS slot next time (settings):
 //!                              the other slot is tried, as an update is,
 //!                              so if it does not start the running one
 //!                              comes back; the running one undoes that
 //!     power_off                turn the computer off (the shell's quick
 //!                              settings, and settings)
-//!     locale <language> <keyboard> [<time zone>]
-//!                              the language, keyboard and time zone
-//!                              (setup and settings; UTC if none is
-//!                              given): kept in /data/system/locale (once
-//!                              there is a /data)
-//!     video_memory <MiB>       how much memory the GPU may have, from the
+//!     locale(locale.Settings)  the language, keyboard and time zone
+//!                              (setup and settings): kept in
+//!                              /data/system/locale (once there is a /data)
+//!     video_memory(MiB)        how much memory the GPU may have, from the
 //!                              next start (settings): see `video_memory`
-//!     orientation <port> <landscape|portrait|landscape_flipped|portrait_flipped>
-//!                              the display's on that port (hdmi0, hdmi1,
-//!                              dsi; settings): the shell turns to it at
-//!                              once, and the boot screen from the next
-//!                              start; see `Orientation`
-//!     parental_on <password> <limits>
+//!     orientation(port, orientation)
+//!                              the display's on that port (settings): the
+//!                              shell turns to it at once, and the boot
+//!                              screen from the next start
+//!     log_server(on)           serve the log over HTTP, or not (settings)
+//!     parental_on(password, limits)
 //!                              turn parental controls on (settings), the
-//!                              password (in hex) to unlock from now on;
-//!                              the limits as `parental.Limits` says them
-//!     parental_off <password>  turn them off, unlocking (settings, and the
+//!                              password to unlock from now on
+//!     parental_off(password)   turn them off, unlocking (settings, and the
 //!                              shell's lock screen)
-//!     parental_bonus <password> <minutes>
+//!     parental_bonus(password, minutes)
 //!                              more time today (settings)
 //!
-//! and the report:
-//!
-//!     storage preparing 42
-//!     hostname awesome-elephant
-//!     slot a
-//!     next a
-//!     version a 1791331200 de14aa2
-//!     version b -
-//!     update failed did_not_start
-//!     failed_start b signal 11
-//!     locale en-GB gb Europe/London
-//!     video_memory 128 256
-//!     orientation hdmi0 landscape
-//!     orientation hdmi1 landscape
-//!     orientation dsi portrait
-//!     parental on 120 180 1200 420 block
-//!     parental_status none 1794830400 - 42 120 0 0
-//!     end
+//! A client the manager does not serve, or a request it does not serve
+//! that client, fails "denied"; one that is not right, "bad_arguments".
 //!
 //! "storage" is how the card's free space is: "none" (there is no card),
 //! "unprepared", "preparing" with how far it has got (in percent),
@@ -86,9 +68,7 @@
 //! and when it may be used again (seconds since 1970, by the manager's
 //! clock), the minutes used and allowed today, the bonus minutes, and
 //! the manager's clock less the system's (see `sys.parental`). The answer
-//! to a request with a password has "password ok" or "password wrong". A
-//! client the manager does not serve, or a request it does not serve that
-//! client, gets "denied\n".
+//! to a request with a password says whether it was right (`password`).
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -372,7 +352,6 @@ pub const Request = union(enum) {
     };
 
     status,
-    subscribe,
     prepare,
     hostname: Hostname,
     finish: Hostname,
@@ -393,62 +372,33 @@ pub const Request = union(enum) {
     parental_off: parental.Password,
     parental_bonus: struct { password: parental.Password, minutes: u16 },
 
-    pub fn parse(line: []const u8) ?Request {
-        var f = std.mem.tokenizeAny(u8, line, " \n");
-        const kind = f.next() orelse return null;
-        if (std.mem.eql(u8, kind, "status")) return .status;
-        if (std.mem.eql(u8, kind, "subscribe")) return .subscribe;
-        if (std.mem.eql(u8, kind, "prepare")) return .prepare;
-        if (std.mem.eql(u8, kind, "hostname")) return .{ .hostname = Hostname.parse(f.next() orelse return null) orelse return null };
-        if (std.mem.eql(u8, kind, "finish")) return .{ .finish = Hostname.parse(f.next() orelse return null) orelse return null };
-        if (std.mem.eql(u8, kind, "restart")) return .restart;
-        if (std.mem.eql(u8, kind, "setup_again")) return .setup_again;
-        if (std.mem.eql(u8, kind, "boot")) return .{ .boot = parseSlot(f.next() orelse return null) orelse return null };
-        if (std.mem.eql(u8, kind, "power_off")) return .power_off;
-        if (std.mem.eql(u8, kind, "locale")) return .{ .locale = .{
-            .language = locale.Language.fromCode(f.next() orelse return null) orelse return null,
-            .keyboard = locale.Keyboard.fromCode(f.next() orelse return null) orelse return null,
-            .timezone = if (f.next()) |z| locale.TimeZone.fromName(z) orelse return null else .utc,
-        } };
-        if (std.mem.eql(u8, kind, "video_memory")) {
-            const mib = std.fmt.parseInt(u16, f.next() orelse return null, 10) catch return null;
-            if (std.mem.indexOfScalar(u16, &video_memory_sizes, mib) == null) return null;
-            return .{ .video_memory = mib };
-        }
-        if (std.mem.eql(u8, kind, "orientation")) {
-            const port = std.meta.stringToEnum(Port, f.next() orelse return null) orelse return null;
-            return .{ .orientation = .{ .port = port, .orientation = std.meta.stringToEnum(Orientation, f.next() orelse return null) orelse return null } };
-        }
-        if (std.mem.eql(u8, kind, "log_server")) return .{ .log_server = parseOnOff(f.next() orelse return null) orelse return null };
-        if (std.mem.eql(u8, kind, "parental_on")) {
-            const password = parental.Password.fromHex(f.next() orelse return null) orelse return null;
-            return .{ .parental_on = .{ .password = password, .limits = parental.Limits.parse(&f) orelse return null } };
-        }
-        if (std.mem.eql(u8, kind, "parental_off")) return .{ .parental_off = parental.Password.fromHex(f.next() orelse return null) orelse return null };
-        if (std.mem.eql(u8, kind, "parental_bonus")) {
-            const password = parental.Password.fromHex(f.next() orelse return null) orelse return null;
-            const minutes = std.fmt.parseInt(u16, f.next() orelse return null, 10) catch return null;
-            if (minutes == 0 or minutes > parental.Limits.most_minutes) return null;
-            return .{ .parental_bonus = .{ .password = password, .minutes = minutes } };
-        }
-        if (std.mem.eql(u8, kind, "update")) {
-            const hex = f.next() orelse return null;
-            const sig = f.next() orelse return null;
-            if (hex.len != 64 or sig.len != 128) return null;
-            for (hex) |c| if (!std.ascii.isHex(c)) return null;
-            for (sig) |c| if (!std.ascii.isHex(c)) return null;
-            var r: Request = .{ .update = undefined };
-            for (&r.update.sha256, hex) |*d, c| d.* = std.ascii.toLower(c);
-            for (&r.update.signature, sig) |*d, c| d.* = std.ascii.toLower(c);
-            return r;
-        }
-        return null;
+    /// Whether it is one the manager can do (its hostname a hostname, its
+    /// slot a slot, ...): what comes over the socket is checked.
+    pub fn valid(r: Request) bool {
+        return switch (r) {
+            .hostname, .finish => |h| h.len <= h.buf.len and Hostname.parse(h.slice()) != null,
+            .boot => |slot| slot == 'a' or slot == 'b',
+            .video_memory => |mib| std.mem.indexOfScalar(u16, &video_memory_sizes, mib) != null,
+            .update => |u| hex(&u.sha256) and hex(&u.signature),
+            .parental_on => |on| on.password.valid() and on.limits.valid(),
+            .parental_off => |password| password.valid(),
+            .parental_bonus => |b| b.password.valid() and b.minutes > 0 and b.minutes <= parental.Limits.most_minutes,
+            else => true,
+        };
+    }
+
+    fn hex(digits: []const u8) bool {
+        for (digits) |c| switch (c) {
+            '0'...'9', 'a'...'f' => {},
+            else => return false,
+        };
+        return true;
     }
 
     /// Whether `client` may ask this.
     pub fn allowedFor(r: Request, client: Client) bool {
         return switch (r) {
-            .status, .subscribe => true,
+            .status => true,
             .prepare, .hostname, .finish => client == .setup,
             // The shell too: remote control installs updates and restarts.
             .update, .restart => client == .settings or client == .shell,
@@ -465,19 +415,13 @@ pub const Request = union(enum) {
 
 pub const Client = enum { setup, settings, shell };
 
-fn parseOnOff(word: []const u8) ?bool {
-    if (std.mem.eql(u8, word, "on")) return true;
-    if (std.mem.eql(u8, word, "off")) return false;
-    return null;
-}
-
 /// What an OS slot holds: when its source was committed (seconds since
 /// 1970: newer systems have later times) and the commit (Dazzle's and the
 /// kernel's, "<commit>-<kernel commit>"). The build writes it in the slot,
 /// as "version": "<time> <commit>\n".
 pub const Version = struct {
     time: u64 = 0,
-    commit_buf: [40]u8 = undefined,
+    commit_buf: [40]u8 = @splat(0),
     commit_len: u8 = 0,
 
     pub const file_name = "version";
@@ -595,7 +539,7 @@ pub const UpdateFailure = enum {
 /// A computer's name: 1 to 63 lowercase letters, digits and hyphens, not
 /// starting or ending with a hyphen (a DNS label).
 pub const Hostname = struct {
-    buf: [63]u8 = undefined,
+    buf: [63]u8 = @splat(0),
     len: u8 = 0,
 
     pub fn slice(h: *const Hostname) []const u8 {
@@ -668,7 +612,7 @@ pub const Report = struct {
     /// The password given with the request answered was right (or not);
     /// null if none was given.
     password: ?bool = null,
-    /// The manager refused the client.
+    /// The manager refused the client (as `ask` says; never sent).
     denied: bool = false,
 
     pub fn version(r: *const Report, slot: u8) ?*const Version {
@@ -681,177 +625,46 @@ pub const Report = struct {
         for (&r.versions) |*s| if (s.*) |*have| if (have.eql(v)) return true;
         return false;
     }
-
-    pub fn write(r: *const Report, buf: []u8) []const u8 {
-        var w: std.Io.Writer = .fixed(buf);
-        w.print("storage {s}", .{@tagName(r.storage)}) catch {};
-        switch (r.storage) {
-            .preparing => w.print(" {d}", .{r.progress}) catch {},
-            .failed => w.print(" {s}", .{@tagName(r.failure)}) catch {},
-            else => {},
-        }
-        w.print("\nhostname {s}\n", .{if (r.hostname.len > 0) r.hostname.slice() else "-"}) catch {};
-        if (r.slot) |s| w.print("slot {c}\n", .{s}) catch {};
-        if (r.next) |s| w.print("next {c}\n", .{s}) catch {};
-        for (r.versions, "ab") |v, s| {
-            if (v) |*have| w.print("version {c} {d} {s}\n", .{ s, have.time, have.commit() }) catch {} else w.print("version {c} -\n", .{s}) catch {};
-        }
-        w.print("update {s}", .{@tagName(r.update)}) catch {};
-        if (r.update == .failed) w.print(" {s}", .{@tagName(r.update_failure)}) catch {};
-        if (r.failed_start) |fs| {
-            w.print("\nfailed_start {c} ", .{fs.slot}) catch {};
-            fs.stop.write(&w) catch {};
-        }
-        w.print("\nlocale {s} {s} {s}", .{ r.locale.language.code(), r.locale.keyboard.code(), r.locale.timezone.name() }) catch {};
-        w.writeAll("\nvideo_memory") catch {};
-        for ([_]?u16{ r.video_memory_now, r.video_memory_next }) |v| if (v) |mib| w.print(" {d}", .{mib}) catch {} else w.writeAll(" -") catch {};
-        for (std.enums.values(Port)) |p| w.print("\norientation {s} {s}", .{ @tagName(p), @tagName(r.orientations.get(p)) }) catch {};
-        w.print("\nlog_server {s}", .{if (r.log_server) "on" else "off"}) catch {};
-        const p = r.parental;
-        w.print("\nparental {s} ", .{if (p.on) "on" else "off"}) catch {};
-        p.limits.write(&w) catch {};
-        w.print("\nparental_status {s} ", .{@tagName(p.lock)}) catch {};
-        writeOptional(&w, p.lock_at);
-        w.writeByte(' ') catch {};
-        writeOptional(&w, p.until);
-        w.print(" {d} ", .{p.used}) catch {};
-        writeOptional(&w, p.allowed);
-        w.print(" {d} {d}", .{ p.bonus, p.clock_offset }) catch {};
-        if (r.password) |ok| w.print("\npassword {s}", .{if (ok) "ok" else "wrong"}) catch {};
-        w.writeAll("\nend\n") catch {};
-        return w.buffered();
-    }
-
-    /// Reads a report; null if it is incomplete (no "end").
-    pub fn parse(text: []const u8) ?Report {
-        var r: Report = .{};
-        var lines = std.mem.tokenizeScalar(u8, text, '\n');
-        while (lines.next()) |line| {
-            var f = std.mem.tokenizeScalar(u8, line, ' ');
-            const kind = f.next() orelse continue;
-            if (std.mem.eql(u8, kind, "end")) return r;
-            if (std.mem.eql(u8, kind, "denied")) {
-                r.denied = true;
-                return r;
-            } else if (std.mem.eql(u8, kind, "storage")) {
-                r.storage = std.meta.stringToEnum(StorageState, f.next() orelse continue) orelse .none;
-                const extra = f.next() orelse continue;
-                switch (r.storage) {
-                    .preparing => r.progress = std.fmt.parseInt(u8, extra, 10) catch 0,
-                    .failed => r.failure = std.meta.stringToEnum(Failure, extra) orelse .io,
-                    else => {},
-                }
-            } else if (std.mem.eql(u8, kind, "hostname")) {
-                r.hostname = Hostname.parse(f.next() orelse continue) orelse .{};
-            } else if (std.mem.eql(u8, kind, "slot") or std.mem.eql(u8, kind, "next")) {
-                const s = parseSlot(f.next() orelse continue) orelse continue;
-                if (kind[0] == 's') r.slot = s else r.next = s;
-            } else if (std.mem.eql(u8, kind, "version")) {
-                const s = parseSlot(f.next() orelse continue) orelse continue;
-                r.versions[s - 'a'] = Version.parse(f.rest());
-            } else if (std.mem.eql(u8, kind, "locale")) {
-                if (locale.Language.fromCode(f.next() orelse continue)) |l| r.locale.language = l;
-                if (locale.Keyboard.fromCode(f.next() orelse continue)) |k| r.locale.keyboard = k;
-                if (locale.TimeZone.fromName(f.next() orelse continue)) |z| r.locale.timezone = z;
-            } else if (std.mem.eql(u8, kind, "video_memory")) {
-                r.video_memory_now = std.fmt.parseInt(u16, f.next() orelse continue, 10) catch null;
-                r.video_memory_next = std.fmt.parseInt(u16, f.next() orelse continue, 10) catch null;
-            } else if (std.mem.eql(u8, kind, "orientation")) {
-                const port = std.meta.stringToEnum(Port, f.next() orelse continue) orelse continue;
-                r.orientations.set(port, std.meta.stringToEnum(Orientation, f.next() orelse continue) orelse .landscape);
-            } else if (std.mem.eql(u8, kind, "log_server")) {
-                r.log_server = parseOnOff(f.next() orelse continue) orelse false;
-            } else if (std.mem.eql(u8, kind, "parental")) {
-                r.parental.on = parseOnOff(f.next() orelse continue) orelse false;
-                var lf = std.mem.tokenizeAny(u8, f.rest(), " ");
-                if (parental.Limits.parse(&lf)) |l| r.parental.limits = l;
-            } else if (std.mem.eql(u8, kind, "parental_status")) {
-                const p = &r.parental;
-                p.lock = std.meta.stringToEnum(parental.Lock, f.next() orelse continue) orelse .none;
-                p.lock_at = parseOptional(i64, f.next() orelse continue);
-                p.until = parseOptional(i64, f.next() orelse continue);
-                p.used = std.fmt.parseInt(u32, f.next() orelse continue, 10) catch 0;
-                p.allowed = parseOptional(u32, f.next() orelse continue);
-                p.bonus = std.fmt.parseInt(u16, f.next() orelse continue, 10) catch 0;
-                p.clock_offset = std.fmt.parseInt(i64, f.next() orelse continue, 10) catch 0;
-            } else if (std.mem.eql(u8, kind, "password")) {
-                r.password = std.mem.eql(u8, f.next() orelse continue, "ok");
-            } else if (std.mem.eql(u8, kind, "failed_start")) {
-                const s = parseSlot(f.next() orelse continue) orelse continue;
-                r.failed_start = .{ .slot = s, .stop = Stop.parse(&f) };
-            } else if (std.mem.eql(u8, kind, "update")) {
-                r.update = std.meta.stringToEnum(UpdateState, f.next() orelse continue) orelse .none;
-                if (r.update == .failed) r.update_failure = std.meta.stringToEnum(UpdateFailure, f.next() orelse "io") orelse .io;
-            }
-        }
-        return null;
-    }
 };
 
-fn writeOptional(w: *std.Io.Writer, v: anytype) void {
-    if (v) |n| w.print("{d}", .{n}) catch {} else w.writeByte('-') catch {};
+/// The service's name.
+pub const service = "system";
+
+/// Sends the manager `request` and returns its report (`denied` if it was
+/// refused); null if it cannot be reached, does not understand, or does
+/// not answer within `timeout_ms`.
+pub fn ask(request: Request, timeout_ms: u64) ?Report {
+    return askAt(socket_path, request, timeout_ms);
 }
 
-fn parseOptional(comptime T: type, s: []const u8) ?T {
-    return std.fmt.parseInt(T, s, 10) catch null;
-}
-
-fn parseSlot(s: []const u8) ?u8 {
-    return if (s.len == 1 and (s[0] == 'a' or s[0] == 'b')) s[0] else null;
-}
-
-/// Sends the manager a request and returns its report; null if it cannot
-/// be reached, or does not answer within `timeout_ms`.
-pub fn ask(request: []const u8, timeout_ms: u64) ?Report {
-    const path = socket_path;
-    const fd: linux.fd_t = @intCast(sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0)) catch return null);
-    defer sys.close(fd);
-    var addr: linux.sockaddr.un = .{ .path = @splat(0) };
-    @memcpy(addr.path[0..path.len], path);
-    _ = sys.check(linux.connect(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un))) catch return null;
-    _ = sys.check(linux.write(fd, request.ptr, request.len)) catch return null;
-    var buf: [2048]u8 = undefined;
-    var len: usize = 0;
-    const deadline = sys.nowNs() + timeout_ms * std.time.ns_per_ms;
-    while (len < buf.len) {
-        const now = sys.nowNs();
-        if (now >= deadline) return null;
-        var pfd = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
-        if (linux.poll(&pfd, 1, @intCast((deadline - now) / std.time.ns_per_ms + 1)) == 0) return null;
-        const n = sys.check(linux.read(fd, buf[len..].ptr, buf.len - len)) catch return null;
-        if (n == 0) break;
-        len += n;
-    }
-    return Report.parse(buf[0..len]);
-}
-
-/// Extracts the first complete report from `text`, returning it and how
-/// many bytes of `text` it consumed.
-fn takeReport(text: []const u8) ?struct { report: Report, consumed: usize } {
-    var pos: usize = 0;
-    while (pos < text.len) {
-        const nl = std.mem.indexOfScalarPos(u8, text, pos, '\n') orelse return null;
-        const line = std.mem.trim(u8, text[pos..nl], " \r");
-        pos = nl + 1;
-        if (std.mem.eql(u8, line, "end") or std.mem.eql(u8, line, "denied")) {
-            const report = Report.parse(text[0..pos]) orelse return null;
-            return .{ .report = report, .consumed = pos };
-        }
-    }
-    return null;
+pub fn askAt(path: []const u8, request: Request, timeout_ms: u64) ?Report {
+    var mem: [8 * 1024]u8 = undefined;
+    var fba: std.heap.FixedBufferAllocator = .init(&mem);
+    var c = sys.ipc.Client.connect(fba.allocator(), path, service) catch return null;
+    defer c.deinit();
+    var scratch: [64]u8 = undefined;
+    var arena: std.heap.FixedBufferAllocator = .init(&scratch);
+    const answer = switch (request) {
+        inline else => |args, tag| c.callWait(Report, @tagName(tag), args, arena.allocator(), timeout_ms),
+    } catch return null;
+    return switch (answer) {
+        .ok => |r| r,
+        .err => |e| if (std.mem.eql(u8, e.code, "denied")) .{ .denied = true } else null,
+    };
 }
 
 /// A live connection to the system manager that receives a new `Report`
 /// whenever the system state changes.
 pub const Subscription = struct {
+    client: ?sys.ipc.Client = null,
+    /// Its socket, while connected (to poll: readable when `poll` has
+    /// something).
     fd: ?linux.fd_t = null,
-    buf: [4096]u8 = undefined,
-    len: usize = 0,
 
     pub fn deinit(s: *Subscription) void {
-        if (s.fd) |fd| sys.close(fd);
+        if (s.client) |*c| c.deinit();
+        s.client = null;
         s.fd = null;
-        s.len = 0;
     }
 
     /// Connects and subscribes if not already connected.
@@ -861,76 +674,48 @@ pub const Subscription = struct {
 
     pub fn connectTo(s: *Subscription, path: []const u8) ?linux.fd_t {
         if (s.fd) |fd| return fd;
-        const fd: linux.fd_t = @intCast(sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0)) catch return null);
-        var addr: linux.sockaddr.un = .{ .path = @splat(0) };
-        if (path.len >= addr.path.len) {
-            sys.close(fd);
-            return null;
-        }
-        @memcpy(addr.path[0..path.len], path);
-        _ = sys.check(linux.connect(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un))) catch {
-            sys.close(fd);
+        var c = sys.ipc.Client.connect(std.heap.page_allocator, path, service) catch return null;
+        _ = c.subscribe("status") catch {
+            c.deinit();
             return null;
         };
-        const req = "subscribe\n";
-        _ = sys.check(linux.write(fd, req.ptr, req.len)) catch {
-            sys.close(fd);
-            return null;
-        };
-        s.fd = fd;
-        s.len = 0;
-        return fd;
+        s.client = c;
+        s.fd = c.fd;
+        return c.fd;
     }
 
-    /// Reads any reports that have arrived without blocking, returning the
-    /// latest complete `Report` if at least one arrived.
+    /// Reads what has come without blocking, returning the latest report
+    /// if one came.
     pub fn poll(s: *Subscription) ?Report {
         return s.pollFrom(socket_path);
     }
 
     pub fn pollFrom(s: *Subscription, path: []const u8) ?Report {
-        const fd = s.connectTo(path) orelse return null;
-        while (s.len < s.buf.len) {
-            const rc = linux.read(fd, s.buf[s.len..].ptr, s.buf.len - s.len);
-            switch (linux.errno(rc)) {
-                .SUCCESS => {
-                    if (rc == 0) {
-                        s.deinit();
-                        break;
-                    }
-                    s.len += rc;
-                },
-                .INTR => continue,
-                .AGAIN => break,
-                else => {
-                    s.deinit();
-                    break;
-                },
+        _ = s.connectTo(path) orelse return null;
+        const c = &s.client.?;
+        var latest: ?Report = null;
+        while (true) {
+            var pfd = [_]linux.pollfd{.{ .fd = c.fd, .events = linux.POLL.IN, .revents = 0 }};
+            if (linux.poll(&pfd, 1, 0) == 0) break;
+            c.ready() catch {
+                s.deinit();
+                break;
+            };
+            while (c.next() catch {
+                s.deinit();
+                return latest;
+            }) |f| {
+                if (f.kind != .event or !std.mem.eql(u8, f.name, "status")) continue;
+                var scratch: [64]u8 = undefined;
+                var arena: std.heap.FixedBufferAllocator = .init(&scratch);
+                latest = f.as(Report, arena.allocator()) catch continue;
             }
         }
-        var latest: ?Report = null;
-        while (takeReport(s.buf[0..s.len])) |got| {
-            if (!got.report.denied) latest = got.report;
-            const rem = s.len - got.consumed;
-            std.mem.copyForwards(u8, s.buf[0..rem], s.buf[got.consumed..s.len]);
-            s.len = rem;
-        }
-        if (s.len == s.buf.len) s.len = 0;
         return latest;
     }
 };
 
 const testing = std.testing;
-
-/// `text` `n` times over.
-fn comptimeRepeat(comptime text: []const u8, comptime n: usize) *const [text.len * n]u8 {
-    const result = comptime result: {
-        var out: [text.len * n]u8 = undefined;
-        for (0..n) |i| @memcpy(out[i * text.len ..][0..text.len], text);
-        break :result out;
-    };
-    return &result;
-}
 
 test "hostnames" {
     try testing.expectEqualStrings("awesome-elephant", Hostname.parse("awesome-elephant").?.slice());
@@ -943,83 +728,50 @@ test "hostnames" {
     try testing.expect(Hostname.parse(&@as([64]u8, @splat('a'))) == null);
 }
 
-test "requests and reports go through the socket" {
-    try testing.expect(Request.parse("status\n").? == .status);
-    try testing.expect(Request.parse("subscribe\n").? == .subscribe);
-    try testing.expect(Request.parse("prepare\n").? == .prepare);
-    try testing.expectEqualStrings("awesome-elephant", Request.parse("hostname awesome-elephant\n").?.hostname.slice());
-    try testing.expect(Request.parse("hostname Bad!\n") == null);
-    try testing.expectEqualStrings("dazzle", Request.parse("finish dazzle\n").?.finish.slice());
-    try testing.expect(Request.parse("finish Bad!\n") == null);
-    try testing.expect(Request.parse("reboot\n") == null);
-    try testing.expect(Request.parse("restart\n").? == .restart);
-    try testing.expect(Request.parse("power_off\n").? == .power_off);
-    try testing.expect(Request.parse("setup_again\n").? == .setup_again);
+test "requests checked, and who may ask what" {
+    const h = Hostname.parse("awesome-elephant").?;
+    try testing.expect((Request{ .hostname = h }).valid());
+    var bad = h;
+    bad.buf[0] = 'A';
+    try testing.expect(!(Request{ .finish = bad }).valid());
+    bad.len = 200;
+    try testing.expect(!(Request{ .finish = bad }).valid());
+    try testing.expect((Request{ .boot = 'b' }).valid());
+    try testing.expect(!(Request{ .boot = 'c' }).valid());
+    try testing.expect((Request{ .video_memory = 192 }).valid());
+    try testing.expect(!(Request{ .video_memory = 100 }).valid());
+    var upd: Request.Update = .{ .sha256 = @splat('f'), .signature = @splat('0') };
+    try testing.expect((Request{ .update = upd }).valid());
+    upd.sha256[3] = 'g';
+    try testing.expect(!(Request{ .update = upd }).valid());
+    const pw = parental.Password.of("sesaf").?;
+    try testing.expect((Request{ .parental_on = .{ .password = pw, .limits = .{ .weekday = 60 } } }).valid());
+    try testing.expect(!(Request{ .parental_on = .{ .password = pw, .limits = .{ .weekday = 2000 } } }).valid());
+    try testing.expect(!(Request{ .parental_off = .{} }).valid());
+    try testing.expect((Request{ .parental_bonus = .{ .password = pw, .minutes = 30 } }).valid());
+    try testing.expect(!(Request{ .parental_bonus = .{ .password = pw, .minutes = 0 } }).valid());
     try testing.expect(Request.allowedFor(.setup_again, .shell));
     try testing.expect(!Request.allowedFor(.setup_again, .settings));
     try testing.expect(Request.allowedFor(.power_off, .shell));
     try testing.expect(Request.allowedFor(.power_off, .settings));
     try testing.expect(!Request.allowedFor(.power_off, .setup));
-    const sum = "F3e817e51826f4ca7b7d334af8f857d9c42416073f44c7429e1bfda7f097a753";
-    const sig = "A1" ++ comptimeRepeat("02", 63);
-    const upd = Request.parse("update " ++ sum ++ " " ++ sig ++ "\n").?.update;
-    try testing.expectEqualStrings("f3e817e51826f4ca7b7d334af8f857d9c42416073f44c7429e1bfda7f097a753", &upd.sha256);
-    try testing.expectEqualStrings("a1" ++ comptimeRepeat("02", 63), &upd.signature);
-    try testing.expect(Request.parse("update " ++ sum ++ "\n") == null);
-    try testing.expect(Request.parse("update abc\n") == null);
-    try testing.expect(Request.parse("update " ++ &@as([64]u8, @splat('g')) ++ " " ++ sig) == null);
-    try testing.expect(Request.parse("update " ++ sum ++ " " ++ &@as([128]u8, @splat('g'))) == null);
-    // Who may ask what.
     try testing.expect(Request.allowedFor(.status, .settings));
-    try testing.expect(Request.allowedFor(.subscribe, .shell));
     try testing.expect(!Request.allowedFor(.prepare, .settings));
     try testing.expect(!Request.allowedFor(.{ .locale = .{} }, .shell));
-    try testing.expect(Request.allowedFor(.{ .hostname = Hostname.parse("my-pi").? }, .setup));
-    try testing.expect(!Request.allowedFor(.{ .hostname = Hostname.parse("my-pi").? }, .settings));
+    try testing.expect(Request.allowedFor(.{ .locale = .{} }, .setup));
+    try testing.expect(Request.allowedFor(.{ .hostname = h }, .setup));
+    try testing.expect(!Request.allowedFor(.{ .hostname = h }, .settings));
     try testing.expect(!Request.allowedFor(.restart, .setup));
     try testing.expect(Request.allowedFor(.restart, .settings));
-    const lr = Request.parse("locale en-NZ gb\n").?.locale;
-    try testing.expectEqual(locale.Language.en_nz, lr.language);
-    try testing.expectEqual(locale.Keyboard.gb, lr.keyboard);
-    try testing.expect(Request.parse("locale xx-XX us\n") == null);
-    try testing.expectEqualStrings("Europe/London", Request.parse("locale en-GB gb Europe/London\n").?.locale.timezone.name());
-    try testing.expectEqual(locale.TimeZone.utc, lr.timezone);
-    try testing.expect(Request.parse("locale en-GB gb Middle/Earth\n") == null);
-    try testing.expect(Request.allowedFor(.{ .locale = .{} }, .setup));
-    try testing.expect(Request.allowedFor(.{ .locale = .{} }, .settings));
-    const chosen: Report = .{ .locale = .{ .language = .en_au, .keyboard = .gb, .timezone = locale.TimeZone.fromName("Australia/Perth").? } };
-    var chosen_buf: [512]u8 = undefined;
-    try testing.expectEqual(chosen.locale, Report.parse(chosen.write(&chosen_buf)).?.locale);
+    try testing.expect(Request.allowedFor(.{ .boot = 'a' }, .settings));
+    try testing.expect(!Request.allowedFor(.{ .boot = 'a' }, .shell));
+    try testing.expect(!Request.allowedFor(.{ .video_memory = 128 }, .setup));
+    try testing.expect(!Request.allowedFor(.{ .log_server = true }, .shell));
+    try testing.expect(Request.allowedFor(.{ .parental_off = .{} }, .shell));
+    try testing.expect(!Request.allowedFor(.{ .parental_on = .{ .password = pw, .limits = .{} } }, .shell));
+}
 
-    var r: Report = .{ .storage = .preparing, .progress = 42, .hostname = Hostname.parse("awesome-elephant").? };
-    var buf: [1024]u8 = undefined;
-    const text = r.write(&buf);
-    try testing.expectEqualStrings("storage preparing 42\nhostname awesome-elephant\nversion a -\nversion b -\nupdate none\nlocale en-US us UTC\nvideo_memory - -\norientation hdmi0 landscape\norientation hdmi1 landscape\norientation dsi landscape\nlog_server off\nparental off - - - - allow\nparental_status none - - 0 - 0 0\nend\n", text);
-    const back = Report.parse(text).?;
-    try testing.expectEqual(StorageState.preparing, back.storage);
-    try testing.expectEqual(@as(u8, 42), back.progress);
-    try testing.expectEqualStrings("awesome-elephant", back.hostname.slice());
-    r = .{ .storage = .failed, .failure = .too_small };
-    const failed = Report.parse(r.write(&buf)).?;
-    try testing.expectEqual(Failure.too_small, failed.failure);
-    try testing.expectEqual(@as(u8, 0), failed.hostname.len);
-    try testing.expect(Report.parse("denied\n").?.denied);
-    // The orientation: asked for by Settings, and said now and next.
-    const req = Request.parse("orientation dsi portrait\n").?.orientation;
-    try testing.expectEqual(Port.dsi, req.port);
-    try testing.expectEqual(Orientation.portrait, req.orientation);
-    try testing.expect(Request.parse("orientation portrait\n") == null);
-    try testing.expect(Request.parse("orientation hdmi0 sideways\n") == null);
-    try testing.expect(Request.parse("orientation vga portrait\n") == null);
-    try testing.expect(Request.allowedFor(.{ .orientation = req }, .settings));
-    try testing.expect(!Request.allowedFor(.{ .orientation = req }, .shell));
-    r = .{};
-    r.orientations.set(.dsi, .portrait);
-    r.orientations.set(.hdmi1, .landscape_flipped);
-    const turned_back = Report.parse(r.write(&buf)).?.orientations;
-    try testing.expectEqual(Orientation.landscape, turned_back.get(.hdmi0));
-    try testing.expectEqual(Orientation.landscape_flipped, turned_back.get(.hdmi1));
-    try testing.expectEqual(Orientation.portrait, turned_back.get(.dsi));
+test "orientations, slots and versions" {
     // Each port's from the command line; the one for all (as once kept)
     // where a port has none.
     try testing.expectEqual(Orientation.portrait, Orientation.of("cma=128M dazzle.orientation=portrait dazzle.slot=a").get(.hdmi0));
@@ -1043,93 +795,96 @@ test "requests and reports go through the socket" {
     try testing.expect(Orientation.portrait_flipped.turns(1920, 1080));
     try testing.expectEqual(Orientation.portrait_flipped, Orientation.of2(true, true));
     try testing.expectEqual(Orientation.landscape_flipped, Orientation.of("quiet dazzle.orientation=landscape_flipped").get(.dsi));
-    try testing.expect(Report.parse("storage ready\n") == null);
 
-    // The slots, and an update.
-    r = .{ .storage = .ready, .slot = 'a', .next = 'b', .versions = .{ Version.parse("1791331200 de14aa2\n").?, Version.init(1791400000, "0123abc").? }, .update = .ready };
-    const slots = Report.parse(r.write(&buf)).?;
-    try testing.expectEqual(@as(?u8, 'a'), slots.slot);
-    try testing.expectEqual(@as(?u8, 'b'), slots.next);
-    try testing.expectEqual(@as(u64, 1791331200), slots.version('a').?.time);
-    try testing.expectEqualStrings("0123abc", slots.version('b').?.commit());
-    try testing.expectEqual(UpdateState.ready, slots.update);
-    try testing.expect(slots.holds(&Version.init(5, "de14aa2").?));
-    try testing.expect(!slots.holds(&Version.init(5, "fffffff").?));
-    r = .{ .update = .failed, .update_failure = .archive };
-    const failed_update = Report.parse(r.write(&buf)).?;
-    try testing.expectEqual(UpdateFailure.archive, failed_update.update_failure);
-    try testing.expect(failed_update.failed_start == null);
-    // A slot that did not start, and how.
-    r = .{ .update = .failed, .update_failure = .did_not_start, .failed_start = .{ .slot = 'b', .stop = .{ .signal = 11 } } };
-    const not_started = Report.parse(r.write(&buf)).?;
-    try testing.expectEqual(FailedStart{ .slot = 'b', .stop = .{ .signal = 11 } }, not_started.failed_start.?);
-    r = .{ .failed_start = .{ .slot = 'a' } };
-    try testing.expectEqual(Stop.unknown, Report.parse(r.write(&buf)).?.failed_start.?.stop);
+    const r: Report = .{ .slot = 'a', .next = 'b', .versions = .{ Version.parse("1791331200 de14aa2\n").?, Version.init(1791400000, "0123abc").? } };
+    try testing.expectEqual(@as(u64, 1791331200), r.version('a').?.time);
+    try testing.expectEqualStrings("0123abc", r.version('b').?.commit());
+    try testing.expect(r.version('c') == null);
+    try testing.expect(r.holds(&Version.init(5, "de14aa2").?));
+    try testing.expect(!r.holds(&Version.init(5, "fffffff").?));
+    try testing.expect(Version.parse("soon abc") == null);
+    try testing.expect(Version.parse("12 a/b") == null);
     var how: [96]u8 = undefined;
     try testing.expectEqualStrings("its shell was killed by SIGSEGV", (Stop{ .signal = 11 }).describe(&how));
     try testing.expectEqualStrings("its shell exited with status 1", (Stop{ .exited = 1 }).describe(&how));
-    // Choosing the slot to start.
-    try testing.expectEqual(@as(u8, 'b'), Request.parse("boot b\n").?.boot);
-    try testing.expect(Request.parse("boot c\n") == null);
-    try testing.expect(Request.parse("boot\n") == null);
-    try testing.expect(Request.allowedFor(.{ .boot = 'a' }, .settings));
-    try testing.expect(!Request.allowedFor(.{ .boot = 'a' }, .shell));
-    try testing.expect(failed_update.version('a') == null);
-    // Video memory: now, and from the next start.
-    r = .{ .video_memory_now = 128, .video_memory_next = 256 };
-    const vm = Report.parse(r.write(&buf)).?;
-    try testing.expectEqual(@as(?u16, 128), vm.video_memory_now);
-    try testing.expectEqual(@as(?u16, 256), vm.video_memory_next);
-    try testing.expectEqual(@as(u16, 192), Request.parse("video_memory 192\n").?.video_memory);
-    try testing.expect(Request.parse("video_memory 100\n") == null);
-    try testing.expect(Request.parse("video_memory\n") == null);
-    try testing.expect(Request.allowedFor(.{ .video_memory = 128 }, .settings));
-    try testing.expect(!Request.allowedFor(.{ .video_memory = 128 }, .setup));
     try testing.expect(videoMemoryAllowed(256, 940));
     try testing.expect(!videoMemoryAllowed(256, 430));
     try testing.expect(videoMemoryAllowed(192, 430));
     try testing.expect(!videoMemoryAllowed(100, 940));
-    // Serving the log: only Settings turns it on or off.
-    const serving: Report = .{ .log_server = true };
-    var serving_buf: [512]u8 = undefined;
-    try testing.expect(Report.parse(serving.write(&serving_buf)).?.log_server);
-    try testing.expect(Request.parse("log_server on\n").?.log_server);
-    try testing.expect(!Request.parse("log_server off\n").?.log_server);
-    try testing.expect(Request.parse("log_server yes\n") == null);
-    try testing.expect(Request.parse("log_server\n") == null);
-    try testing.expect(Request.allowedFor(.{ .log_server = true }, .settings));
-    try testing.expect(!Request.allowedFor(.{ .log_server = true }, .setup));
-    try testing.expect(!Request.allowedFor(.{ .log_server = true }, .shell));
-    // Parental controls: on, locked till the morning; a password's answer.
-    var locked: Report = .{ .parental = .{ .on = true, .limits = .{ .weekday = 90 }, .lock = .time, .until = 1794830400, .used = 90, .allowed = 90, .bonus = 0, .clock_offset = -5 }, .password = false };
-    const lb = Report.parse(locked.write(&buf)).?;
-    try testing.expectEqual(locked.parental, lb.parental);
-    try testing.expectEqual(@as(?bool, false), lb.password);
-    locked.password = null;
-    try testing.expect(Report.parse(locked.write(&buf)).?.password == null);
-    const on = Request.parse("parental_on 7365736166 60 120 - - allow\n").?;
-    try testing.expectEqualStrings("sesaf", on.parental_on.password.slice());
-    try testing.expectEqual(@as(?u16, 60), on.parental_on.limits.weekday);
-    try testing.expect(on.parental_on.limits.downtime == null);
-    try testing.expect(Request.parse("parental_on 7365 60 120\n") == null);
-    try testing.expectEqualStrings("ab", Request.parse("parental_off 6162\n").?.parental_off.slice());
-    try testing.expectEqual(@as(u16, 30), Request.parse("parental_bonus 6162 30\n").?.parental_bonus.minutes);
-    try testing.expect(Request.parse("parental_bonus 6162 0\n") == null);
-    try testing.expect(Request.allowedFor(on, .settings) and !Request.allowedFor(on, .shell) and !Request.allowedFor(on, .setup));
-    try testing.expect(Request.allowedFor(.{ .parental_off = .{} }, .shell));
-    try testing.expect(Version.parse("soon abc") == null);
-    try testing.expect(Version.parse("12 a/b") == null);
+}
 
-    var pair: [2]linux.fd_t = undefined;
-    try testing.expectEqual(@as(usize, 0), linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0, &pair));
-    defer sys.close(pair[1]);
-    var sub: Subscription = .{ .fd = pair[0] };
+test "asked and subscribed to, through a manager" {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/dazzle-system-test-{d}", .{linux.getpid()}, 0);
+    var server = try sys.ipc.Server.listen(testing.allocator, path, service, 0o600);
+    defer {
+        server.deinit();
+        _ = linux.unlink(path);
+    }
+    // As the manager answers: a report after each request (a wrong
+    // password said), "restart" refused, and the report published to
+    // the subscriber once there is one.
+    const Manager = struct {
+        fn run(s: *sys.ipc.Server) void {
+            var report: Report = .{ .storage = .preparing, .progress = 42, .hostname = Hostname.parse("awesome-elephant").?, .failed_start = .{ .slot = 'b', .stop = .{ .signal = 11 } } };
+            report.orientations.set(.dsi, .portrait);
+            report.parental = .{ .on = true, .limits = .{ .weekday = 90 }, .lock = .time, .until = 1794830400, .used = 90, .allowed = 90, .clock_offset = -5 };
+            var answered: usize = 0;
+            var published = false;
+            while (answered < 3 or !published) {
+                var fds: [1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
+                const n = s.pollFds(&fds);
+                _ = linux.poll(&fds, n, 50);
+                s.ready(fds[0..n]);
+                while (s.next()) |call| {
+                    answered += 1;
+                    var scratch: [64]u8 = undefined;
+                    var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+                    const tag = std.meta.stringToEnum(std.meta.Tag(Request), call.frame.name) orelse continue;
+                    if (tag == .restart) {
+                        s.fail(call, "denied", "");
+                        continue;
+                    }
+                    if (tag == .parental_off) {
+                        const pw = call.frame.as(parental.Password, fba.allocator()) catch unreachable;
+                        report.password = std.mem.eql(u8, pw.slice(), "right");
+                    }
+                    s.reply(call, report);
+                    report.password = null;
+                }
+                for (0..sys.ipc.Server.max_clients) |i| if (!published and s.subscribed(i, "status")) {
+                    report.video_memory_next = 256;
+                    s.publish("status", report);
+                    published = true;
+                };
+            }
+        }
+    };
+    const thread = try std.Thread.spawn(.{}, Manager.run, .{&server});
+    const got = askAt(path, .status, 2000).?;
+    try testing.expectEqual(StorageState.preparing, got.storage);
+    try testing.expectEqual(@as(u8, 42), got.progress);
+    try testing.expectEqualStrings("awesome-elephant", got.hostname.slice());
+    try testing.expectEqual(FailedStart{ .slot = 'b', .stop = .{ .signal = 11 } }, got.failed_start.?);
+    try testing.expectEqual(Orientation.portrait, got.orientations.get(.dsi));
+    try testing.expectEqual(@as(?u16, 90), got.parental.limits.weekday);
+    try testing.expectEqual(@as(i64, -5), got.parental.clock_offset);
+    try testing.expect(got.password == null);
+    try testing.expectEqual(@as(?bool, false), askAt(path, .{ .parental_off = parental.Password.of("wrong").? }, 2000).?.password);
+    try testing.expect(askAt(path, .restart, 2000).?.denied);
+    var sub: Subscription = .{};
     defer sub.deinit();
-    _ = linux.write(pair[1], text.ptr, text.len);
-    const vm_text = r.write(&buf);
-    _ = linux.write(pair[1], vm_text.ptr, vm_text.len);
-    const got = sub.poll().?;
-    try testing.expectEqual(@as(?u16, 256), got.video_memory_next);
+    _ = sub.connectTo(path).?;
+    const deadline = sys.nowNs() + 2 * std.time.ns_per_s;
+    const published = while (sys.nowNs() < deadline) {
+        var pfd = [_]linux.pollfd{.{ .fd = sub.fd.?, .events = linux.POLL.IN, .revents = 0 }};
+        _ = linux.poll(&pfd, 1, 100);
+        if (sub.pollFrom(path)) |r| break r;
+    } else null;
+    thread.join();
+    try testing.expectEqual(@as(?u16, 256), published.?.video_memory_next);
+    // No manager: no answer.
+    try testing.expect(askAt("/tmp/dazzle-system-test-none", .status, 200) == null);
 }
 
 test "video memory grows with the computer's memory until chosen" {

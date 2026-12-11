@@ -153,7 +153,7 @@ pub const Updater = struct {
     }
 
     pub fn restart(u: *Updater) void {
-        if (proto.ask("restart\n", 3000) == null) u.setMessage("Cannot restart: the system did not answer", .{});
+        if (proto.ask(.restart, 3000) == null) u.setMessage("Cannot restart: the system did not answer", .{});
     }
 
     fn applyReport(u: *Updater, r: proto.Report) void {

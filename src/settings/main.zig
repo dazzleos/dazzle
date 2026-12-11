@@ -403,9 +403,7 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
         // the shell sends the apps the keyboard's layout).
         if (actions.locale) |l| {
             actions.locale = null;
-            var req_buf: [64]u8 = undefined;
-            const req = std.fmt.bufPrint(&req_buf, "locale {s} {s} {s}\n", .{ l.language.code(), l.keyboard.code(), l.timezone.name() }) catch "";
-            if (sys.system.ask(req, 3000)) |r| {
+            if (sys.system.ask(.{ .locale = l }, 3000)) |r| {
                 if (!r.denied) {
                     chosen = l;
                     locale.current = l.language;
@@ -450,9 +448,7 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
         // it, and says what that now is.
         if (actions.video_memory) |mib| {
             actions.video_memory = null;
-            var req_buf: [32]u8 = undefined;
-            const req = std.fmt.bufPrint(&req_buf, "video_memory {d}\n", .{mib}) catch "";
-            const r = sys.system.ask(req, 3000);
+            const r = sys.system.ask(.{ .video_memory = mib }, 3000);
             if (r) |have| if (!have.denied) {
                 updater.report = have;
             };
@@ -464,8 +460,7 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
         // firmware start it (tried, if it is not the running one).
         if (actions.boot) |slot| {
             actions.boot = null;
-            var req_buf: [16]u8 = undefined;
-            const r = sys.system.ask(std.fmt.bufPrint(&req_buf, "boot {c}\n", .{slot}) catch "", 3000);
+            const r = sys.system.ask(.{ .boot = slot }, 3000);
             if (r) |have| if (!have.denied) {
                 updater.report = have;
             };
@@ -488,8 +483,7 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
         // says what it now is.
         if (actions.orientation) |o| if (screen) |s| {
             actions.orientation = null;
-            var req_buf: [48]u8 = undefined;
-            const r = sys.system.ask(std.fmt.bufPrint(&req_buf, "orientation {s} {s}\n", .{ @tagName(s.port), @tagName(o) }) catch "", 3000);
+            const r = sys.system.ask(.{ .orientation = .{ .port = s.port, .orientation = o } }, 3000);
             if (r) |have| if (!have.denied) {
                 updater.report = have;
             };
@@ -501,7 +495,7 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
         // keeps it, and the log server follows.
         if (actions.log_server) |on| {
             actions.log_server = null;
-            const r = sys.system.ask(if (on) "log_server on\n" else "log_server off\n", 3000);
+            const r = sys.system.ask(.{ .log_server = on }, 3000);
             if (r) |have| if (!have.denied) {
                 updater.report = have;
             };
@@ -511,25 +505,16 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
         // Parental controls turned on or off, or more time given: the
         // system manager keeps them, if the password is right.
         if (actions.parental_on != null or actions.parental_off != null or actions.parental_bonus != null) {
-            var hex_buf: [2 * sys.parental.max_password]u8 = undefined;
-            var req_buf: [64 + 2 * sys.parental.max_password]u8 = undefined;
-            var w: std.Io.Writer = .fixed(&req_buf);
-            if (actions.parental_on) |on| {
-                const pw = sys.parental.Password.of(on.password.slice()).?;
-                w.print("parental_on {s} ", .{pw.hex(&hex_buf)}) catch {};
-                on.limits.write(&w) catch {};
-                w.writeByte('\n') catch {};
-            } else if (actions.parental_off) |off| {
-                const pw = sys.parental.Password.of(off.slice()).?;
-                w.print("parental_off {s}\n", .{pw.hex(&hex_buf)}) catch {};
-            } else if (actions.parental_bonus) |bonus| {
-                const pw = sys.parental.Password.of(bonus.password.slice()).?;
-                w.print("parental_bonus {s} {d}\n", .{ pw.hex(&hex_buf), bonus.minutes }) catch {};
-            }
+            const req: sys.system.Request = if (actions.parental_on) |on|
+                .{ .parental_on = .{ .password = sys.parental.Password.of(on.password.slice()).?, .limits = on.limits } }
+            else if (actions.parental_off) |off|
+                .{ .parental_off = sys.parental.Password.of(off.slice()).? }
+            else
+                .{ .parental_bonus = .{ .password = sys.parental.Password.of(actions.parental_bonus.?.password.slice()).?, .minutes = actions.parental_bonus.?.minutes } };
             actions.parental_on = null;
             actions.parental_off = null;
             actions.parental_bonus = null;
-            const r = sys.system.ask(w.buffered(), 5000);
+            const r = sys.system.ask(req, 5000);
             if (r) |have| if (!have.denied) {
                 updater.report = have;
             };

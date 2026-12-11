@@ -750,10 +750,13 @@ pub fn downloadAndInstallOs(gpa: std.mem.Allocator, base_url: []const u8, m: OsM
         try verifySignature(archive.data, m.signature, keys.slice());
     }
     _ = try sys.check(linux.rename(tmp, proto.update_archive));
-    var request: [208]u8 = undefined;
+    var update: proto.Request.Update = undefined;
+    if (m.sha256.len != update.sha256.len or m.signature.len != update.signature.len) return error.InstallFailed;
+    for (&update.sha256, m.sha256) |*d, c| d.* = std.ascii.toLower(c);
+    for (&update.signature, m.signature) |*d, c| d.* = std.ascii.toLower(c);
     // The manager answers between slices of other work (making the other
     // slot, say), which can take it a while on a slow card.
-    const report = proto.ask(try std.fmt.bufPrint(&request, "update {s} {s}\n", .{ m.sha256, m.signature }), 30_000) orelse return error.InstallFailed;
+    const report = proto.ask(.{ .update = update }, 30_000) orelse return error.InstallFailed;
     if (report.denied or report.update == .failed) return error.InstallFailed;
 }
 

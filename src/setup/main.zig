@@ -438,7 +438,7 @@ const Worker = struct {
         defer net_sub.deinit();
         net_sub.connect();
 
-        var sys_rep: ?proto.Report = ask("prepare\n");
+        var sys_rep: ?proto.Report = ask(.prepare);
         if (sys_rep) |r| w.publishSystem(r);
         if (w.isStopping()) return;
 
@@ -481,13 +481,11 @@ const Worker = struct {
             w.mutex.unlock();
 
             if (loc) |l| {
-                var req_buf: [64]u8 = undefined;
-                sys_rep = ask(std.fmt.bufPrint(&req_buf, "locale {s} {s} {s}\n", .{ l.language.code(), l.keyboard.code(), l.timezone.name() }) catch "");
+                sys_rep = ask(.{ .locale = l });
                 if (sys_rep) |r| w.publishSystem(r);
             }
             if (host) |h| {
-                var req_buf: [96]u8 = undefined;
-                sys_rep = ask(std.fmt.bufPrint(&req_buf, "hostname {s}\n", .{h.slice()}) catch "");
+                sys_rep = ask(.{ .hostname = h });
                 if (sys_rep) |r| w.publishSystem(r);
                 net_rep = net.ask("wifi scan\n");
                 if (net_rep) |r| w.publishNet(r);
@@ -527,9 +525,7 @@ const Worker = struct {
                 next_scan = sys.nowNs() + 5 * std.time.ns_per_s;
             }
             if (fin) |h| {
-                var req_buf: [96]u8 = undefined;
-                const req = std.fmt.bufPrint(&req_buf, "finish {s}\n", .{h.slice()}) catch "";
-                _ = ask(req);
+                _ = ask(.{ .finish = h });
                 print("dazzle-setup: finished; the computer is {s}\n", .{h.slice()});
                 w.mutex.lock();
                 w.finished = true;
@@ -543,7 +539,7 @@ const Worker = struct {
             was_wifi_page = on_wifi_page;
 
             if (sys_rep == null or sys_rep.?.storage == .unprepared) {
-                sys_rep = ask("prepare\n");
+                sys_rep = ask(.prepare);
                 if (sys_rep) |r| w.publishSystem(r);
             }
             if (sys.nowNs() >= next_scan) {
@@ -602,7 +598,7 @@ fn drain(fd: linux.fd_t) void {
 
 /// Sends the system manager a request (preparing the card can take it a
 /// moment to answer).
-fn ask(request: []const u8) ?proto.Report {
+fn ask(request: proto.Request) ?proto.Report {
     return proto.ask(request, 5000);
 }
 

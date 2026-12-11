@@ -79,7 +79,7 @@ pub const Limits = struct {
     }
 
     /// "<weekday> <weekend> <downtime start> <downtime end> <software>",
-    /// "-" for none, as requests and reports say them.
+    /// "-" for none, as the parental file keeps them.
     pub fn write(l: Limits, w: *std.Io.Writer) !void {
         try writeOpt(w, l.weekday);
         try w.writeByte(' ');
@@ -119,10 +119,16 @@ fn parseOpt(s: []const u8) ?struct { value: ?u16 } {
     return .{ .value = std.fmt.parseInt(u16, s, 10) catch return null };
 }
 
-/// A password, as given (in hex in requests, so any bytes will do).
+/// A password, as given (any bytes will do).
 pub const Password = struct {
-    buf: [max_password]u8 = undefined,
+    buf: [max_password]u8 = @splat(0),
     len: u8 = 0,
+
+    /// Whether it is one `of` would make (what comes over a socket is
+    /// checked).
+    pub fn valid(p: Password) bool {
+        return p.len > 0 and p.len <= max_password;
+    }
 
     pub fn of(text: []const u8) ?Password {
         if (text.len == 0 or text.len > max_password) return null;
@@ -133,23 +139,6 @@ pub const Password = struct {
 
     pub fn slice(p: *const Password) []const u8 {
         return p.buf[0..p.len];
-    }
-
-    /// In hex, as requests carry it.
-    pub fn hex(p: *const Password, buf: *[2 * max_password]u8) []const u8 {
-        const digits = "0123456789abcdef";
-        for (p.slice(), 0..) |c, i| {
-            buf[2 * i] = digits[c >> 4];
-            buf[2 * i + 1] = digits[c & 15];
-        }
-        return buf[0 .. 2 * @as(usize, p.len)];
-    }
-
-    pub fn fromHex(text: []const u8) ?Password {
-        if (text.len == 0 or text.len % 2 != 0 or text.len > 2 * max_password) return null;
-        var p: Password = .{ .len = @intCast(text.len / 2) };
-        _ = std.fmt.hexToBytes(p.buf[0..p.len], text) catch return null;
-        return p;
     }
 };
 
@@ -482,17 +471,11 @@ test "the password: only its hash is kept, and only it unlocks" {
     const back = State.parse(w.buffered());
     try testing.expect(back.on and back.check("correct horse"));
     try testing.expectEqual(s.limits, back.limits);
-    // In hex, as requests carry it.
-    var hex_buf: [2 * max_password]u8 = undefined;
-    const p = Password.of("pa ss").?;
-    try testing.expectEqualStrings("7061207373", p.hex(&hex_buf));
-    try testing.expectEqualStrings("pa ss", Password.fromHex("7061207373").?.slice());
-    try testing.expect(Password.fromHex("7") == null);
     // On, but with no password: off.
     try testing.expect(!State.parse("on yes\n").on);
 }
 
-test "limits, as requests and reports say them" {
+test "limits, as they are kept" {
     var buf: [128]u8 = undefined;
     var w: std.Io.Writer = .fixed(&buf);
     const l: Limits = .{ .weekday = 90, .weekend = null, .downtime = .{ .start = 1260, .end = 420 }, .block_software = false };

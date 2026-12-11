@@ -1045,10 +1045,10 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                         }) catch "";
                         req.respond("200 OK", "text/plain; charset=utf-8", text);
                     },
-                    .restart => if (sys.system.ask("restart\n", 3000)) |r| {
+                    .restart => if (sys.system.ask(.restart, 3000)) |r| {
                         req.respond(if (r.denied) "403 Forbidden" else "200 OK", "text/plain", if (r.denied) "Not allowed\n" else "restarting\n");
                     } else req.respond("503 Service Unavailable", "text/plain", "The system did not answer\n"),
-                    .setup => if (sys.system.ask("setup_again\n", 3000)) |r| {
+                    .setup => if (sys.system.ask(.setup_again, 3000)) |r| {
                         req.respond(if (r.denied) "403 Forbidden" else "200 OK", "text/plain", if (r.denied) "Not allowed\n" else "restarting into setup\n");
                     } else req.respond("503 Service Unavailable", "text/plain", "The system did not answer\n"),
                 }
@@ -2418,10 +2418,10 @@ fn drawPower(power: *power_mod.Menu, renderer: *render.Renderer) void {
 /// ends it: see init's shutdown.zig); or it closes.
 fn powerChoice(choice: power_mod.Choice, power: *power_mod.Menu) void {
     power.close();
-    const req: []const u8 = switch (choice) {
+    const req: sys.system.Request = switch (choice) {
         .cancel => return,
-        .power_off => "power_off\n",
-        .restart => "restart\n",
+        .power_off => .power_off,
+        .restart => .restart,
     };
     print("dazzle-shell: {s}\n", .{if (choice == .power_off) "powering off" else "restarting"});
     if (sys.system.ask(req, 3000) == null) print(sys.log_warning ++ "dazzle-shell: cannot {s}: the system did not answer\n", .{if (choice == .power_off) "power off" else "restart"});
@@ -2462,12 +2462,9 @@ fn lockAfterInput(lock: *lock_mod.Screen, parental: *sys.system.Parental, locked
     // The field takes it at the next frame.
     _ = lock.draw(parental.*);
     if (lock.entry.submitted) {
-        var hex_buf: [2 * sys.parental.max_password]u8 = undefined;
-        var req_buf: [32 + 2 * sys.parental.max_password]u8 = undefined;
         const pw = sys.parental.Password.of(lock.entry.password()) orelse return false;
-        const req = std.fmt.bufPrint(&req_buf, "parental_off {s}\n", .{pw.hex(&hex_buf)}) catch return false;
         lock.entry.clear();
-        const answer = sys.system.ask(req, 5000);
+        const answer = sys.system.ask(.{ .parental_off = pw }, 5000);
         if (answer) |r| if (r.password == true) {
             _ = applyParental(r.parental, parental, locked, lock, quick, renderer);
             return true;
