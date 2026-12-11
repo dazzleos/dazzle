@@ -240,10 +240,9 @@ fn run() !void {
     var ethernet: Ethernet = .{ .default_addressing = config.ethernet_default };
     var w: wifi.Manager = .{};
     w.loadConfig(&config, sys.nowNs());
-    // The report last published, encoded (to see when it changes), and
-    // the subscriber each slot last told (a new one is told it).
-    var last: std.ArrayList(u8) = .empty;
-    var told: [sys.ipc.Server.max_clients]?u32 = @splat(null);
+    // What each topic last published was, and whom it told.
+    var status: Topic = .{ .name = "status", .private = true };
+    var online: Topic = .{ .name = "connected", .private = false };
     while (true) {
         const now = sys.nowNs();
         if (config_dirty) config_dirty = !saveConfig(&config);
@@ -291,7 +290,9 @@ fn run() !void {
             if (config.apply(req)) config_dirty = !saveConfig(&config);
             server.reply(call, report(&ethernet, &w));
         }
-        publish(&server, report(&ethernet, &w), &last, &told);
+        const r = report(&ethernet, &w);
+        status.publish(&server, r);
+        online.publish(&server, r.connected());
     }
 }
 
@@ -303,25 +304,41 @@ fn report(ethernet: *Ethernet, w: *wifi.Manager) proto.Report {
     return r;
 }
 
-/// Sends subscribers `r` if it changed, and new ones it as it is.
-fn publish(server: *sys.ipc.Server, r: proto.Report, last: *std.ArrayList(u8), told: []?u32) void {
-    const gpa = std.heap.page_allocator;
-    var now: std.ArrayList(u8) = .empty;
-    defer now.deinit(gpa);
-    sys.ipc.encode(&now, gpa, r) catch return;
-    if (!std.mem.eql(u8, now.items, last.items)) {
-        last.clearRetainingCapacity();
-        last.appendSlice(gpa, now.items) catch {};
-        server.publish("status", r);
-        for (told, 0..) |*t, i| t.* = if (server.subscribed(i, "status")) server.serial(i) else null;
-        return;
+/// A topic subscribers are told: its value each time it changes, and as it
+/// is when they subscribe. A private one is told only the programs the
+/// manager answers (anyone may subscribe, but hears nothing).
+const Topic = struct {
+    name: []const u8,
+    private: bool,
+    /// The value last published, encoded (to see when it changes).
+    last: std.ArrayList(u8) = .empty,
+    /// The client each slot last told (a new one is told it).
+    told: [sys.ipc.Server.max_clients]?u32 = @splat(null),
+
+    fn publish(t: *Topic, server: *sys.ipc.Server, value: anytype) void {
+        const gpa = std.heap.page_allocator;
+        var now: std.ArrayList(u8) = .empty;
+        defer now.deinit(gpa);
+        sys.ipc.encode(&now, gpa, value) catch return;
+        const changed = !std.mem.eql(u8, now.items, t.last.items);
+        if (changed) {
+            t.last.clearRetainingCapacity();
+            t.last.appendSlice(gpa, now.items) catch {};
+        }
+        for (&t.told, 0..) |*told, i| {
+            if (!server.subscribed(i, t.name) or !t.mayHear(server, i)) continue;
+            if (!changed and told.* == server.serial(i)) continue;
+            server.eventTo(i, t.name, value);
+            told.* = server.serial(i);
+        }
     }
-    for (told, 0..) |*t, i| {
-        if (!server.subscribed(i, "status") or t.* == server.serial(i)) continue;
-        server.eventTo(i, "status", r);
-        t.* = server.serial(i);
+
+    fn mayHear(t: *const Topic, server: *const sys.ipc.Server, client: usize) bool {
+        if (!t.private) return true;
+        const p = server.peer(client) orelse return false;
+        return isAllowedProgram(p.program());
     }
-}
+};
 
 /// The request a call makes, if it is one (and a right one).
 fn request(frame: sys.ipc.Frame, arena: std.mem.Allocator) ?proto.Request {
@@ -357,6 +374,50 @@ test "calls are requests, if they are right ones" {
     try std.testing.expect(request(.{ .kind = .call, .id = 1, .name = "status", .payload = "" }, fba.allocator()).? == .status);
     try std.testing.expect(request(.{ .kind = .call, .id = 1, .name = "subscribe", .payload = "" }, fba.allocator()) == null);
     try std.testing.expect(request(.{ .kind = .call, .id = 1, .name = "wifi", .payload = bytes.items[0..5] }, fba.allocator()) == null);
+}
+
+test "anyone hears whether the network is connected, but only the programs answered its status" {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/dazzle-network-test-{d}", .{linux.getpid()}, 0);
+    var server: sys.ipc.Server = try .listen(std.testing.allocator, path, proto.service, 0o600);
+    defer {
+        server.deinit();
+        _ = linux.unlink(path);
+    }
+    // This (test) program is not one the manager answers.
+    var online: proto.Connected = .{};
+    defer online.deinit();
+    var status: proto.Subscription = .{};
+    defer status.deinit();
+    try std.testing.expect(online.connectTo(path) != null);
+    try std.testing.expect(status.connectTo(path) != null);
+    var online_topic: Topic = .{ .name = "connected", .private = false };
+    defer online_topic.last.deinit(std.heap.page_allocator);
+    var status_topic: Topic = .{ .name = "status", .private = true };
+    defer status_topic.last.deinit(std.heap.page_allocator);
+    var fds: [1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
+    const step = struct {
+        fn f(s: *sys.ipc.Server, f_: []linux.pollfd) void {
+            const n = s.pollFds(f_);
+            _ = linux.poll(f_.ptr, n, 100);
+            s.ready(f_[0..n]);
+            while (s.next()) |_| {}
+        }
+    }.f;
+    step(&server, &fds);
+    step(&server, &fds);
+    var r: proto.Report = .{ .ready = true };
+    r.addEthernet(.{ .address = .{ 192, 168, 1, 9 } });
+    status_topic.publish(&server, r);
+    online_topic.publish(&server, r.connected());
+    var pfd = [_]linux.pollfd{.{ .fd = online.fd.?, .events = linux.POLL.IN, .revents = 0 }};
+    _ = linux.poll(&pfd, 1, 100);
+    try std.testing.expectEqual(@as(?bool, true), online.pollFrom(path));
+    try std.testing.expect(status.pollFrom(path) == null);
+    // Disconnected: told again.
+    online_topic.publish(&server, false);
+    _ = linux.poll(&pfd, 1, 100);
+    try std.testing.expectEqual(@as(?bool, false), online.pollFrom(path));
 }
 
 test {

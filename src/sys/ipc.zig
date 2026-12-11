@@ -721,6 +721,11 @@ pub const Server = struct {
         return if (s.clients[client]) |cl| cl.serial else null;
     }
 
+    /// Who the client in slot `client` is, if there is one.
+    pub fn peer(s: *const Server, client: usize) ?*const Peer {
+        return if (s.clients[client]) |*cl| &cl.peer else null;
+    }
+
     /// Whether `call`'s client is subscribed to `topic` (a service sends
     /// a new subscriber the current value with `eventTo`).
     pub fn subscribed(s: *const Server, client: usize, topic: []const u8) bool {

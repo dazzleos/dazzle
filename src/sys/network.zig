@@ -2,12 +2,14 @@
 //! (src/init/network.zig), the one process that configures the network
 //! (Ethernet and Wi-Fi: that needs CAP_NET_ADMIN); it listens on a socket,
 //! /os/sockets/network, and answers only the setup app, the settings app,
-//! and the shell, checked by the program the connecting process runs.
+//! and the shell, checked by the program the connecting process runs. Any
+//! program may follow whether the network is connected (`Connected`).
 //!
 //! The protocol is `sys.ipc`'s, service "network". Each request
 //! (`Request`) is a call named after it ("status", "ethernet" or "wifi"),
 //! its payload the arguments, answered with the `Report` after it; a client
-//! may subscribe to "status", the `Report` each time it changes. Requests
+//! may subscribe to "status", the `Report` each time it changes; any
+//! client to "connected", `Report.connected` each time it changes. Requests
 //! are made by `scanRequest`, `connectRequest`, `ethernetRequest` and the
 //! like:
 //!
@@ -821,6 +823,16 @@ pub const Report = struct {
         return r.networks[0..r.len];
     }
 
+    /// Whether the network is connected: an adapter (wired, or the Wi-Fi
+    /// client) has an address and there are name servers, so other
+    /// machines can be reached by name (the internet's, if the network
+    /// reaches it). Apps that need it say so when it is not.
+    pub fn connected(r: *const Report) bool {
+        if (!r.ready) return false;
+        if (r.ethernetConnected()) return true;
+        return r.connection.state == .connected and r.connection.address != null;
+    }
+
     /// All Wi-Fi adapters reported: `adapters[0..adapter_len]`, or `adapter`
     /// if `adapters` was not populated directly.
     pub fn wifiAdapters(r: *const Report) []const Adapter {
@@ -954,7 +966,33 @@ pub fn askAt(path: []const u8, request: Request) ?Report {
 /// whenever the network changes.
 pub const Subscription = sys.ipc.Subscription(Report, socket_path, service, "status");
 
+/// A live connection to the network manager that says whether the network
+/// is connected (`Report.connected`), first as it is and then each time
+/// that changes. Any program may have one: an app that needs the network
+/// polls it with its window's other descriptors, and shows when it is not.
+///
+///     var online: sys.network.Connected = .{};
+///     online.connect();
+///     ...
+///     if (online.poll()) |c| connected = c;
+pub const Connected = sys.ipc.Subscription(bool, socket_path, service, "connected");
+
 const testing = std.testing;
+
+test "connected: an adapter with an address, and name servers" {
+    var r: Report = .{};
+    try testing.expect(!r.connected());
+    r.addEthernet(.{ .address = .{ 10, 0, 0, 2 } });
+    try testing.expect(!r.connected());
+    r.ready = true;
+    try testing.expect(r.connected());
+    var w: Report = .{ .ready = true };
+    w.connection.state = .addressing;
+    try testing.expect(!w.connected());
+    w.connection.state = .connected;
+    w.connection.address = .{ 10, 0, 0, 3 };
+    try testing.expect(w.connected());
+}
 
 fn net(name: []const u8, mbm: i32, freq: u32, sec: Security) Network {
     var n: Network = .{ .signal_mbm = mbm, .freq_mhz = freq, .security = sec };
