@@ -176,6 +176,8 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
     const settings_path = try sys.appFile(&settings_buf, "dazzle-settings");
     const builtin_apps = [_][]const u8{settings_path};
     var apps = try dock_mod.findApps(gpa, dock_mod.apps_dir, &builtin_apps);
+    // The app the media keys go to: the last to start playing.
+    var media: MediaTarget = .{};
     // Apps installed or removed (from Settings) come and go from the dock,
     // and the sound and appearance settings kept with them are followed.
     // (The keyboard's layout comes from the system manager's reports.)
@@ -622,7 +624,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
         apps_pending = .{};
         if (opener) |*o| {
             o.ready(fds[opener_at..][0..n_opener]);
-            while (o.next()) |call| if (shellCall(o, call, apps, &server, &renderer, runtime_dir) and dock_shown) {
+            while (o.next()) |call| if (shellCall(o, call, apps, &server, &renderer, runtime_dir, &media) and dock_shown) {
                 dock.draw();
                 showDock(&renderer, &dock);
                 panels_damaged = true;
@@ -1104,6 +1106,15 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                 // locked): the volume up, down, or muted, and kept.
                 if (e == .key) if (dock.volume.afterKey(e.key.code)) |v| {
                     if (e.key.pressed) setVolume(v, true, &quick, &dock, &renderer, &audio_devices, &quick_dirty);
+                    continue;
+                };
+                // The media keys go to the app that last started playing,
+                // whichever window is in front (with none, to the window).
+                if (e == .key) if (sys.shell.MediaKey.of(e.key.code)) |key| if (media.app(apps)) |app| {
+                    if (e.key.pressed) {
+                        var keys_path_buf: [96]u8 = undefined;
+                        if (sys.shell.mediaKeysSocket(&keys_path_buf, app.name)) |keys_path| _ = sys.shell.sendMediaKey(keys_path, key);
+                    }
                     continue;
                 };
                 // The power menu showing: the keys and the pointer (and
@@ -2148,11 +2159,42 @@ fn turnFor(orientations: sys.system.Orientations, output: vc4.drm.Output) sys.sy
     return orientations.get(output.port).turn(output.mode.hdisplay, output.mode.vdisplay);
 }
 
+/// The app the media keys go to (by its name: the apps are found again
+/// as they are installed).
+const MediaTarget = struct {
+    name_buf: [64]u8 = undefined,
+    name_len: usize = 0,
+
+    /// The app, if it is still running.
+    fn app(t: *const MediaTarget, apps: []dock_mod.App) ?*dock_mod.App {
+        if (t.name_len == 0) return null;
+        for (apps) |*a| if (std.mem.eql(u8, a.name, t.name_buf[0..t.name_len])) return if (a.pid != null) a else null;
+        return null;
+    }
+
+    /// The app whose process `pid` is, playing: the keys are its.
+    fn played(t: *MediaTarget, apps: []dock_mod.App, pid: linux.pid_t) void {
+        for (apps) |*a| if (a.pid == pid and a.name.len <= t.name_buf.len) {
+            @memcpy(t.name_buf[0..a.name.len], a.name);
+            t.name_len = a.name.len;
+            return;
+        };
+    }
+};
+
 /// An app's call to the shell's service (see `sys.shell`): another app
 /// opened (one running raised, and told what to show; another started,
-/// with it as its argument), or the screen asked about. Returns whether
-/// an app was started.
-fn shellCall(service: *sys.ipc.Server, call: sys.ipc.Server.Call, apps: []dock_mod.App, server: *server_mod.Server, renderer: *const render.Renderer, runtime_dir: ?[:0]const u8) bool {
+/// with it as its argument), the screen asked about, or an app playing.
+/// Returns whether an app was started.
+fn shellCall(service: *sys.ipc.Server, call: sys.ipc.Server.Call, apps: []dock_mod.App, server: *server_mod.Server, renderer: *const render.Renderer, runtime_dir: ?[:0]const u8, media: *MediaTarget) bool {
+    if (std.mem.eql(u8, call.frame.name, "playing")) {
+        var scratch: [64]u8 = undefined;
+        var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+        const p = call.frame.as(sys.shell.Playing, fba.allocator()) catch return false;
+        // Stopped, it keeps the keys (play starts it again), until another plays.
+        if (p.playing) media.played(apps, call.peer.pid);
+        return false;
+    }
     if (std.mem.eql(u8, call.frame.name, "screen")) {
         service.reply(call, sys.shell.Screen{ .width = renderer.width, .height = renderer.height, .port = renderer.port() });
         return false;
