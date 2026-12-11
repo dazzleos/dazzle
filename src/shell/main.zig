@@ -2302,7 +2302,10 @@ fn remoteStatus(gpa: std.mem.Allocator, out: *std.ArrayList(u8), server: *const 
     }
     try out.print(gpa, "apps:\n", .{});
     for (apps) |a| {
-        try out.print(gpa, "  {s}{s}", .{ a.name, if (a.pid != null) " (running)" else "" });
+        try out.print(gpa, "  {s}", .{a.name});
+        // Its version, if it is installed (not built in).
+        if (store.installedVersion(sys.system.apps_dir, a.name)) |v| try out.print(gpa, " {s}", .{v.commit()});
+        if (a.pid != null) try out.print(gpa, " (running)", .{});
         if (a.pid) |pid| if (perf_mod.drmMemoryOf(pid)) |b| try out.print(gpa, ", {d} MB of video memory", .{b / (1024 * 1024)});
         try out.print(gpa, "\n", .{});
     }

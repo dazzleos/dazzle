@@ -3,7 +3,8 @@
 //! (`?code=123456`); one at a time, answered and closed:
 //!
 //!     /status                       the screen, the pointer, the windows
-//!                                   and the apps, as text
+//!                                   and the apps (each installed one's
+//!                                   version), as text
 //!     /screenshot                   the screen, as a PNG
 //!     /screenshot?display=touchscreen
 //!                                   the touchscreen beside the monitor (its
