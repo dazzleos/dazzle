@@ -1,4 +1,4 @@
-//! The Bluetooth page: Bluetooth on or off, the keyboards and mice paired
+//! The Bluetooth page: Bluetooth on or off, the devices paired
 //! (connected or not; each can be forgotten), and adding another: those
 //! found while looking, each to pair with, and, as a keyboard pairs, the
 //! number to type on it.
@@ -44,7 +44,7 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
     // Those paired.
     var any_paired = false;
     for (r.slice()) |*d| if (d.paired) {
-        if (!any_paired) rows.append(a, heading(b, locale.text("Keyboards and mice"))) catch {};
+        if (!any_paired) rows.append(a, heading(b, locale.text("Devices"))) catch {};
         any_paired = true;
         rows.append(a, cx.make(kete.ListItem{
             .headline = nameOf(d),
@@ -61,7 +61,7 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
     if (r.scanning) {
         rows.append(a, cx.make(kete.Row{ .spacing = 12, .cross_axis_alignment = .center, .children = cx.arena.dupe(kete.Widget, &.{
             cx.make(kete.Spinner{ .size = 20 }),
-            cx.make(kete.Expanded{ .child = b.value(locale.text("Turn on your keyboard or mouse and make it ready to pair")) }),
+            cx.make(kete.Expanded{ .child = b.value(locale.text("Turn on your device and make it ready to pair")) }),
             cx.make(kete.TextButton{ .label = locale.text("Stop"), .on_press = if (self.actions) |acts| .of(act(cx, acts, .{}), Act.stopLooking) else null }),
         }) catch &.{} })) catch {};
         const busy = r.pairing.state == .pairing or r.pairing.state == .typing;
@@ -77,7 +77,7 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
         };
     } else {
         rows.append(a, cx.make(kete.Align{ .alignment = .center_left, .height_factor = 1, .child = cx.make(kete.OutlinedButton{
-            .label = locale.text("Add a keyboard or mouse"),
+            .label = locale.text("Add device"),
             .icon = .add,
             .on_press = if (self.actions) |acts| .of(act(cx, acts, .{}), Act.look) else null,
         }) })) catch {};
