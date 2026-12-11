@@ -16,24 +16,15 @@ const proto = sys.reader;
 const speech = sys.speech;
 const print = sys.print;
 
-/// The apps heard at once.
-const max_clients = 8;
-/// The files it is woken by: its socket, the apps', and the speech
-/// service.
-pub const max_fds = 1 + max_clients + 1;
-
-const Client = struct {
-    fd: linux.fd_t,
-    pid: ?linux.pid_t,
-    buf: [proto.max_line]u8 = undefined,
-    len: usize = 0,
-};
+/// The files it is woken by: its service's (its socket, the apps'), and
+/// the speech service's.
+pub const max_fds = 1 + sys.ipc.Server.max_clients + 1;
 
 pub const Reader = struct {
     gpa: std.mem.Allocator,
     on: bool,
-    listener: ?linux.fd_t = null,
-    clients: [max_clients]?Client = @splat(null),
+    /// Its service, for the apps (none: the shell run elsewhere).
+    apps: ?sys.ipc.Server = null,
     speech: ?speech.Client = null,
     /// The language the service was asked to speak.
     language: ?locale.Language = null,
@@ -57,7 +48,7 @@ pub const Reader = struct {
     /// It listens (unless `listen` is false: the shell run elsewhere).
     pub fn init(gpa: std.mem.Allocator, listen: bool) Reader {
         var r: Reader = .{ .gpa = gpa, .on = proto.load() };
-        if (listen) r.listener = sys.shell.listen(proto.socket_path) catch |err| blk: {
+        if (listen) r.apps = sys.ipc.Server.listen(gpa, proto.socket_path, proto.service, 0o600) catch |err| blk: {
             print(sys.log_warning ++ "dazzle-shell: cannot listen on {s}: {s}\n", .{ proto.socket_path, @errorName(err) });
             break :blk null;
         };
@@ -67,11 +58,7 @@ pub const Reader = struct {
     pub fn deinit(r: *Reader) void {
         r.stop();
         if (r.speech) |*c| c.close();
-        for (&r.clients) |*slot| if (slot.*) |c| {
-            sys.close(c.fd);
-            slot.* = null;
-        };
-        if (r.listener) |fd| sys.close(fd);
+        if (r.apps) |*s| s.deinit();
         r.wav.deinit(r.gpa);
         r.queue.deinit(r.gpa);
     }
@@ -93,8 +80,8 @@ pub const Reader = struct {
                 i.* += 1;
             }
         }.f;
-        add(out, &n, r.listener);
-        for (r.clients) |c| add(out, &n, if (c) |x| x.fd else null);
+        // (Always as many, as `service` reads them.)
+        if (r.apps) |*s| n += s.pollFds(out) else for (0..1 + sys.ipc.Server.max_clients) |_| add(out, &n, null);
         add(out, &n, if (r.speech) |c| c.fd else null);
         return n;
     }
@@ -102,16 +89,12 @@ pub const Reader = struct {
     /// Takes what the apps and the speech service have sent (as `fds`,
     /// from `pollFds`, say), with `server` to tell which app is in front.
     pub fn service(r: *Reader, fds: []const linux.pollfd, server: *const server_mod.Server) void {
-        if (fds[0].revents != 0) r.accept();
-        for (&r.clients, fds[1..][0..max_clients]) |*slot, f| {
-            if (f.revents == 0) continue;
-            const c = if (slot.*) |*c| c else continue;
-            if (!r.read(c, server)) {
-                sys.close(c.fd);
-                slot.* = null;
-            }
+        const n = 1 + sys.ipc.Server.max_clients;
+        if (r.apps) |*s| {
+            s.ready(fds[0..n]);
+            while (s.next()) |call| r.heard(call, server);
         }
-        if (fds[1 + max_clients].revents != 0) r.hear();
+        if (fds[n].revents != 0) r.hear();
     }
 
     /// When it is next to be stepped (while it plays).
@@ -142,42 +125,25 @@ pub const Reader = struct {
         r.seen[0] = key;
     }
 
-    fn accept(r: *Reader) void {
-        const l = r.listener orelse return;
-        const rc = linux.accept4(l, null, null, linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK);
-        if (linux.errno(rc) != .SUCCESS) return;
-        const fd: linux.fd_t = @intCast(rc);
-        for (&r.clients) |*slot| if (slot.* == null) {
-            slot.* = .{ .fd = fd, .pid = server_mod.peerPid(fd) };
-            return;
-        };
-        sys.close(fd);
-    }
-
-    /// Reads what `c` sent, and says it; false once it has gone.
-    fn read(r: *Reader, c: *Client, server: *const server_mod.Server) bool {
-        const rc = linux.read(c.fd, c.buf[c.len..].ptr, c.buf.len - c.len);
-        switch (linux.errno(rc)) {
-            .SUCCESS => if (rc == 0) return false,
-            .AGAIN, .INTR => return true,
-            else => return false,
+    /// An app's call: what to say, said.
+    fn heard(r: *Reader, call: sys.ipc.Server.Call, server: *const server_mod.Server) void {
+        const kind = std.meta.stringToEnum(proto.Kind, call.frame.name) orelse return;
+        var scratch: [64]u8 = undefined;
+        var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+        const words = (call.frame.as(proto.Say, fba.allocator()) catch return).text;
+        // What the focus does is heard from the app in front (or one whose
+        // window is still to be shown: just opened).
+        if (kind == .interrupt and call.peer.pid != 0) {
+            const pid = call.peer.pid;
+            if (server.topPid() != pid and server.hasWindow(pid)) return;
         }
-        c.len += rc;
-        var start: usize = 0;
-        while (std.mem.indexOfScalarPos(u8, c.buf[0..c.len], start, '\n')) |end| : (start = end + 1) {
-            const m = proto.Message.parse(c.buf[start..end]) orelse continue;
-            // What the focus does is heard from the app in front (or one
-            // whose window is still to be shown: just opened).
-            if (m.kind == .interrupt) if (c.pid) |pid| {
-                if (server.topPid() != pid and server.hasWindow(pid)) continue;
-            };
-            r.speak(m.text, m.kind);
-        }
-        std.mem.copyForwards(u8, c.buf[0 .. c.len - start], c.buf[start..c.len]);
-        c.len -= start;
-        // A line too long for it: dropped.
-        if (c.len == c.buf.len) c.len = 0;
-        return true;
+        // On one line, as the speech service takes it.
+        var line: [proto.max_line]u8 = undefined;
+        const n = @min(words.len, line.len);
+        for (words[0..n], line[0..n]) |ch, *o| o.* = if (ch == '\n' or ch == '\r') ' ' else ch;
+        const text = std.mem.trim(u8, line[0..n], " ");
+        if (text.len == 0) return;
+        r.speak(text, kind);
     }
 
     /// Says `text`: at once, or after what is being said.

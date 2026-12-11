@@ -399,11 +399,13 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
     while (args.next()) |client| if (!std.mem.eql(u8, client, "--setup")) {
         _ = spawn(client, null, runtime_dir);
     };
-    // Apps asking for another app to be opened.
-    const opener: ?linux.fd_t = if (runtime_dir == null) sys.shell.listen(sys.shell.socket_path) catch |err| blk: {
+    // The shell's service (see `sys.shell`): apps asking for another app
+    // to be opened, or about the screen.
+    var opener: ?sys.ipc.Server = if (runtime_dir == null) sys.ipc.Server.listen(gpa, sys.shell.socket_path, sys.shell.service, 0o600) catch |err| blk: {
         print(sys.log_warning ++ "dazzle-shell: cannot listen on {s}: {s}\n", .{ sys.shell.socket_path, @errorName(err) });
         break :blk null;
     } else null;
+    defer if (opener) |*o| o.deinit();
     // The screen reader, saying what apps tell it (while it is on).
     var reader = reader_mod.Reader.init(gpa, runtime_dir == null);
     defer reader.deinit();
@@ -478,7 +480,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
         // Wait for clients, input, the display (a page flip completing), or
         // the next clock tick; or not at all if a frame is due and can be
         // drawn.
-        var fds: [10 + 2 * max_clients + input.max_devices + reader_mod.max_fds]linux.pollfd = undefined;
+        var fds: [10 + 2 * max_clients + input.max_devices + reader_mod.max_fds + 1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
         fds[0] = .{ .fd = listener, .events = linux.POLL.IN, .revents = 0 };
         fds[1] = .{ .fd = renderer.dev.fd, .events = linux.POLL.IN, .revents = 0 };
         const n_clients = @min(server.clients.items.len, max_clients);
@@ -566,7 +568,8 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
         const remote_index = opener_index + 5;
         const input_watch_index = opener_index + 6;
         const hotplug_index = opener_index + 7;
-        fds[opener_index] = .{ .fd = opener orelse -1, .events = linux.POLL.IN, .revents = 0 };
+        // (The shell's service's are last: see `opener_at`.)
+        fds[opener_index] = .{ .fd = -1, .events = linux.POLL.IN, .revents = 0 };
         fds[net_index] = .{ .fd = net_sub.fd orelse -1, .events = linux.POLL.IN, .revents = 0 };
         fds[sys_index] = .{ .fd = sys_sub.fd orelse -1, .events = linux.POLL.IN, .revents = 0 };
         fds[watch_index] = .{ .fd = apps_watch.fd orelse -1, .events = linux.POLL.IN, .revents = 0 };
@@ -580,7 +583,9 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
         for (server.clients.items[0..n_clients], exits) |c, *f| f.* = .{ .fd = c.pidfd orelse -1, .events = linux.POLL.IN, .revents = 0 };
         const reader_index = hotplug_index + 1 + n_clients;
         const n_reader = reader.pollFds(fds[reader_index..]);
-        _ = linux.poll(&fds, reader_index + n_reader, timeout);
+        const opener_at = reader_index + n_reader;
+        const n_opener = if (opener) |*o| o.pollFds(fds[opener_at..]) else 0;
+        _ = linux.poll(&fds, opener_at + n_opener, timeout);
         reader.service(fds[reader_index..][0..n_reader], &server);
         reader.step(sys.nowNs());
         reader.follow(server.topWindow());
@@ -615,13 +620,14 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
         // (/data was made ready: the system manager reports it).
         var apps_changes = apps_pending;
         apps_pending = .{};
-        if (fds[opener_index].revents != 0) if (opener) |l| {
-            if (openApp(l, apps, &server, &renderer, runtime_dir) and dock_shown) {
+        if (opener) |*o| {
+            o.ready(fds[opener_at..][0..n_opener]);
+            while (o.next()) |call| if (shellCall(o, call, apps, &server, &renderer, runtime_dir) and dock_shown) {
                 dock.draw();
                 showDock(&renderer, &dock);
                 panels_damaged = true;
-            }
-        };
+            };
+        }
         if (fds[net_index].revents != 0) {
             if (net_sub.poll()) |r| if (!r.denied) {
                 quick.network = .fromReport(&r);
@@ -2136,34 +2142,36 @@ fn turnFor(orientations: sys.system.Orientations, output: vc4.drm.Output) sys.sy
     return orientations.get(output.port).turn(output.mode.hdisplay, output.mode.vdisplay);
 }
 
-/// An app asks for another to be opened (see `sys.shell`): one running is
-/// raised, and told what to show; another is started, with it as its
-/// argument. Returns whether an app was started. (Or it asks the screen's
-/// size.)
-fn openApp(listener: linux.fd_t, apps: []dock_mod.App, server: *server_mod.Server, renderer: *const render.Renderer, runtime_dir: ?[:0]const u8) bool {
-    var buf: [160]u8 = undefined;
-    const got = sys.shell.accept(listener, &buf) orelse return false;
-    defer sys.close(got.fd);
-    const parsed = sys.shell.Request.parse(got.line) orelse {
-        _ = linux.write(got.fd, "unknown\n", 8);
+/// An app's call to the shell's service (see `sys.shell`): another app
+/// opened (one running raised, and told what to show; another started,
+/// with it as its argument), or the screen asked about. Returns whether
+/// an app was started.
+fn shellCall(service: *sys.ipc.Server, call: sys.ipc.Server.Call, apps: []dock_mod.App, server: *server_mod.Server, renderer: *const render.Renderer, runtime_dir: ?[:0]const u8) bool {
+    if (std.mem.eql(u8, call.frame.name, "screen")) {
+        service.reply(call, sys.shell.Screen{ .width = renderer.width, .height = renderer.height, .port = renderer.port() });
+        return false;
+    }
+    if (!std.mem.eql(u8, call.frame.name, "open")) {
+        service.fail(call, "unknown_method", call.frame.name);
+        return false;
+    }
+    var scratch: [64]u8 = undefined;
+    var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+    const req = call.frame.as(sys.shell.Open, fba.allocator()) catch {
+        service.fail(call, "bad_arguments", "");
         return false;
     };
-    const req = switch (parsed) {
-        .open => |o| o,
-        .screen => {
-            var size_buf: [32]u8 = undefined;
-            const line = std.fmt.bufPrint(&size_buf, "{d} {d} {s}\n", .{ renderer.width, renderer.height, @tagName(renderer.port()) }) catch return false;
-            _ = linux.write(got.fd, line.ptr, line.len);
-            return false;
-        },
-    };
+    if (!req.valid()) {
+        service.fail(call, "bad_arguments", "not an app's name");
+        return false;
+    }
     const app = for (apps) |*a| {
         if (std.mem.eql(u8, a.name, req.app)) break a;
     } else {
-        _ = linux.write(got.fd, "unknown\n", 8);
+        service.fail(call, "not_found", req.app);
         return false;
     };
-    _ = linux.write(got.fd, "opened\n", 7);
+    service.reply(call, {});
     return openAt(app, req.what, server, runtime_dir);
 }
 
@@ -2175,12 +2183,7 @@ fn openAt(app: *dock_mod.App, what: ?[]const u8, server: *server_mod.Server, run
         _ = server.raise(pid);
         if (what) |w| {
             var path_buf: [96]u8 = undefined;
-            var line_buf: [80]u8 = undefined;
-            var none: [0]u8 = .{};
-            if (sys.shell.appSocket(&path_buf, app.name)) |path| {
-                const line = std.fmt.bufPrint(&line_buf, "{s}\n", .{w}) catch return false;
-                _ = sys.shell.send(path, line, &none);
-            }
+            if (sys.shell.appSocket(&path_buf, app.name)) |path| _ = sys.shell.show(path, w);
         }
         return false;
     }

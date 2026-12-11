@@ -1,44 +1,53 @@
-//! Asking the shell to open an app: one app can send the user to another
-//! (the Data Logger to Settings' GPIO page, say). The shell listens on
-//! /os/sockets/shell; a client connects and sends one line:
+//! The shell's service (see `sys.ipc`): one app can send the user to
+//! another (the Data Logger to Settings' GPIO page), and an app can ask
+//! about the screen. It is service "shell", on /os/sockets/shell:
 //!
-//!     open <app> [<what>]
+//!     open `Open`         opens the app (by its program's name,
+//!                         "dazzle-settings"), showing `what` if given (an
+//!                         argument it understands: "gpio"). One not
+//!                         running is started with it as its argument; one
+//!                         running is brought to the front and told it,
+//!                         by its own socket (below). Fails "not_found"
+//!                         for an app there is not.
+//!     screen              the screen the desktop is on: answered `Screen`.
 //!
-//! naming the app by its program's name ("dazzle-settings") and, if it
-//! likes, what the app is to show (an argument it understands: "gpio").
-//! The shell answers "opened" or "unknown". An app not running is started
-//! with <what> as its argument; one running is brought to the front, and
-//! <what> is sent on to it, on its own socket (/os/sockets/app-<app>), if
-//! it has one: a line, "<what>".
+//! An app that can be told what to show listens as service "app" on
+//! /os/sockets/app-<name> (`appSocket`), for one-way calls:
 //!
-//!     screen
-//!
-//! asks the size of the screen the desktop is on (its background, as
-//! turned), and the port its display is on: the shell answers "<width>
-//! <height> <port>" ("1920 1080 hdmi0").
+//!     show `Show`         shows `what`.
 
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");
+const ipc = sys.ipc;
 
+pub const service = "shell";
 pub const socket_path = "/os/sockets/shell";
 
-pub const Request = union(enum) {
-    open: struct { app: []const u8, what: ?[]const u8 },
-    screen,
+/// An app's own service, at `appSocket`.
+pub const app_service = "app";
 
-    pub fn parse(line: []const u8) ?Request {
-        var f = std.mem.tokenizeAny(u8, line, " \n");
-        const verb = f.next() orelse return null;
-        if (std.mem.eql(u8, verb, "screen")) return if (f.next() == null) .screen else null;
-        if (!std.mem.eql(u8, verb, "open")) return null;
-        const app = f.next() orelse return null;
-        if (!validWord(app)) return null;
-        const what = f.next();
-        if (what) |w| if (!validWord(w)) return null;
-        if (f.next() != null) return null;
-        return .{ .open = .{ .app = app, .what = what } };
+/// `open`'s arguments.
+pub const Open = struct {
+    app: []const u8,
+    what: ?[]const u8 = null,
+
+    /// Whether its names are plain: letters, digits, '-' and '_'.
+    pub fn valid(o: Open) bool {
+        if (!validWord(o.app)) return false;
+        if (o.what) |w| if (!validWord(w)) return false;
+        return true;
     }
+};
+
+/// `show`'s arguments.
+pub const Show = struct { what: []const u8 };
+
+/// The screen the desktop is on: its size, and its display's port.
+pub const Screen = struct {
+    width: u32,
+    height: u32,
+    port: sys.system.Port,
 };
 
 /// Names and arguments are plain: letters, digits, '-' and '_'.
@@ -53,119 +62,64 @@ pub fn appSocket(buf: []u8, name: []const u8) ?[:0]const u8 {
     return std.mem.printSentinel(buf, "/os/sockets/app-{s}", .{name}, 0) catch null;
 }
 
-/// Asks the shell to open `app`, showing `what`. Returns whether it did.
-pub fn open(app: []const u8, what: ?[]const u8) bool {
-    var req: [160]u8 = undefined;
-    const line = if (what) |w| std.fmt.bufPrint(&req, "open {s} {s}\n", .{ app, w }) else std.fmt.bufPrint(&req, "open {s}\n", .{app});
-    var answer: [32]u8 = undefined;
-    const got = send(socket_path, line catch return false, &answer) orelse return false;
-    return std.mem.startsWith(u8, got, "opened");
+/// Calls the shell, waiting up to a second for its answer.
+fn ask(comptime Reply: type, method: []const u8, args: anytype) ?ipc.Client.Result(Reply) {
+    var mem: [8 * 1024]u8 = undefined;
+    var fba: std.heap.FixedBufferAllocator = .init(&mem);
+    var client = ipc.Client.connect(fba.allocator(), socket_path, service) catch return null;
+    defer client.deinit();
+    return client.callWait(Reply, method, args, fba.allocator(), 1000) catch null;
 }
 
-/// The screen the desktop is on: its size, and its display's port.
-pub const Screen = struct {
-    width: u32,
-    height: u32,
-    port: sys.system.Port,
-};
+/// Asks the shell to open `app`, showing `what`. Returns whether it did.
+pub fn open(app: []const u8, what: ?[]const u8) bool {
+    const r = ask(void, "open", Open{ .app = app, .what = what }) orelse return false;
+    return r == .ok;
+}
 
 /// The screen the desktop is on (null: no shell to ask).
 pub fn screen() ?Screen {
-    var answer: [48]u8 = undefined;
-    return parseScreen(send(socket_path, "screen\n", &answer) orelse return null);
-}
-
-fn parseScreen(answer: []const u8) ?Screen {
-    var f = std.mem.tokenizeAny(u8, answer, " \n");
-    const w = std.fmt.parseInt(u32, f.next() orelse return null, 10) catch return null;
-    const h = std.fmt.parseInt(u32, f.next() orelse return null, 10) catch return null;
-    const port = std.meta.stringToEnum(sys.system.Port, f.next() orelse return null) orelse return null;
-    return .{ .width = w, .height = h, .port = port };
-}
-
-/// Sends `line` to the socket at `path`, and reads the answer (if `answer`
-/// has room for one). Null if the socket is not there.
-pub fn send(path: []const u8, line: []const u8, answer: []u8) ?[]const u8 {
-    const fd: linux.fd_t = @intCast(sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0)) catch return null);
-    defer sys.close(fd);
-    var addr: linux.sockaddr.un = .{ .path = @splat(0) };
-    if (path.len >= addr.path.len) return null;
-    @memcpy(addr.path[0..path.len], path);
-    _ = sys.check(linux.connect(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un))) catch return null;
-    _ = sys.check(linux.write(fd, line.ptr, line.len)) catch return null;
-    if (answer.len == 0) return answer[0..0];
-    // A second at most.
-    var pfd = [1]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
-    if (linux.poll(&pfd, 1, 1000) <= 0) return null;
-    const n = sys.check(linux.read(fd, answer.ptr, answer.len)) catch return null;
-    return answer[0..n];
-}
-
-/// Listens on the Unix socket at `path` (replacing a stale one), without
-/// blocking.
-pub fn listen(path: [:0]const u8) !linux.fd_t {
-    const fd: linux.fd_t = @intCast(try sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0)));
-    errdefer sys.close(fd);
-    _ = linux.unlink(path);
-    var addr: linux.sockaddr.un = .{ .path = @splat(0) };
-    if (path.len >= addr.path.len) return error.NameTooLong;
-    @memcpy(addr.path[0..path.len], path);
-    _ = try sys.check(linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un)));
-    _ = try sys.check(linux.listen(fd, 4));
-    return fd;
-}
-
-/// Takes a connection waiting on `listener` and reads its line (into
-/// `buf`), without the newline; null if there is none. The connection is
-/// returned too, to answer on (the caller closes it).
-pub fn accept(listener: linux.fd_t, buf: []u8) ?struct { fd: linux.fd_t, line: []const u8 } {
-    const rc = linux.accept4(listener, null, null, linux.SOCK.CLOEXEC);
-    if (linux.errno(rc) != .SUCCESS) return null;
-    const fd: linux.fd_t = @intCast(rc);
-    var pfd = [1]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
-    if (linux.poll(&pfd, 1, 200) <= 0) {
-        sys.close(fd);
-        return null;
-    }
-    const n = sys.check(linux.read(fd, buf.ptr, buf.len)) catch {
-        sys.close(fd);
-        return null;
+    const r = ask(Screen, "screen", {}) orelse return null;
+    return switch (r) {
+        .ok => |s| s,
+        .err => null,
     };
-    return .{ .fd = fd, .line = std.mem.trimEnd(u8, buf[0..n], "\n") };
+}
+
+/// Tells the app listening at `path` to show `what`, without waiting
+/// (false if it could not be told).
+pub fn show(path: []const u8, what: []const u8) bool {
+    const fd = ipc.connectTo(path) catch return false;
+    defer sys.close(fd);
+    return ipc.onewayNow(fd, "show", Show{ .what = what });
 }
 
 const testing = std.testing;
 
-test "requests" {
-    const r = Request.parse("open dazzle-settings gpio\n").?.open;
-    try testing.expectEqualStrings("dazzle-settings", r.app);
-    try testing.expectEqualStrings("gpio", r.what.?);
-    try testing.expect(Request.parse("open dazzle-files").?.open.what == null);
-    try testing.expect(Request.parse("screen\n").? == .screen);
-    try testing.expect(Request.parse("screen 1") == null);
-    try testing.expectEqual(@as(?Screen, .{ .width = 1920, .height = 1080, .port = .hdmi1 }), parseScreen("1920 1080 hdmi1\n"));
-    try testing.expect(parseScreen("1920 1080") == null);
-    try testing.expect(Request.parse("open ../x") == null);
-    try testing.expect(Request.parse("open a b c") == null);
-    try testing.expect(Request.parse("close a") == null);
-    try testing.expect(Request.parse("open") == null);
-}
-
-test "an app's socket, and a line over it" {
+test "opening an app, the screen, and showing a page in an app" {
+    try testing.expect((Open{ .app = "dazzle-settings", .what = "gpio" }).valid());
+    try testing.expect(!(Open{ .app = "../x" }).valid());
+    try testing.expect(!(Open{ .app = "a", .what = "b c" }).valid());
     var buf: [64]u8 = undefined;
     try testing.expectEqualStrings("/os/sockets/app-dazzle-settings", appSocket(&buf, "dazzle-settings").?);
+    // An app's socket: shown a page, as the shell tells it.
     var path_buf: [64]u8 = undefined;
     const path = try std.mem.printSentinel(&path_buf, "/tmp/dazzle-shell-test-{d}", .{linux.getpid()}, 0);
-    const l = try listen(path);
+    var app = try ipc.Server.listen(testing.allocator, path, app_service, 0o600);
     defer {
-        sys.close(l);
+        app.deinit();
         _ = linux.unlink(path);
     }
-    var none: [0]u8 = .{};
-    try testing.expect(send(path, "gpio\n", &none) != null);
-    var line_buf: [32]u8 = undefined;
-    const got = accept(l, &line_buf).?;
-    defer sys.close(got.fd);
-    try testing.expectEqualStrings("gpio", got.line);
-    try testing.expect(send("/nonexistent/socket", "x\n", &none) == null);
+    // Told (it hangs up at once), it takes it in.
+    try testing.expect(show(path, "gpio"));
+    var fds: [1 + ipc.Server.max_clients]linux.pollfd = undefined;
+    const n = app.pollFds(&fds);
+    _ = linux.poll(&fds, n, 100);
+    app.ready(fds[0..n]);
+    const call = app.next().?;
+    try testing.expectEqualStrings("show", call.frame.name);
+    try testing.expectEqual(ipc.Kind.oneway, call.frame.kind);
+    try testing.expectEqualStrings("gpio", (try call.frame.as(Show, testing.allocator)).what);
+    try testing.expect(app.next() == null);
+    try testing.expect(!show("/nonexistent/socket", "x"));
 }

@@ -75,9 +75,19 @@ const Root = struct {
 
 /// The files that wake the loop, kept in step with kete_vc4's.
 const Wakes = struct {
-    fds: [4]?linux.fd_t = @splat(null),
+    const max = 3 + 1 + sys.ipc.Server.max_clients;
+    fds: [max]?linux.fd_t = @splat(null),
 
-    fn set(w: *Wakes, host: *kete_vc4.Host, want: [4]?linux.fd_t) void {
+    /// Wakes on `others`, and on `pages`' sockets (its listener's and its
+    /// clients').
+    fn set(w: *Wakes, host: *kete_vc4.Host, pages: ?*const sys.ipc.Server, others: [3]?linux.fd_t) void {
+        var want: [max]?linux.fd_t = @splat(null);
+        for (others, 0..) |fd, i| want[i] = fd;
+        if (pages) |p| {
+            var pfds: [1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
+            const n = p.pollFds(&pfds);
+            for (pfds[0..n], want[3..][0..n]) |f, *o| o.* = if (f.fd >= 0) f.fd else null;
+        }
         for (w.fds) |had| if (had) |fd| if (std.mem.indexOfScalar(?linux.fd_t, &want, fd) == null) host.wakeOn(fd, false);
         for (want) |wanted| if (wanted) |fd| if (std.mem.indexOfScalar(?linux.fd_t, &w.fds, fd) == null) host.wakeOn(fd, true);
         w.fds = want;
@@ -193,9 +203,11 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
     var pending_gpio = first_gpio;
     var sock_buf: [64]u8 = undefined;
     const sock_path = sys.shell.appSocket(&sock_buf, "dazzle-settings").?;
-    const pages_fd: ?linux.fd_t = sys.shell.listen(sock_path) catch null;
-    defer if (pages_fd) |fd| {
-        sys.close(fd);
+    // Its own service ("app": see `sys.shell`): a page to show, as
+    // another app asks the shell.
+    var pages: ?sys.ipc.Server = sys.ipc.Server.listen(gpa, sock_path, sys.shell.app_service, 0o600) catch null;
+    defer if (pages) |*p| {
+        p.deinit();
         _ = linux.unlink(sock_path);
     };
 
@@ -217,7 +229,7 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
     var next_update: u64 = sys.nowNs() + std.time.ns_per_s;
     var last_transfer: [2]store.Transfer = .{ .{}, .{} };
     while (true) {
-        wakes.set(&host, .{ pages_fd, net_sub.fd, updater.sub.fd, if (view.shownPage(window.ui) == .log) syslog.fd else null });
+        wakes.set(&host, if (pages) |*p| p else null, .{ net_sub.fd, updater.sub.fd, if (view.shownPage(window.ui) == .log) syslog.fd else null });
         const board_page = view.shownPage(window.ui) == .board;
         // While something downloads: how far it has got, four times a second.
         const downloading = apps.job != null or updater.job != null;
@@ -576,14 +588,17 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
         }
 
         // Another app asked (through the shell) for a page to be shown.
-        if (pages_fd) |fd| {
-            var line_buf: [64]u8 = undefined;
-            while (sys.shell.accept(fd, &line_buf)) |got| {
-                sys.close(got.fd);
-                if (std.mem.eql(u8, got.line, "gpio")) {
+        if (pages) |*service| {
+            service.readAll();
+            while (service.next()) |call| {
+                if (!std.mem.eql(u8, call.frame.name, "show")) continue;
+                var scratch: [64]u8 = undefined;
+                var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+                const what = (call.frame.as(sys.shell.Show, fba.allocator()) catch continue).what;
+                if (std.mem.eql(u8, what, "gpio")) {
                     pending_page = .board;
                     pending_gpio = true;
-                } else if (std.meta.stringToEnum(view.Page, got.line)) |p| {
+                } else if (std.meta.stringToEnum(view.Page, what)) |p| {
                     pending_page = p;
                 }
             }

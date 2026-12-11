@@ -4,15 +4,14 @@
 //! kete_vc4 does from each window's accessibility tree: what has the
 //! focus, and what changes in it.
 //!
-//! It listens on /os/sockets/reader. An app connects and sends lines:
+//! It is service "reader" (see `sys.ipc`), on /os/sockets/reader. An app
+//! connects and makes one-way calls (nothing is answered), each `Say`:
 //!
-//!     interrupt <text>    say it now, stopping what is being said (the
+//!     interrupt           say it now, stopping what is being said (the
 //!                         focus moved, a value changed, a key typed);
 //!                         only the app with the keyboard is heard
-//!     queue <text>        say it once what is being said is said (an
+//!     queue               say it once what is being said is said (an
 //!                         announcement); any app is heard
-//!
-//! Nothing is answered.
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -26,19 +25,10 @@ pub const max_line = 1024;
 
 pub const Kind = enum { interrupt, queue };
 
-/// A line, read.
-pub const Message = struct {
-    kind: Kind,
-    text: []const u8,
+/// What `interrupt` and `queue` take: the text to say.
+pub const Say = struct { text: []const u8 };
 
-    pub fn parse(line: []const u8) ?Message {
-        const space = std.mem.indexOfScalar(u8, line, ' ') orelse return null;
-        const kind = std.meta.stringToEnum(Kind, line[0..space]) orelse return null;
-        const text = std.mem.trim(u8, line[space + 1 ..], " \r");
-        if (text.len == 0) return null;
-        return .{ .kind = kind, .text = text };
-    }
-};
+pub const service = "reader";
 
 /// Whether it is on.
 pub fn load() bool {
@@ -65,25 +55,15 @@ pub const Client = struct {
         c.fd = null;
     }
 
-    /// Sends `text` (its line breaks made spaces, cut to `max_line`), or
-    /// drops it if the shell cannot be reached.
+    /// Sends `text` (cut to `max_line`), or drops it if the shell cannot
+    /// be reached, or is behind: an app is never held up by it.
     pub fn send(c: *Client, kind: Kind, text: []const u8) void {
-        var line: [max_line]u8 = undefined;
-        const head = @tagName(kind);
-        @memcpy(line[0..head.len], head);
-        line[head.len] = ' ';
-        var n = head.len + 1;
-        for (text[0..@min(text.len, line.len - n - 1)]) |ch| {
-            line[n] = if (ch == '\n' or ch == '\r') ' ' else ch;
-            n += 1;
-        }
-        line[n] = '\n';
-        n += 1;
+        const say: Say = .{ .text = text[0..@min(text.len, max_line)] };
         for (0..2) |_| {
             const fd = c.connected() orelse return;
-            const rc = linux.sendto(fd, &line, n, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
-            if (linux.errno(rc) == .SUCCESS) return;
-            // The shell went (and may be back): once more, connecting again.
+            if (sys.ipc.onewayNow(fd, @tagName(kind), say)) return;
+            // The shell went (and may be back), or is behind (and part of
+            // it may have gone): once more, connecting again.
             c.close();
         }
     }
@@ -110,24 +90,36 @@ pub const Client = struct {
     }
 };
 
-test "lines" {
-    const m = Message.parse("interrupt OK, button").?;
-    try std.testing.expectEqual(Kind.interrupt, m.kind);
-    try std.testing.expectEqualStrings("OK, button", m.text);
-    try std.testing.expectEqual(Kind.queue, Message.parse("queue Saved\r").?.kind);
-    try std.testing.expect(Message.parse("queue  ") == null);
-    try std.testing.expect(Message.parse("shout hello") == null);
-    try std.testing.expect(Message.parse("interrupt") == null);
-}
-
-test "an app's lines reach the shell" {
-    var fds: [2]i32 = undefined;
-    _ = try sys.check(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &fds));
-    defer sys.close(fds[1]);
-    var c: Client = .{ .fd = fds[0] };
+test "an app's words reach the shell" {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/dazzle-reader-test-{d}", .{linux.getpid()}, 0);
+    var server = try sys.ipc.Server.listen(std.testing.allocator, path, service, 0o600);
+    defer {
+        server.deinit();
+        _ = linux.unlink(path);
+    }
+    var c: Client = .{ .path = path };
     defer c.close();
     c.send(.interrupt, "Name, edit text,\nAda");
-    var buf: [64]u8 = undefined;
-    const n = linux.read(fds[1], &buf, buf.len);
-    try std.testing.expectEqualStrings("interrupt Name, edit text, Ada\n", buf[0..n]);
+    c.send(.queue, "Saved");
+    var fds: [1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
+    var got: usize = 0;
+    var tries: usize = 0;
+    while (got < 2 and tries < 5) : (tries += 1) {
+        const n = server.pollFds(&fds);
+        _ = linux.poll(&fds, n, 100);
+        server.ready(fds[0..n]);
+        while (server.next()) |call| {
+            const say = try call.frame.as(Say, std.testing.allocator);
+            if (got == 0) {
+                try std.testing.expectEqualStrings("interrupt", call.frame.name);
+                try std.testing.expectEqualStrings("Name, edit text,\nAda", say.text);
+            } else try std.testing.expectEqualStrings("queue", call.frame.name);
+            got += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 2), got);
+    // No shell: dropped, not waited for.
+    var none: Client = .{ .path = "/nonexistent/reader" };
+    none.send(.queue, "x");
 }

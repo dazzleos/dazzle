@@ -344,6 +344,31 @@ fn writeAll(fd: linux.fd_t, bytes: []const u8) bool {
     return true;
 }
 
+/// Sends `method`'s one-way call on `fd` without waiting, for a client
+/// that must never be held up (an app telling the screen reader what has
+/// the focus): false if it could not all go at once (the other end is
+/// behind, or gone). Then part of the frame may have gone: the connection
+/// is to be closed (and made again for the next).
+pub fn onewayNow(fd: linux.fd_t, method: []const u8, args: anytype) bool {
+    var buf: [4096]u8 = undefined;
+    var fba: std.heap.FixedBufferAllocator = .init(&buf);
+    var out: std.ArrayList(u8) = .empty;
+    appendFrame(&out, fba.allocator(), .oneway, 0, method, args) catch return false;
+    const n = linux.sendto(fd, out.items.ptr, out.items.len, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
+    return linux.errno(n) == .SUCCESS and n == out.items.len;
+}
+
+/// Connects to the socket at `path` (blocking only while it does).
+pub fn connectTo(path: []const u8) !linux.fd_t {
+    const fd: linux.fd_t = @intCast(try sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0)));
+    errdefer sys.close(fd);
+    var addr: linux.sockaddr.un = .{ .path = @splat(0) };
+    if (path.len >= addr.path.len) return error.NameTooLong;
+    @memcpy(addr.path[0..path.len], path);
+    _ = try sys.check(linux.connect(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un)));
+    return fd;
+}
+
 fn send(gpa: std.mem.Allocator, fd: linux.fd_t, kind: Kind, id: u32, name: []const u8, payload: anytype) bool {
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(gpa);
@@ -454,9 +479,19 @@ pub const Server = struct {
         }
     }
 
+    /// Takes new clients, and reads what each has sent, without waiting:
+    /// for a loop that does not know which of `pollFds`' sockets woke it.
+    pub fn readAll(s: *Server) void {
+        s.accept();
+        for (&s.clients) |*c| {
+            const cl = &(c.* orelse continue);
+            if (!cl.inbox.fill(s.gpa, cl.fd)) cl.gone = true;
+        }
+    }
+
     fn accept(s: *Server) void {
         while (true) {
-            const rc = linux.accept4(s.listener, null, null, linux.SOCK.CLOEXEC);
+            const rc = linux.accept4(s.listener, null, null, linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK);
             if (linux.errno(rc) != .SUCCESS) return;
             const fd: linux.fd_t = @intCast(rc);
             const slot = for (&s.clients) |*c| {
@@ -465,11 +500,14 @@ pub const Server = struct {
                 sys.close(fd);
                 continue;
             };
-            if (!send(s.gpa, fd, .hello, 0, s.name, Hello{})) {
-                sys.close(fd);
-                continue;
-            }
             slot.* = .{ .fd = fd, .peer = .of(fd) };
+            // Gone already (a one-way call sent, and hung up): what it
+            // sent is still read.
+            if (!send(s.gpa, fd, .hello, 0, s.name, Hello{})) {
+                const cl = &slot.*.?;
+                _ = cl.inbox.fill(s.gpa, fd);
+                cl.gone = true;
+            }
         }
     }
 
@@ -580,13 +618,7 @@ pub const Client = struct {
 
     /// Connects to service `name` at `path`.
     pub fn connect(gpa: std.mem.Allocator, path: []const u8, name: []const u8) !Client {
-        const fd: linux.fd_t = @intCast(try sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0)));
-        errdefer sys.close(fd);
-        var addr: linux.sockaddr.un = .{ .path = @splat(0) };
-        if (path.len >= addr.path.len) return error.NameTooLong;
-        @memcpy(addr.path[0..path.len], path);
-        _ = try sys.check(linux.connect(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un)));
-        return .{ .gpa = gpa, .fd = fd, .service = name };
+        return .{ .gpa = gpa, .fd = try connectTo(path), .service = name };
     }
 
     pub fn deinit(c: *Client) void {
