@@ -1,5 +1,5 @@
 //! The settings app's window, as widgets: pages, chosen with the tabs on
-//! the left, about the Wi-Fi networks around, Ethernet, sound, appearance,
+//! the left, about the Wi-Fi networks around, Ethernet, Bluetooth, sound, appearance,
 //! the board, software, resources in use, language and keyboard, parental
 //! controls, and the system's log. What is asked of the network manager, and of the store,
 //! goes to the main loop through `Actions`.
@@ -19,6 +19,7 @@ const audio = @import("audio");
 
 pub const wifi_view = @import("wifi_view.zig");
 pub const ethernet_view = @import("ethernet_view.zig");
+pub const bluetooth_view = @import("bluetooth_view.zig");
 pub const sound_view = @import("sound_view.zig");
 pub const appearance_view = @import("appearance_view.zig");
 pub const board_view = @import("board_view.zig");
@@ -38,6 +39,8 @@ pub const Actions = struct {
     /// The Wi-Fi adapter chosen (when there is more than one), and how it gets its address.
     wifi_adapter: ?info.Str(16) = null,
     wifi_addressing: ?info.manager.Addressing = null,
+    /// What to ask of the Bluetooth manager.
+    bluetooth: ?@import("sys").bluetooth.Request = null,
     /// How the wired adapter gets its address, and which adapter (empty for
     /// the first).
     ethernet: ?info.manager.Addressing = null,
@@ -184,6 +187,8 @@ pub const Settings = struct {
     parental_wrong: bool = false,
     /// What the network manager last said; null if it could not be asked.
     manager: ?*const info.manager.Report = null,
+    /// What the Bluetooth manager last said; null until it has.
+    bluetooth: ?*const @import("sys").bluetooth.Report = null,
     /// The apps that can be installed, and how installing goes.
     apps: software_view.Apps = .{},
     /// The keyboard's language pack (its full input method), if it has one.
@@ -203,6 +208,7 @@ pub const Settings = struct {
         page: Page = .wifi,
         wifi: wifi_view.State = .{},
         ethernet: ethernet_view.State = .{},
+        bluetooth: bluetooth_view.State = .{},
         sound: sound_view.State = .{},
         appearance: appearance_view.State = .{},
         board: board_view.State = .{},
@@ -237,6 +243,7 @@ pub const Settings = struct {
         const right = switch (state.page) {
             .wifi => wifi_view.build(self, b, &state.wifi),
             .ethernet => b.scroll(.ethernet, ethernet_view.build(self, b, &state.ethernet)),
+            .bluetooth => b.scroll(.bluetooth, bluetooth_view.build(self, b, &state.bluetooth)),
             .sound => b.scroll(.sound, sound_view.build(self, b, &state.sound)),
             .appearance => b.scroll(.appearance, appearance_view.build(self, b, &state.appearance)),
             .board => board_view.build(self, b, &state.board),
@@ -268,6 +275,7 @@ const empty_hardware: hardware.Hardware = .{};
 pub const Page = enum {
     wifi,
     ethernet,
+    bluetooth,
     sound,
     appearance,
     board,
@@ -281,6 +289,7 @@ pub const Page = enum {
         return switch (p) {
             .wifi => locale.text(wifi_view.label),
             .ethernet => locale.text(ethernet_view.label),
+            .bluetooth => locale.text(bluetooth_view.label),
             .sound => locale.text(sound_view.label),
             .appearance => locale.text(appearance_view.label),
             .board => locale.text(board_view.label),
@@ -296,6 +305,7 @@ pub const Page = enum {
         return switch (p) {
             .wifi => wifi_view.icon,
             .ethernet => ethernet_view.icon,
+            .bluetooth => bluetooth_view.icon,
             .sound => sound_view.icon,
             .appearance => appearance_view.icon,
             .board => board_view.icon,

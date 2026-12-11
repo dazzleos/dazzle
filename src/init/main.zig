@@ -10,7 +10,9 @@
 //!    /data/system/log (see bootlog.zig);
 //! 3. starts the network manager (see
 //!    network.zig), which brings the wired and Wi-Fi network up in the
-//!    background and answers the settings app, and the log server (which
+//!    background and answers the settings app, the Bluetooth manager (see
+//!    bluetooth.zig), which connects Bluetooth keyboards and mice, and the
+//!    log server (which
 //!    drops to the Dazzle user once it has bound its port); boot never
 //!    waits for the network;
 //! 4. starts the device manager (see devices.zig), which gives the Dazzle
@@ -28,7 +30,7 @@
 //!    user (with --setup until setup has finished), with its output going
 //!    to the kernel log; its dock starts the apps;
 //! 8. reaps exited processes forever (PID 1 must never exit), restarting the
-//!    shell and the network, device, media and system managers if they ever
+//!    shell and the network, Bluetooth, device, media and system managers if they ever
 //!    stop; and, when this start tries an update, keeps it once the shell
 //!    runs, or restarts into the system before if it cannot (see
 //!    trial.zig).
@@ -42,6 +44,7 @@ const sys = @import("sys");
 const logserver = @import("logserver.zig");
 const bootlog = @import("bootlog.zig");
 const network = @import("network.zig");
+const bluetooth = @import("bluetooth.zig");
 const devices = @import("devices.zig");
 const media = @import("media.zig");
 const speech = @import("speech.zig");
@@ -82,6 +85,8 @@ pub fn main() void {
     const name = card.hostname.slice();
     if (name.len > 0) _ = linux.syscall2(.sethostname, @intFromPtr(name.ptr), name.len);
     const network_pid = network.start();
+    // Bluetooth keyboards and mice.
+    const bluetooth_pid = bluetooth.start();
     const log_server_pid = logserver.start();
     const devices_pid = devices.start();
     grantGpuAccess();
@@ -110,7 +115,7 @@ pub fn main() void {
             shutdown.now(.restart, null);
         }
     }
-    reapForever(shell.pid, network_pid, devices_pid, media_pid, sound_pid, speech_pid, system_pid, log_server_pid, card, &watchdog);
+    reapForever(shell.pid, network_pid, bluetooth_pid, devices_pid, media_pid, sound_pid, speech_pid, system_pid, log_server_pid, card, &watchdog);
 }
 
 fn mountPseudoFilesystems() void {
@@ -361,9 +366,10 @@ fn startShell(setup: bool) Started {
 /// Waits for child processes, logging how the shell ends and restarting it.
 /// Processes whose parent exits are re-parented to init, so this also
 /// collects those.
-fn reapForever(first_shell_pid: ?linux.pid_t, first_network_pid: ?linux.pid_t, first_devices_pid: ?linux.pid_t, first_media_pid: ?linux.pid_t, first_sound_pid: ?linux.pid_t, first_speech_pid: ?linux.pid_t, first_system_pid: ?linux.pid_t, log_server_pid: ?linux.pid_t, card: storage.Boot, watchdog: *?trial.Watchdog) noreturn {
+fn reapForever(first_shell_pid: ?linux.pid_t, first_network_pid: ?linux.pid_t, first_bluetooth_pid: ?linux.pid_t, first_devices_pid: ?linux.pid_t, first_media_pid: ?linux.pid_t, first_sound_pid: ?linux.pid_t, first_speech_pid: ?linux.pid_t, first_system_pid: ?linux.pid_t, log_server_pid: ?linux.pid_t, card: storage.Boot, watchdog: *?trial.Watchdog) noreturn {
     var shell_pid = first_shell_pid;
     var network_pid = first_network_pid;
+    var bluetooth_pid = first_bluetooth_pid;
     var devices_pid = first_devices_pid;
     var media_pid = first_media_pid;
     var sound_pid = first_sound_pid;
@@ -387,6 +393,12 @@ fn reapForever(first_shell_pid: ?linux.pid_t, first_network_pid: ?linux.pid_t, f
             print("dazzle: network manager stopped (status 0x{x}); restarting it in 5 s\n", .{status});
             sys.sleepMs(5000);
             network_pid = network.start();
+            continue;
+        }
+        if (pid == bluetooth_pid) {
+            print("dazzle: Bluetooth manager stopped (status 0x{x}); restarting it in 5 s\n", .{status});
+            sys.sleepMs(5000);
+            bluetooth_pid = bluetooth.start();
             continue;
         }
         if (pid == devices_pid) {
@@ -448,6 +460,7 @@ test {
     _ = @import("logserver.zig");
     _ = @import("bootlog.zig");
     _ = @import("network.zig");
+    _ = @import("bluetooth.zig");
     _ = @import("dhcp.zig");
     _ = @import("netconf.zig");
     _ = @import("devices.zig");

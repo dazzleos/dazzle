@@ -46,6 +46,8 @@ pub const Icon = enum {
     developer_board,
     settings_input_component,
     language,
+    // Settings' Bluetooth page.
+    bluetooth,
     // Settings' USB devices.
     keyboard,
     mouse,

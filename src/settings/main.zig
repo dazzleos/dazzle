@@ -75,18 +75,18 @@ const Root = struct {
 
 /// The files that wake the loop, kept in step with kete_vc4's.
 const Wakes = struct {
-    const max = 3 + 1 + sys.ipc.Server.max_clients;
+    const max = 4 + 1 + sys.ipc.Server.max_clients;
     fds: [max]?linux.fd_t = @splat(null),
 
     /// Wakes on `others`, and on `pages`' sockets (its listener's and its
     /// clients').
-    fn set(w: *Wakes, host: *kete_vc4.Host, pages: ?*const sys.ipc.Server, others: [3]?linux.fd_t) void {
+    fn set(w: *Wakes, host: *kete_vc4.Host, pages: ?*const sys.ipc.Server, others: [4]?linux.fd_t) void {
         var want: [max]?linux.fd_t = @splat(null);
         for (others, 0..) |fd, i| want[i] = fd;
         if (pages) |p| {
             var pfds: [1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
             const n = p.pollFds(&pfds);
-            for (pfds[0..n], want[3..][0..n]) |f, *o| o.* = if (f.fd >= 0) f.fd else null;
+            for (pfds[0..n], want[4..][0..n]) |f, *o| o.* = if (f.fd >= 0) f.fd else null;
         }
         for (w.fds) |had| if (had) |fd| if (std.mem.indexOfScalar(?linux.fd_t, &want, fd) == null) host.wakeOn(fd, false);
         for (want) |wanted| if (wanted) |fd| if (std.mem.indexOfScalar(?linux.fd_t, &w.fds, fd) == null) host.wakeOn(fd, true);
@@ -146,6 +146,12 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
     net_sub.connect();
     var next_scan: u64 = 0;
     var was_wifi_page = false;
+    // And the Bluetooth manager's.
+    var bt_report: ?sys.bluetooth.Report = null;
+    var bt_sub: sys.bluetooth.Subscription = .{};
+    defer bt_sub.deinit();
+    bt_sub.connect();
+    var was_bluetooth_page = false;
     var wifi_adapter: info.Str(16) = .{};
     // What the window asks of the network manager (Connect, Disconnect, an
     // Ethernet address).
@@ -230,7 +236,7 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
     var next_update: u64 = sys.nowNs() + std.time.ns_per_s;
     var last_transfer: [2]store.Transfer = .{ .{}, .{} };
     while (true) {
-        wakes.set(&host, if (pages) |*p| p else null, .{ net_sub.fd, updater.sub.fd, if (view.shownPage(window.ui) == .log) syslog.fd else null });
+        wakes.set(&host, if (pages) |*p| p else null, .{ net_sub.fd, bt_sub.fd, updater.sub.fd, if (view.shownPage(window.ui) == .log) syslog.fd else null });
         const board_page = view.shownPage(window.ui) == .board;
         // While something downloads: how far it has got, four times a second.
         const downloading = apps.job != null or updater.job != null;
@@ -539,6 +545,13 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
             dirty = true;
         }
         if (actions.wifi_adapter) |ad| wifi_adapter = ad;
+        if (actions.bluetooth) |req| {
+            if (sys.bluetooth.ask(req)) |r| if (!r.denied) {
+                bt_report = r;
+            };
+            actions.bluetooth = null;
+            dirty = true;
+        }
         if (actions.connect != null or actions.hotspot != null or actions.disconnect or actions.ethernet != null or actions.wifi_addressing != null or actions.wifi_adapter != null) {
             if (actions.ethernet) |eth| report = info.askManager(info.manager.ethernetAdapterRequest(actions.ethernet_adapter.slice(), eth));
             if (actions.wifi_addressing) |addr| report = info.askManager(info.manager.wifiAddressRequest(wifi_adapter.slice(), addr));
@@ -556,6 +569,17 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
             next_scan = sys.nowNs() + 10 * std.time.ns_per_s;
             dirty = true;
         }
+        if (bt_sub.fd == null and !window.suspended) bt_sub.connect();
+        if (bt_sub.poll()) |r| if (!r.denied) {
+            bt_report = r;
+            dirty = true;
+        };
+        // Looking for devices stops when the page is left.
+        const bluetooth_page = view.shownPage(window.ui) == .bluetooth;
+        if (was_bluetooth_page and !bluetooth_page) if (bt_report) |r| if (r.scanning) {
+            _ = sys.bluetooth.ask(.{ .scan = false });
+        };
+        was_bluetooth_page = bluetooth_page;
         if (net_sub.fd == null and !window.suspended) net_sub.connect();
         if (net_sub.poll()) |r| if (!r.denied) {
             report = r;
@@ -647,6 +671,7 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
                 .parental = if (updater.report) |r| r.parental else null,
                 .parental_wrong = parental_wrong,
                 .manager = if (report) |*r| r else null,
+                .bluetooth = if (bt_report) |*r| r else null,
                 .actions = &actions,
                 .language_pack = packState(&apps, chosen.keyboard),
                 .apps = .{
@@ -712,6 +737,7 @@ test {
     _ = view;
     _ = @import("wifi_view.zig");
     _ = @import("ethernet_view.zig");
+    _ = @import("bluetooth_view.zig");
     _ = @import("sound_view.zig");
     _ = @import("appearance_view.zig");
     _ = @import("board_view.zig");

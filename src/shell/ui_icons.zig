@@ -26,7 +26,7 @@ comptime {
         .group, .logout, .send, .volume_up, .volume_down, .volume_mute, .volume_off, .speaker,
         .tv, .music_note, .audio_file, .radio, .palette, .dark_mode, .light_mode, .power_settings_new,
         .wifi_off, .screen_rotation, .keyboard_capslock, .backspace, .space_bar,
-        .keyboard_return, .keyboard_hide,
+        .keyboard_return, .keyboard_hide, .bluetooth,
     };
 }
 

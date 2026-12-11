@@ -22,6 +22,7 @@ const std = @import("std");
 const linux = std.os.linux;
 
 pub const network = @import("network.zig");
+pub const bluetooth = @import("bluetooth.zig");
 pub const system = @import("system.zig");
 pub const media = @import("media.zig");
 pub const ipc = @import("ipc.zig");
@@ -42,6 +43,7 @@ pub const evdev = @import("evdev.zig");
 
 test {
     _ = network;
+    _ = bluetooth;
     _ = system;
     _ = media;
     _ = ipc;
