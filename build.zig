@@ -1624,9 +1624,12 @@ pub fn build(b: *std.Build) void {
         run_mkinitramfs.addPrefixedFileArg(b.fmt("--file=os/backgrounds/{s}.etc1=", .{bg.file}), r.etc1);
     }
     run_mkinitramfs.addPrefixedFileArg("--file=os/backgrounds/CREDITS.txt=", b.path("backgrounds/CREDITS.txt"));
-    // Dazzle's icon in /os/icon.png, and the dock's icons beside each program.
+    // Dazzle's icon in /os/icon.png, and the dock's icons and pictures
+    // beside each program.
     run_mkinitramfs.addPrefixedFileArg("--file=os/icon.png=", b.path("icon.png"));
     addAppIcon(b, run_mkinitramfs, "os/shell/dazzle-settings", .settings);
+    // Its picture, which the dock shows (as Settings shows apps').
+    run_mkinitramfs.addPrefixedFileArg("--file=os/shell/dazzle-settings.png=", b.path("src/settings/icon.png"));
     // The certificates of the authorities HTTPS trusts, for setup and
     // Settings to download apps and updates.
     run_mkinitramfs.step.dependOn(fetchCaCertificates(b));

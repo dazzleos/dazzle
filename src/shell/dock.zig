@@ -6,10 +6,11 @@
 //!
 //! An app is a directory /data/apps/<name> holding its program, also called
 //! <name>, and the files it needs. The shell's own apps are programs beside
-//! it in /os/shell, and cannot be removed. Its icon is a Material icon
-//! (named in <program>.icon, beside the program: "folder") or, without
-//! one, its initial, on a coloured square, with a dot under it while it
-//! runs.
+//! it in /os/shell, and cannot be removed. Its icon is its picture, as
+//! Settings shows it (an installed app's icon.png, beside its program; a
+//! shell app's <program>.png) or, without one, a Material icon (named in
+//! <program>.icon: "folder") or its initial on a coloured square; with a
+//! dot under it while it runs.
 //!
 //! Apps come and go (setup and Settings install them, and Settings removes
 //! them): `AppsWatch` notices /data/apps changing, and `rescan` lists the
@@ -296,13 +297,58 @@ pub const App = struct {
     label: []const u8,
     /// The program: /data/apps/<name>/<name>.
     path: [:0]const u8,
-    /// Its icon, from <program>.icon.
+    /// Its picture (see `Picture.ofProgram`).
+    picture: ?*Picture = null,
+    /// Its icon, from <program>.icon: without a picture.
     icon: ?icons.Icon = null,
     /// Its process, while it runs.
     pid: ?linux.pid_t = null,
 
     fn color(a: *const App) u32 {
         return palette[std.hash.Fnv1a_32.hash(a.name) % palette.len];
+    }
+};
+
+/// An app's picture, decoded: owned by its `App`, and then (once the app
+/// is removed) by its icon shrinking out of the dock.
+pub const Picture = struct {
+    gpa: std.mem.Allocator,
+    pixels: []u32,
+    image: kete.gfx.Image,
+
+    /// The picture of the program at `program`: if it is an installed
+    /// app's (`installed`), its icon.png beside it, or else (a shell
+    /// app's) <program>.png; if
+    /// there is one, of the size apps' icons are.
+    pub fn ofProgram(gpa: std.mem.Allocator, program: []const u8, installed: bool) ?*Picture {
+        var buf: [300]u8 = undefined;
+        const dir = std.fs.path.dirname(program) orelse return null;
+        const path = (if (installed)
+            std.mem.printSentinel(&buf, "{s}/icon.png", .{dir}, 0)
+        else
+            std.mem.printSentinel(&buf, "{s}.png", .{program}, 0)) catch return null;
+        return load(gpa, path);
+    }
+
+    pub fn load(gpa: std.mem.Allocator, path: [:0]const u8) ?*Picture {
+        const bytes = sys.readFileAlloc(gpa, path, 256 * 1024) catch return null;
+        defer gpa.free(bytes);
+        const decoded = kete.gfx.png.decode(gpa, bytes) catch return null;
+        if (decoded.width != store.icon_size or decoded.height != store.icon_size) {
+            gpa.free(decoded.pixels);
+            return null;
+        }
+        const p = gpa.create(Picture) catch {
+            gpa.free(decoded.pixels);
+            return null;
+        };
+        p.* = .{ .gpa = gpa, .pixels = decoded.pixels, .image = .init(decoded.pixels, decoded.width, decoded.height) };
+        return p;
+    }
+
+    pub fn destroy(p: *Picture) void {
+        p.gpa.free(p.pixels);
+        p.gpa.destroy(p);
     }
 };
 
@@ -347,7 +393,7 @@ pub fn findApps(gpa: std.mem.Allocator, dir_path: []const u8, builtin: []const [
             continue;
         }
         const owned = try gpa.dupe(u8, std.fs.path.basename(p));
-        try apps.append(gpa, .{ .name = owned, .label = try label(gpa, owned), .path = path, .icon = iconOf(path) });
+        try apps.append(gpa, .{ .name = owned, .label = try label(gpa, owned), .path = path, .picture = Picture.ofProgram(gpa, path, false), .icon = iconOf(path) });
     }
     return apps.toOwnedSlice(gpa);
 }
@@ -358,6 +404,7 @@ pub fn freeApps(gpa: std.mem.Allocator, apps: []App) void {
         gpa.free(app.name);
         gpa.free(app.label);
         gpa.free(app.path);
+        if (app.picture) |p| p.destroy();
     }
     gpa.free(apps);
 }
@@ -490,7 +537,7 @@ fn addDir(gpa: std.mem.Allocator, apps: *std.ArrayList(App), dir: linux.fd_t, di
                 continue;
             }
             const owned = try gpa.dupe(u8, name);
-            try apps.append(gpa, .{ .name = owned, .label = try label(gpa, owned), .path = path, .icon = iconOf(path) });
+            try apps.append(gpa, .{ .name = owned, .label = try label(gpa, owned), .path = path, .picture = Picture.ofProgram(gpa, path, true), .icon = iconOf(path) });
         }
     }
 }
@@ -600,16 +647,17 @@ pub const Dock = struct {
         k: f32 = 1,
     };
 
-    /// An icon as it is drawn: its colour, and its symbol or its app's
-    /// initial.
+    /// An icon as it is drawn: its picture, or its colour and its symbol
+    /// or its app's initial.
     pub const Look = struct {
+        picture: ?*const Picture = null,
         color: u32 = 0,
         icon: ?icons.Icon = null,
         initial: [4]u8 = undefined,
         initial_len: u8 = 0,
 
         fn of(app: *const App) Look {
-            var l: Look = .{ .color = app.color(), .icon = app.icon };
+            var l: Look = .{ .picture = app.picture, .color = app.color(), .icon = app.icon };
             const n = std.unicode.utf8ByteSequenceLength(app.label[0]) catch 1;
             l.initial_len = @intCast(@min(n, app.label.len, 4));
             @memcpy(l.initial[0..l.initial_len], app.label[0..l.initial_len]);
@@ -658,6 +706,7 @@ pub const Dock = struct {
     }
 
     pub fn deinit(d: *Dock) void {
+        for (d.entries[0..d.entries_len]) |e| if (e.app == null) dropPicture(e);
         d.panel.destroy();
         d.tip_panel.destroy();
     }
@@ -674,7 +723,7 @@ pub const Dock = struct {
                 if (len.* < max_entries) {
                     o[len.*] = e;
                     len.* += 1;
-                }
+                } else if (e.app == null) dropPicture(e);
             }
         }.f;
         for (d.entries[0..d.entries_len]) |e| {
@@ -694,14 +743,21 @@ pub const Dock = struct {
             // Gone (or it was already): shrinking out from as big as it is.
             if (e.app == null and e.to == 0) {
                 add(&out, &n, e);
-            } else if (old) |o| {
-                add(&out, &n, .{ .app = null, .gone = .of(o), .from = e.k, .to = 0, .start = now, .k = e.k });
+            } else if (e.app) |i| {
+                // Its picture is its icon's now, until it has shrunk out.
+                add(&out, &n, .{ .app = null, .gone = .of(&d.apps[i]), .from = e.k, .to = 0, .start = now, .k = e.k });
+                d.apps[i].picture = null;
             }
         }
         for (new[next..], next..) |_, k| add(&out, &n, .{ .app = k, .from = 0, .to = 1, .start = now, .k = 0 });
         d.entries = out;
         d.entries_len = n;
         d.apps = new;
+    }
+
+    /// The picture of an icon of an app removed, which it owns.
+    fn dropPicture(e: Entry) void {
+        if (e.gone.picture) |p| @constCast(p).destroy();
     }
 
     /// Grows and shrinks the icons on their way in or out, at `now`; drops
@@ -716,6 +772,7 @@ pub const Dock = struct {
                 e.k = e.from + (e.to - e.from) * easeInOut(t);
                 if (t >= 1) e.start = null else moving = true;
                 if (t >= 1 and e.to == 0) {
+                    if (e.app == null) dropPicture(e);
                     moving = true;
                     continue;
                 }
@@ -1151,6 +1208,10 @@ pub const Dock = struct {
             const cy = pad + size / 2;
             var pts: [4 * corner_points]kete.gfx.Point = undefined;
             if (t.hover) cv.fillPolygon(turnedSquare(&pts, cx, cy, size + 2 * pad, 14 * s * k, t.turn), argb(c.hover_background));
+            if (t.look.picture) |pic| {
+                cv.drawImageTriangles(&pic.image, &turnedPicture(cx, cy, size, t.turn), 1);
+                return t.paintDot(n, cv, cx);
+            }
             cv.fillPolygon(turnedSquare(&pts, cx, cy, size, 12 * s * k, t.turn), argb(t.look.color));
             // Its symbol or initial, as narrow as the square looks.
             const saved = p.transform;
@@ -1166,10 +1227,14 @@ pub const Dock = struct {
             };
             p.transform = saved;
             _ = p.canvas();
-            if (t.running) {
-                const dot = 6 * s * k;
-                cv.fillRoundedRect(.{ .x = cx - dot / 2, .y = n.size.h - dot, .w = dot, .h = dot }, .all(dot / 2), argb(c.dot));
-            }
+            t.paintDot(n, cv, cx);
+        }
+
+        /// The dot under it while it runs, its middle at `cx`.
+        fn paintDot(t: *const Tile, n: *kete.WidgetNode, cv: *kete.gfx.Canvas, cx: f32) void {
+            if (!t.running) return;
+            const dot = 6 * t.scale * t.k;
+            cv.fillRoundedRect(.{ .x = cx - dot / 2, .y = n.size.h - dot, .w = dot, .h = dot }, .all(dot / 2), kete.gfx.Color.argb(t.theme.colors().dot));
         }
 
         fn width(t: Tile, r: Rect) f32 {
@@ -1196,6 +1261,10 @@ pub const Dock = struct {
             const s = t.scale;
             const k = t.k;
             if (t.hover) cv.fillRoundedRect(.{ .x = 0, .y = 0, .w = size + 2 * pad, .h = size + 2 * pad }, .all(14 * s * k), argb(c.hover_background));
+            if (t.look.picture) |pic| {
+                cv.drawImage(&pic.image, .{ .x = pad, .y = pad, .w = size, .h = size }, 1);
+                return t.paintDot(n, cv, pad + size / 2);
+            }
             cv.fillRoundedRect(.{ .x = pad, .y = pad, .w = size, .h = size }, .all(12 * s * k), argb(t.look.color));
             if (t.look.icon) |icon| {
                 const isz = @round(36 * s * k);
@@ -1205,12 +1274,23 @@ pub const Dock = struct {
                 const initial = t.look.initial[0..t.look.initial_len];
                 _ = p.text(style.size, pad + (size - kete.font.measure(style, initial)) / 2, pad + size / 2 + style.ascent() * 0.36, initial, argb(0xffffffff));
             };
-            if (t.running) {
-                const dot = 6 * s * k;
-                cv.fillRoundedRect(.{ .x = pad + (size - dot) / 2, .y = n.size.h - dot, .w = dot, .h = dot }, .all(dot / 2), argb(c.dot));
-            }
+            t.paintDot(n, cv, pad + size / 2);
         }
     };
+
+    /// A picture `size` across, round (`cx`, `cy`), turned as
+    /// `turnedSquare` turns a square: as two triangles (see
+    /// `kete.gfx.Canvas.drawImageTriangles`).
+    fn turnedPicture(cx: f32, cy: f32, size: f32, turn: f32) [6][4]f32 {
+        const h = size / 2;
+        const eye = 3 * size;
+        var k: [4][4]f32 = undefined;
+        for ([4][2]f32{ .{ -h, -h }, .{ h, -h }, .{ h, h }, .{ -h, h } }, &k) |uv, *o| {
+            const sc = eye / (eye + uv[0] * @sin(turn));
+            o.* = .{ cx + uv[0] * @cos(turn) * sc, cy + uv[1] * sc, if (uv[0] < 0) 0 else 1, if (uv[1] < 0) 0 else 1 };
+        }
+        return .{ k[0], k[1], k[2], k[0], k[2], k[3] };
+    }
 
     /// A rounded square `size` across, its corners `radius`, round
     /// (`cx`, `cy`), turned by `turn` about its upright middle line and
@@ -1698,7 +1778,7 @@ test "apps are the directories holding a program of the same name, with builtin 
     const root = try std.mem.printSentinel(&tmp_buf, "/tmp/dazzle-dock-test-{d}", .{linux.getpid()}, 0);
     defer {
         var b: [128]u8 = undefined;
-        for ([_][]const u8{ "/zeta/zeta", "/alpha/alpha", "/alpha/alpha.icon", "/dazzle-settings", "/zeta", "/alpha", "/notes", "" }) |p| {
+        for ([_][]const u8{ "/zeta/zeta", "/zeta/icon.png", "/alpha/alpha", "/alpha/alpha.icon", "/dazzle-settings", "/dazzle-settings.png", "/zeta", "/alpha", "/notes", "" }) |p| {
             const path = std.mem.printSentinel(&b, "{s}{s}", .{ root, p }, 0) catch unreachable;
             if (linux.errno(linux.unlink(path)) != .SUCCESS) _ = linux.rmdir(path);
         }
@@ -1721,6 +1801,19 @@ test "apps are the directories holding a program of the same name, with builtin 
         _ = linux.write(fd, "folder\n", 7);
         sys.close(fd);
     }
+    // Zeta's picture is beside it, and the shell's own app's beside its
+    // program; one the wrong size is not shown.
+    {
+        const pixels: [64 * 64]u32 = @splat(0xff336699);
+        for ([_]struct { []const u8, u32 }{ .{ "/zeta/icon.png", 64 }, .{ "/dazzle-settings.png", 32 } }) |pic| {
+            const png = try kete.gfx.png.encodeRgba(a, pixels[0 .. pic[1] * pic[1]], pic[1], pic[1]);
+            defer a.free(png);
+            const fd = try sys.open(try std.mem.printSentinel(&b, "{s}{s}", .{ root, pic[0] }, 0), .{ .ACCMODE = .WRONLY, .CREAT = true, .CLOEXEC = true });
+            _ = linux.fchmod(fd, 0o644);
+            _ = linux.write(fd, png.ptr, png.len);
+            sys.close(fd);
+        }
+    }
     // And a program of the shell's own whose name sorts before "zeta", to check it stays rightmost.
     var own_buf: [128]u8 = undefined;
     const own_z = try std.mem.printSentinel(&own_buf, "{s}/dazzle-settings", .{root}, 0);
@@ -1730,14 +1823,7 @@ test "apps are the directories holding a program of the same name, with builtin 
         sys.close(fd);
     }
     const apps = try findApps(a, root, &.{ own_z, "/nonexistent/beta" });
-    defer {
-        for (apps) |app| {
-            a.free(app.name);
-            a.free(app.label);
-            a.free(app.path);
-        }
-        a.free(apps);
-    }
+    defer freeApps(a, apps);
     try testing.expectEqual(@as(usize, 3), apps.len);
     try testing.expectEqualStrings("alpha", apps[0].name);
     try testing.expectEqual(@as(?icons.Icon, .folder), apps[0].icon);
@@ -1746,6 +1832,9 @@ test "apps are the directories holding a program of the same name, with builtin 
     try testing.expect(std.mem.endsWith(u8, apps[1].path, "/zeta/zeta"));
     try testing.expectEqualStrings("dazzle-settings", apps[2].name);
     try testing.expectEqual(@as(?icons.Icon, null), apps[2].icon);
+    try testing.expect(apps[0].picture == null);
+    try testing.expectEqual(@as(u32, 0xff336699), apps[1].picture.?.pixels[0]);
+    try testing.expect(apps[2].picture == null);
     try testing.expectEqual(@as(usize, 0), (try findApps(a, "/nonexistent", &.{})).len);
 }
 
@@ -1818,6 +1907,12 @@ test "an app installed grows in, one removed shrinks out, and the others move al
         .{ .name = "a", .label = "A", .path = "/apps/a/a", .icon = .folder },
         .{ .name = "c", .label = "C", .path = "/apps/c/c" },
     };
+    // "a" has a picture (made as `Picture.load` makes one).
+    const pixels = try testing.allocator.alloc(u32, 64 * 64);
+    @memset(pixels, 0xff336699);
+    const picture = try testing.allocator.create(Picture);
+    picture.* = .{ .gpa = testing.allocator, .pixels = pixels, .image = .init(pixels, 64, 64) };
+    apps[0].picture = picture;
     const kit = try testKit();
     defer kit.destroy();
     var d = try Dock.init(kit, &apps, 1920, 1080);
@@ -1854,6 +1949,9 @@ test "an app installed grows in, one removed shrinks out, and the others move al
     try testing.expectEqual(@as(usize, 3), d.entries_len);
     try testing.expect(d.entries[0].app == null);
     try testing.expectEqual(apps[0].color(), d.entries[0].gone.color);
+    // Its picture is its icon's, shown as it shrinks (and freed after).
+    try testing.expectEqual(@as(?*const Picture, picture), d.entries[0].gone.picture);
+    try testing.expect(more[0].picture == null);
     _ = d.animateApps(2125 * ms);
     try testing.expect(d.boxWidth() < three and d.boxWidth() > two - 1);
     d.draw();
