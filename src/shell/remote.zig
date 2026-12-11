@@ -73,9 +73,9 @@
 //!     /run[?args=]                  runs the program in the request's body
 //!                                   (with the arguments, space separated),
 //!                                   for up to a minute, and answers with
-//!                                   its exit status and output; the shell
-//!                                   waits for it (to time programs, the
-//!                                   screen is still meanwhile)
+//!                                   its exit status and output; it runs
+//!                                   apart from the shell, which goes on
+//!                                   (so it may ask the shell things)
 //!
 //! A wrong code (or none) gets 403. The shell carries out each command
 //! (`Server.accept` gives it), and answers (`Request.respond`).
@@ -208,7 +208,8 @@ pub const Server = struct {
     }
 };
 
-/// Where an uploaded program is kept while it runs.
+/// Where an uploaded program is kept while it runs (with its runner's
+/// process ID after it).
 const run_path = sys.system.user_dir ++ "/.remote-run";
 /// How long an uploaded program may run, and how much of its output is kept.
 const run_seconds = 60;
@@ -216,6 +217,10 @@ const run_max_output = 1 << 20;
 
 /// POST /run: saves the request's body (after `head`, the text read so far)
 /// as a program, runs it, and answers with its exit status and output.
+/// That is done by a process of its own (a runner, forked), so the shell
+/// goes on meanwhile: the program can ask the shell things. The program is
+/// the runner's child, so the shell (reaping its own) does not take its
+/// exit status.
 fn runUploaded(r: *Request, head: []const u8, code: u32) void {
     const line_end = std.mem.indexOf(u8, head, "\r\n") orelse return r.respond("400 Bad Request", "text/plain", "Not a request this understands\n");
     var parts = std.mem.tokenizeScalar(u8, head[0..line_end], ' ');
@@ -231,12 +236,26 @@ fn runUploaded(r: *Request, head: []const u8, code: u32) void {
     const body_at = (std.mem.indexOf(u8, head, "\r\n\r\n") orelse return r.respond("400 Bad Request", "text/plain", "No body\n")) + 4;
     const length = contentLength(head[0..body_at]) orelse return r.respond("411 Length Required", "text/plain", "No Content-Length\n");
 
+    const runner = linux.fork();
+    if (linux.errno(runner) != .SUCCESS) return r.respond("500 Internal Server Error", "text/plain", "Cannot fork\n");
+    if (runner != 0) {
+        sys.close(r.fd);
+        return;
+    }
+    run(r, head, body_at, length, query);
+    linux.exit_group(0);
+}
+
+/// The runner's part of `runUploaded`.
+fn run(r: *Request, head: []const u8, body_at: usize, length: usize, query: []const u8) void {
     // the program, as sent
-    _ = linux.unlink(run_path);
-    const file_rc = linux.open(run_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o755);
+    var path_buf: [64]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}-{d}", .{ run_path, linux.getpid() }, 0) catch return r.respond("500 Internal Server Error", "text/plain", "Cannot save the program\n");
+    _ = linux.unlink(path);
+    const file_rc = linux.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o755);
     if (linux.errno(file_rc) != .SUCCESS) return r.respond("500 Internal Server Error", "text/plain", "Cannot save the program\n");
     const file: linux.fd_t = @intCast(file_rc);
-    defer _ = linux.unlink(run_path);
+    defer _ = linux.unlink(path);
     var written: usize = @min(head.len - body_at, length);
     writeAll(file, head[body_at..][0..written]);
     var chunk: [16384]u8 = undefined;
@@ -254,7 +273,7 @@ fn runUploaded(r: *Request, head: []const u8, code: u32) void {
     const args = decode(param(query, "args") orelse "", &args_buf) orelse return r.respond("400 Bad Request", "text/plain", "Arguments too long\n");
     var arg_store: [1024 + 64]u8 = undefined;
     var argv: [32:null]?[*:0]const u8 = @splat(null);
-    argv[0] = run_path;
+    argv[0] = path;
     var argc: usize = 1;
     var at: usize = 0;
     var words = std.mem.tokenizeScalar(u8, args, ' ');
@@ -279,7 +298,7 @@ fn runUploaded(r: *Request, head: []const u8, code: u32) void {
         _ = linux.dup2(pipe_fds[1], 1);
         _ = linux.dup2(pipe_fds[1], 2);
         const envp = [_:null]?[*:0]const u8{"HOME=/"};
-        _ = linux.execve(run_path, &argv, &envp);
+        _ = linux.execve(path, &argv, &envp);
         linux.exit(127);
     }
     const pid: linux.pid_t = @intCast(pid_rc);
