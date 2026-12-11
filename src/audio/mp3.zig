@@ -513,12 +513,13 @@ const pretab = [22]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 
 /// |x|^(4/3), for every value a frame can have (15 plus 13 bits): filled
 /// in by the first decoder (`fillPow43`).
 var pow43: [8207]f32 = undefined;
-var pow43_filled = false;
+/// Decoders on two threads at once may both fill it: with the same values.
+var pow43_filled: std.atomic.Value(bool) = .init(false);
 
 fn fillPow43() void {
-    if (pow43_filled) return;
+    if (pow43_filled.load(.acquire)) return;
     for (&pow43, 0..) |*v, i| v.* = @floatCast(std.math.pow(f64, @floatFromInt(i), 4.0 / 3.0));
-    pow43_filled = true;
+    pow43_filled.store(true, .release);
 }
 
 // --- Stereo -------------------------------------------------------------------
