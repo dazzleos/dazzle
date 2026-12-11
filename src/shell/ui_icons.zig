@@ -24,7 +24,7 @@ comptime {
         .stop, .save, .add, .zoom_in, .zoom_out, .delete_sweep, .edit_note, .edit, .note_add,
         .public, .layers, .my_location, .fullscreen, .fullscreen_exit, .code, .chat, .forum,
         .group, .logout, .send, .volume_up, .volume_down, .volume_mute, .volume_off, .speaker,
-        .tv, .music_note, .audio_file, .palette, .dark_mode, .light_mode, .power_settings_new,
+        .tv, .music_note, .audio_file, .radio, .palette, .dark_mode, .light_mode, .power_settings_new,
         .wifi_off, .screen_rotation, .keyboard_capslock, .backspace, .space_bar,
         .keyboard_return, .keyboard_hide,
     };

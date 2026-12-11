@@ -124,6 +124,8 @@ pub const Icon = enum {
     tv,
     music_note,
     audio_file,
+    // Radio.
+    radio,
     // Appearance.
     palette,
     dark_mode,
