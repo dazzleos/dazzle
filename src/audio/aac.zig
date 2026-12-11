@@ -68,6 +68,57 @@ pub fn parseConfig(asc: []const u8) ?Config {
     };
 }
 
+/// An ADTS header (as AAC is streamed, each frame after one): what the
+/// frame is, and where its raw data starts.
+pub const Adts = struct {
+    config: Config,
+    /// The whole frame's length, the header's included.
+    frame_len: usize,
+    header_len: usize,
+
+    /// The header at `b`, or null if it is not one (or not a frame of one
+    /// raw data block of a kind this decodes).
+    pub fn parse(b: []const u8) ?Adts {
+        if (b.len < 7) return null;
+        if (b[0] != 0xff or b[1] & 0xf6 != 0xf0) return null;
+        const object_type: u8 = (b[2] >> 6) + 1;
+        const freq_index: u4 = @intCast((b[2] >> 2) & 15);
+        if (freq_index >= sample_rates.len) return null;
+        if (object_type != 1 and object_type != 2 and object_type != 4) return null;
+        const chan_cfg: u8 = (b[2] & 1) << 2 | b[3] >> 6;
+        const frame_len: usize = (@as(usize, b[3] & 3) << 11) | (@as(usize, b[4]) << 3) | (b[5] >> 5);
+        const header_len: usize = if (b[1] & 1 == 1) 7 else 9;
+        if (frame_len <= header_len) return null;
+        // More than one raw data block a frame is not decoded.
+        if (b[6] & 3 != 0) return null;
+        return .{
+            .config = .{
+                .object_type = object_type,
+                .freq_index = freq_index,
+                .sample_rate = sample_rates[freq_index],
+                .channels = if (chan_cfg == 1) 1 else 2,
+            },
+            .frame_len = frame_len,
+            .header_len = header_len,
+        };
+    }
+};
+
+/// Where the next ADTS frame in `bytes` starts: a header followed by
+/// another (or by the end, if its frame is all there). Null if there is
+/// none yet.
+pub fn findAdts(bytes: []const u8) ?usize {
+    var i: usize = 0;
+    while (i + 7 <= bytes.len) : (i += 1) {
+        const h = Adts.parse(bytes[i..]) orelse continue;
+        const next = i + h.frame_len;
+        if (next + 7 > bytes.len) return if (next <= bytes.len) i else null;
+        const n = Adts.parse(bytes[next..]) orelse continue;
+        if (n.config.freq_index == h.config.freq_index) return i;
+    }
+    return null;
+}
+
 fn nearestFreqIndex(rate: u32) u4 {
     for (sample_rates, 0..) |sr, i| {
         if (rate >= sr) return @intCast(i);
@@ -567,8 +618,10 @@ pub const Decoder = struct {
                     const compress: u1 = br.readBit() orelse return error.InvalidBitstream;
                     const coef_bits: u5 = @as(u5, 3) + coef_res - compress;
                     var k_ref: [20]f32 = @splat(0);
-                    const iq_fac_pos: f32 = if (coef_res == 1) (1.0 / 7.0) else (1.0 / 3.0);
-                    const iq_fac_neg: f32 = if (coef_res == 1) (1.0 / 8.0) else (1.0 / 4.0);
+                    // The standard's iqfac: (2^(bits-1) -/+ 0.5) / (pi/2),
+                    // bits 3 or 4 (as coef_res says, compressed or not).
+                    const iq_fac_pos: f32 = if (coef_res == 1) (1.0 / 7.5) else (1.0 / 3.5);
+                    const iq_fac_neg: f32 = if (coef_res == 1) (1.0 / 8.5) else (1.0 / 4.5);
                     const shift: u4 = @as(u4, 2) + coef_res - compress;
                     const half: i32 = @as(i32, 1) << shift;
                     for (0..order) |i| {
@@ -948,10 +1001,9 @@ fn tnsMaxBandsLong(freq_index: u4) u8 {
 
 fn tnsMaxBandsShort(freq_index: u4) u8 {
     return switch (freq_index) {
-        0, 1, 2 => 9,
-        3, 4 => 14,
-        5 => 14,
-        else => 15,
+        0, 1 => 9,
+        2 => 10,
+        else => 14,
     };
 }
 
@@ -1057,9 +1109,8 @@ fn windowShort(shape: u1) *const [128]f32 {
 fn imdctLong(spec: *const [1024]f32, out: *[2048]f32) void {
     var re: [512]f32 = undefined;
     var im: [512]f32 = undefined;
-    // Scale factor 1.0 / 512.0 normalizes the unnormalized 512-point FFT IMDCT
-    // to match ISO 14496-3's 16-bit PCM amplitude.
-    const scale: f32 = 1.0 / 512.0;
+    // The standard's IMDCT is 2/N times the unnormalized one (N = 2048).
+    const scale: f32 = 1.0 / 1024.0;
 
     for (0..512) |k| {
         const r_in = spec[2 * k];
@@ -1096,7 +1147,8 @@ fn imdctLong(spec: *const [1024]f32, out: *[2048]f32) void {
 fn imdctShort(spec: *const [128]f32, out: *[256]f32) void {
     var re: [64]f32 = undefined;
     var im: [64]f32 = undefined;
-    const scale: f32 = 1.0 / 512.0;
+    // 2/N, N = 256.
+    const scale: f32 = 1.0 / 128.0;
 
     for (0..64) |k| {
         const r_in = spec[2 * k];
@@ -1170,6 +1222,17 @@ fn fft(comptime n: usize, re: *[n]f32, im: *[n]f32) void {
 
 const testing = std.testing;
 
+test "ADTS headers" {
+    // AAC-LC, 44.1 kHz, stereo, 371 bytes, no CRC.
+    const h = Adts.parse(&.{ 0xff, 0xf1, 0x50, 0x80, 0x2e, 0x7f, 0xfc }).?;
+    try testing.expectEqual(@as(u8, 2), h.config.object_type);
+    try testing.expectEqual(@as(u32, 44100), h.config.sample_rate);
+    try testing.expectEqual(@as(u8, 2), h.config.channels);
+    try testing.expectEqual(@as(usize, 371), h.frame_len);
+    try testing.expectEqual(@as(usize, 7), h.header_len);
+    try testing.expect(Adts.parse(&.{ 0xff, 0xfb, 0x90, 0x64, 0, 0, 0 }) == null);
+}
+
 test "parseConfig extracts AAC-LC sample rate and channel count" {
     // AAC-LC (object_type=2), 48000 Hz (freq_index=3), Stereo (chan_cfg=2):
     // 00010 0011 0010 000 = 0x11 0x90
@@ -1188,7 +1251,7 @@ test "parseConfig extracts AAC-LC sample rate and channel count" {
 test "IMDCT long and short blocks reconstruct cosine basis with exact phase and amplitude" {
     ensureTables();
     // Verify that FFT-based imdctLong matches the direct ISO 14496-3 formula:
-    // imdct[n] = (1/512) * sum_k X[k] * cos(2*pi/2048 * (n + 0.5 + 512) * (k + 0.5))
+    // imdct[n] = (2/N) * sum_k X[k] * cos(2*pi/N * (n + 0.5 + 512) * (k + 0.5)), N = 2048
     var spec: [1024]f32 = @splat(0);
     spec[7] = 5120.0;
     spec[23] = -2048.0;
@@ -1197,7 +1260,7 @@ test "IMDCT long and short blocks reconstruct cosine basis with exact phase and 
 
     for ([_]usize{ 0, 1, 127, 511, 512, 1023, 1536, 2047 }) |n| {
         const nf: f64 = @floatFromInt(n);
-        const expected: f32 = @floatCast((1.0 / 512.0) * (5120.0 * @cos(2.0 * std.math.pi / 2048.0 * (nf + 0.5 + 512.0) * 7.5) +
+        const expected: f32 = @floatCast((2.0 / 2048.0) * (5120.0 * @cos(2.0 * std.math.pi / 2048.0 * (nf + 0.5 + 512.0) * 7.5) +
             (-2048.0) * @cos(2.0 * std.math.pi / 2048.0 * (nf + 0.5 + 512.0) * 23.5)));
         try testing.expectApproxEqAbs(expected, out[n], 0.001);
     }
@@ -1261,4 +1324,29 @@ test "Decoder decodes real AAC-LC stereo frames into 440 Hz PCM audio" {
         peak = @max(peak, @abs(@as(i32, s[0])));
     }
     try testing.expect(peak > 1000);
+}
+
+test "ADTS AAC-LC, with short blocks and TNS, decodes as ffmpeg does" {
+    const file = @embedFile("testdata/stereo-44100.aac");
+    const want: []align(1) const [2]i16 = std.mem.bytesAsSlice([2]i16, @embedFile("testdata/stereo-44100-aac-5000.pcm"));
+    var dec: ?Decoder = null;
+    var pcm: [1024][2]i16 = undefined;
+    var got: [1024][2]i16 = undefined;
+    var at: usize = 0;
+    var samples: usize = 0;
+    while (findAdts(file[at..])) |off| {
+        at += off;
+        const h = Adts.parse(file[at..]).?;
+        if (dec == null) dec = Decoder.init(h.config);
+        const n = try dec.?.decodeFrame(file[at + h.header_len .. at + h.frame_len], &pcm);
+        for (pcm[0..n], samples..) |s, i| {
+            if (i >= 5000 and i < 6024) got[i - 5000] = s;
+        }
+        samples += n;
+        at += h.frame_len;
+    }
+    try testing.expect(samples >= 6024);
+    for (got, want) |g, w| for (g, w) |a, b| {
+        try testing.expect(@abs(@as(i32, a) - std.mem.littleToNative(i16, b)) <= 2);
+    };
 }
