@@ -30,6 +30,12 @@
 //! so fields are only ever added at the end, with defaults, and a client
 //! built with an older Dazzle still understands a newer service. `format`
 //! shows a payload as text, for logs.
+//!
+//! A payload can carry file descriptors (`Fd`): each is encoded as a byte,
+//! its place among the descriptors sent with the frame (SCM_RIGHTS, with
+//! the frame's first bytes). The receiver gets its own, and owns it once
+//! it has read it from the frame (`Frame.as`); one not read so is closed.
+//! A service can so hand a client a pipe, say, to send a stream through.
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -51,6 +57,23 @@ pub const Kind = enum(u8) {
     event = 5,
 };
 
+/// The most file descriptors one frame carries.
+pub const max_fds = 4;
+
+/// A file descriptor in a payload, sent along with its frame (see the
+/// top). The sender keeps its own (to close when it is done with it).
+pub const Fd = struct { fd: linux.fd_t };
+
+/// The descriptors a frame being encoded carries.
+const Fds = struct {
+    items: [max_fds]linux.fd_t = undefined,
+    len: u8 = 0,
+
+    fn slice(f: *const Fds) []const linux.fd_t {
+        return f.items[0..f.len];
+    }
+};
+
 /// What hello carries.
 pub const Hello = struct { version: u16 = version };
 
@@ -66,18 +89,36 @@ pub const Frame = struct {
     id: u32,
     name: []const u8,
     payload: []const u8,
+    /// The descriptors that came with it (-1 once read from it).
+    fds: []linux.fd_t = &.{},
 
-    /// Its payload as a `T` (see `decode`).
+    /// Its payload as a `T` (see `decode`); its descriptors, read, are
+    /// the caller's.
     pub fn as(f: Frame, comptime T: type, arena: std.mem.Allocator) DecodeError!T {
-        return decode(T, f.payload, arena);
+        var r: Reader = .{ .bytes = f.payload, .arena = arena, .fds = f.fds };
+        return r.read(T);
     }
 };
 
 // --- Encoding ----------------------------------------------------------------
 
-/// Appends `value` to `out`, encoded as the protocol has it.
+/// Appends `value` to `out`, encoded as the protocol has it (descriptors
+/// in it are not sent: see `appendFrame`).
 pub fn encode(out: *std.ArrayList(u8), gpa: std.mem.Allocator, value: anytype) std.mem.Allocator.Error!void {
+    return encodeWith(out, gpa, null, value);
+}
+
+/// `encode`, the descriptors in `value` added to `fds` (to send with it).
+/// More than `max_fds` cannot be (OutOfMemory).
+fn encodeWith(out: *std.ArrayList(u8), gpa: std.mem.Allocator, fds: ?*Fds, value: anytype) std.mem.Allocator.Error!void {
     const T = @TypeOf(value);
+    if (T == Fd) {
+        const f = fds orelse return out.append(gpa, 0xff);
+        if (f.len == max_fds) return error.OutOfMemory;
+        f.items[f.len] = value.fd;
+        f.len += 1;
+        return out.append(gpa, f.len - 1);
+    }
     switch (@typeInfo(T)) {
         .void => {},
         .bool => try out.append(gpa, @intFromBool(value)),
@@ -87,30 +128,30 @@ pub fn encode(out: *std.ArrayList(u8), gpa: std.mem.Allocator, value: anytype) s
             std.mem.writeInt(W, &bytes, value, .little);
             try out.appendSlice(gpa, &bytes);
         },
-        .float => |f| try encode(out, gpa, @as(@Int(.unsigned, f.bits), @bitCast(value))),
-        .@"enum" => |e| try encode(out, gpa, @as(e.tag_type, @intFromEnum(value))),
+        .float => |f| try encodeWith(out, gpa, fds, @as(@Int(.unsigned, f.bits), @bitCast(value))),
+        .@"enum" => |e| try encodeWith(out, gpa, fds, @as(e.tag_type, @intFromEnum(value))),
         .optional => if (value) |v| {
             try out.append(gpa, 1);
-            try encode(out, gpa, v);
+            try encodeWith(out, gpa, fds, v);
         } else try out.append(gpa, 0),
-        .array => |a| if (a.child == u8) try out.appendSlice(gpa, &value) else for (value) |v| try encode(out, gpa, v),
+        .array => |a| if (a.child == u8) try out.appendSlice(gpa, &value) else for (value) |v| try encodeWith(out, gpa, fds, v),
         .pointer => |p| switch (p.size) {
             .slice => {
-                try encode(out, gpa, @as(u32, @intCast(value.len)));
-                if (p.child == u8) try out.appendSlice(gpa, value) else for (value) |v| try encode(out, gpa, v);
+                try encodeWith(out, gpa, fds, @as(u32, @intCast(value.len)));
+                if (p.child == u8) try out.appendSlice(gpa, value) else for (value) |v| try encodeWith(out, gpa, fds, v);
             },
-            .one => try encode(out, gpa, value.*),
+            .one => try encodeWith(out, gpa, fds, value.*),
             else => @compileError("ipc: cannot send " ++ @typeName(T)),
         },
         .@"struct" => |s| inline for (s.field_names, s.field_attrs) |name, attrs| {
-            if (!attrs.@"comptime") try encode(out, gpa, @field(value, name));
+            if (!attrs.@"comptime") try encodeWith(out, gpa, fds, @field(value, name));
         },
         .@"union" => |u| {
             const Tag = u.tag_type orelse @compileError("ipc: an untagged union cannot be sent: " ++ @typeName(T));
             const tag: Tag = value;
-            try encode(out, gpa, tag);
+            try encodeWith(out, gpa, fds, tag);
             switch (value) {
-                inline else => |payload| try encode(out, gpa, payload),
+                inline else => |payload| try encodeWith(out, gpa, fds, payload),
             }
         },
         else => @compileError("ipc: cannot send " ++ @typeName(T)),
@@ -130,6 +171,9 @@ const Reader = struct {
     bytes: []const u8,
     at: usize = 0,
     arena: std.mem.Allocator,
+    /// The frame's descriptors (taken as they are read); null where there
+    /// are none to take (an `Fd` read is then -1).
+    fds: ?[]linux.fd_t = null,
 
     fn take(r: *Reader, n: usize) DecodeError![]const u8 {
         if (r.bytes.len - r.at < n) return error.Truncated;
@@ -138,6 +182,13 @@ const Reader = struct {
     }
 
     fn read(r: *Reader, comptime T: type) DecodeError!T {
+        if (T == Fd) {
+            const i = (try r.take(1))[0];
+            const fds = r.fds orelse return .{ .fd = -1 };
+            if (i >= fds.len or fds[i] < 0) return error.Invalid;
+            defer fds[i] = -1;
+            return .{ .fd = fds[i] };
+        }
         switch (@typeInfo(T)) {
             .void => return {},
             .bool => return switch ((try r.take(1))[0]) {
@@ -253,6 +304,11 @@ fn writeSeq(w: *std.Io.Writer, items: anytype) std.Io.Writer.Error!void {
 
 /// Appends a whole frame (its header, and `payload` encoded) to `out`.
 pub fn appendFrame(out: *std.ArrayList(u8), gpa: std.mem.Allocator, kind: Kind, id: u32, name: []const u8, payload: anytype) std.mem.Allocator.Error!void {
+    return appendFrameWith(out, gpa, null, kind, id, name, payload);
+}
+
+/// `appendFrame`, the descriptors in `payload` added to `fds`.
+fn appendFrameWith(out: *std.ArrayList(u8), gpa: std.mem.Allocator, fds: ?*Fds, kind: Kind, id: u32, name: []const u8, payload: anytype) std.mem.Allocator.Error!void {
     std.debug.assert(name.len <= 255);
     const start = out.items.len;
     try out.appendNTimes(gpa, 0, 4);
@@ -260,7 +316,7 @@ pub fn appendFrame(out: *std.ArrayList(u8), gpa: std.mem.Allocator, kind: Kind, 
     try encode(out, gpa, id);
     try out.append(gpa, @intCast(name.len));
     try out.appendSlice(gpa, name);
-    try encode(out, gpa, payload);
+    try encodeWith(out, gpa, fds, payload);
     std.mem.writeInt(u32, out.items[start..][0..4], @intCast(out.items.len - start - 4), .little);
 }
 
@@ -287,8 +343,18 @@ const Inbox = struct {
     buf: std.ArrayList(u8) = .empty,
     /// The bytes of the frame last taken (dropped when the next is).
     taken: usize = 0,
+    /// The descriptors that came, in order, each with where in `buf` the
+    /// frame it came with starts.
+    fds: std.ArrayList(linux.fd_t) = .empty,
+    fds_at: std.ArrayList(usize) = .empty,
+    /// How many of `fds` the frame last taken has (closed with it, those
+    /// not read from it).
+    taken_fds: usize = 0,
 
     fn deinit(b: *Inbox, gpa: std.mem.Allocator) void {
+        for (b.fds.items) |fd| if (fd >= 0) sys.close(fd);
+        b.fds.deinit(gpa);
+        b.fds_at.deinit(gpa);
         b.buf.deinit(gpa);
     }
 
@@ -297,19 +363,52 @@ const Inbox = struct {
     fn fill(b: *Inbox, gpa: std.mem.Allocator, fd: linux.fd_t) bool {
         b.drop();
         var chunk: [4096]u8 = undefined;
-        const n = linux.read(fd, &chunk, chunk.len);
+        var iov = [_]std.posix.iovec{.{ .base = &chunk, .len = chunk.len }};
+        var control: FdMessage = undefined;
+        var msg: linux.msghdr = .{ .name = null, .namelen = 0, .iov = &iov, .iovlen = 1, .control = &control, .controllen = @sizeOf(FdMessage), .flags = 0 };
+        const n = linux.recvmsg(fd, &msg, linux.MSG.CMSG_CLOEXEC);
         switch (linux.errno(n)) {
             .SUCCESS => {},
             .AGAIN, .INTR => return true,
             else => return false,
         }
-        if (n == 0) return false;
-        b.buf.appendSlice(gpa, chunk[0..n]) catch return false;
+        const fds = control.received(&msg);
+        if (n == 0) {
+            for (fds) |f| sys.close(f);
+            return false;
+        }
+        b.buf.appendSlice(gpa, chunk[0..n]) catch {
+            for (fds) |f| sys.close(f);
+            return false;
+        };
+        if (fds.len == 0) return true;
+        // The kernel gives a frame's descriptors with the read that ends
+        // with (some of) its first bytes: they are the last frame's that
+        // starts in what has been read.
+        const at = lastFrameStart(b.buf.items);
+        for (fds) |f| {
+            b.fds.append(gpa, f) catch {
+                sys.close(f);
+                continue;
+            };
+            b.fds_at.append(gpa, at) catch {
+                b.fds.items.len -= 1;
+                sys.close(f);
+            };
+        }
         return true;
     }
 
     fn drop(b: *Inbox) void {
         if (b.taken == 0) return;
+        for (b.fds.items[0..b.taken_fds]) |fd| if (fd >= 0) sys.close(fd);
+        const left = b.fds.items.len - b.taken_fds;
+        std.mem.copyForwards(linux.fd_t, b.fds.items[0..left], b.fds.items[b.taken_fds..]);
+        std.mem.copyForwards(usize, b.fds_at.items[0..left], b.fds_at.items[b.taken_fds..]);
+        b.fds.items.len = left;
+        b.fds_at.items.len = left;
+        for (b.fds_at.items) |*at| at.* -= b.taken;
+        b.taken_fds = 0;
         const rest = b.buf.items.len - b.taken;
         std.mem.copyForwards(u8, b.buf.items[0..rest], b.buf.items[b.taken..]);
         b.buf.items.len = rest;
@@ -321,18 +420,62 @@ const Inbox = struct {
         b.drop();
         const got = try parseFrame(b.buf.items) orelse return null;
         b.taken = got.len;
-        return got.frame;
+        var frame = got.frame;
+        while (b.taken_fds < b.fds_at.items.len and b.fds_at.items[b.taken_fds] < got.len) b.taken_fds += 1;
+        frame.fds = b.fds.items[0..b.taken_fds];
+        return frame;
     }
 };
 
-/// Writes all of `bytes` (the socket blocks while the other end is
-/// behind); false if it has gone.
-fn writeAll(fd: linux.fd_t, bytes: []const u8) bool {
+/// Where the last frame that starts in `bytes` (whole frames from its
+/// start) starts.
+fn lastFrameStart(bytes: []const u8) usize {
     var at: usize = 0;
+    while (at + 4 <= bytes.len) {
+        const after = at + 4 + std.mem.readInt(u32, bytes[at..][0..4], .little);
+        if (after >= bytes.len) break;
+        at = after;
+    }
+    return at;
+}
+
+/// A control message carrying descriptors (struct cmsghdr, then them).
+const FdMessage = extern struct {
+    header: linux.cmsghdr,
+    fds: [max_fds]linux.fd_t,
+
+    fn of(fds: []const linux.fd_t) FdMessage {
+        var m: FdMessage = .{ .header = .{ .len = @sizeOf(linux.cmsghdr) + fds.len * @sizeOf(linux.fd_t), .level = linux.SOL.SOCKET, .type = linux.SCM.RIGHTS }, .fds = undefined };
+        @memcpy(m.fds[0..fds.len], fds);
+        return m;
+    }
+
+    /// The descriptors received (into it, by `msg`).
+    fn received(m: *FdMessage, msg: *const linux.msghdr) []const linux.fd_t {
+        if (msg.controllen < @sizeOf(linux.cmsghdr) or m.header.level != linux.SOL.SOCKET or m.header.type != linux.SCM.RIGHTS) return &.{};
+        if (m.header.len < @sizeOf(linux.cmsghdr)) return &.{};
+        const n = @min((m.header.len - @sizeOf(linux.cmsghdr)) / @sizeOf(linux.fd_t), max_fds);
+        return m.fds[0..n];
+    }
+};
+
+/// Writes all of `bytes`, `fds` with its first (the socket blocks while
+/// the other end is behind); false if it has gone.
+fn writeAll(fd: linux.fd_t, bytes: []const u8, fds_to_send: []const linux.fd_t) bool {
+    var at: usize = 0;
+    var fds = fds_to_send;
     while (at < bytes.len) {
-        const n = linux.sendto(fd, bytes[at..].ptr, bytes.len - at, linux.MSG.NOSIGNAL, null, 0);
+        const n = if (fds.len == 0) linux.sendto(fd, bytes[at..].ptr, bytes.len - at, linux.MSG.NOSIGNAL, null, 0) else blk: {
+            var iov = [_]std.posix.iovec_const{.{ .base = bytes[at..].ptr, .len = bytes.len - at }};
+            const control: FdMessage = .of(fds);
+            const msg: linux.msghdr_const = .{ .name = null, .namelen = 0, .iov = &iov, .iovlen = 1, .control = &control, .controllen = std.mem.alignForward(usize, control.header.len, @sizeOf(usize)), .flags = 0 };
+            break :blk linux.sendmsg(fd, &msg, linux.MSG.NOSIGNAL);
+        };
         switch (linux.errno(n)) {
-            .SUCCESS => at += n,
+            .SUCCESS => {
+                at += n;
+                fds = &.{};
+            },
             .INTR => {},
             .AGAIN => {
                 var pfd = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.OUT, .revents = 0 }};
@@ -372,8 +515,9 @@ pub fn connectTo(path: []const u8) !linux.fd_t {
 fn send(gpa: std.mem.Allocator, fd: linux.fd_t, kind: Kind, id: u32, name: []const u8, payload: anytype) bool {
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(gpa);
-    appendFrame(&out, gpa, kind, id, name, payload) catch return false;
-    return writeAll(fd, out.items);
+    var fds: Fds = .{};
+    appendFrameWith(&out, gpa, &fds, kind, id, name, payload) catch return false;
+    return writeAll(fd, out.items, fds.slice());
 }
 
 // --- Services ----------------------------------------------------------------
@@ -941,4 +1085,67 @@ test "a service and its clients: calls answered out of order, errors, events" {
     try testing.expectEqual(second, seen[2].id);
     try testing.expectEqual(first, seen[3].id);
     try testing.expectEqual(@as(?u8, 5), event_value);
+}
+
+test "descriptors sent with frames: each its frame's, and closed if not read" {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/dazzle-ipc-fd-test-{d}", .{linux.getpid()}, 0);
+    var server = try Server.listen(testing.allocator, path, "test", 0o600);
+    defer {
+        server.deinit();
+        _ = linux.unlink(path);
+    }
+    var client = try Client.connect(testing.allocator, path, "test");
+    defer client.deinit();
+    var fds: [1 + Server.max_clients]linux.pollfd = undefined;
+    const n = server.pollFds(&fds);
+    _ = linux.poll(&fds, n, 100);
+    server.ready(fds[0..n]);
+    _ = try client.subscribe("pipes");
+    _ = linux.poll(&fds, server.pollFds(&fds), 100);
+    server.ready(fds[0..n]);
+    try testing.expect(server.next() == null);
+
+    // Two pipes: the first's write end ignored by the client, the
+    // second's used.
+    const Pipe = struct { fd: Fd, label: []const u8 };
+    var a: [2]linux.fd_t = undefined;
+    var b: [2]linux.fd_t = undefined;
+    _ = try sys.check(linux.pipe2(&a, .{ .CLOEXEC = true, .NONBLOCK = true }));
+    _ = try sys.check(linux.pipe2(&b, .{ .CLOEXEC = true, .NONBLOCK = true }));
+    defer for ([_]linux.fd_t{ a[0], b[0] }) |fd| sys.close(fd);
+    server.publish("pipes", Pipe{ .fd = .{ .fd = a[1] }, .label = "a" });
+    server.publish("pipes", @as(u8, 7));
+    server.publish("pipes", Pipe{ .fd = .{ .fd = b[1] }, .label = "b" });
+    sys.close(a[1]);
+    sys.close(b[1]);
+
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var got: ?linux.fd_t = null;
+    var events: usize = 0;
+    while (got == null) {
+        var pfd = [_]linux.pollfd{.{ .fd = client.fd, .events = linux.POLL.IN, .revents = 0 }};
+        try testing.expect(linux.poll(&pfd, 1, 1000) == 1);
+        try client.ready();
+        while (try client.next()) |f| {
+            if (f.kind != .event) continue;
+            events += 1;
+            if (events == 2) try testing.expectEqual(@as(usize, 0), f.fds.len);
+            if (events != 3) continue;
+            try testing.expectEqual(@as(usize, 1), f.fds.len);
+            const p = try f.as(Pipe, arena.allocator());
+            try testing.expectEqualStrings("b", p.label);
+            got = p.fd.fd;
+            // Read once only.
+            try testing.expectError(error.Invalid, f.as(Pipe, arena.allocator()));
+        }
+    }
+    _ = linux.write(got.?, "hi", 2);
+    sys.close(got.?);
+    var buf: [4]u8 = undefined;
+    try testing.expectEqual(@as(usize, 2), linux.read(b[0], &buf, buf.len));
+    try testing.expectEqualStrings("hi", buf[0..2]);
+    // The first, not read from its frame, was closed: its pipe has ended.
+    try testing.expectEqual(@as(usize, 0), linux.read(a[0], &buf, buf.len));
 }
