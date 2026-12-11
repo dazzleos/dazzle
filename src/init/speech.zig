@@ -1,4 +1,4 @@
-//! Starts the speech service (see src/sys/speech.zig): Reo's reo-speech,
+//! Starts the speech service (see src/sys/speech.zig), dazzle-speech,
 //! as the Dazzle user, with no privileges.
 
 const std = @import("std");
@@ -26,11 +26,7 @@ pub fn start() ?linux.pid_t {
         print(sys.log_warning ++ "dazzle: speech: cannot drop privileges ({s})\n", .{@errorName(err)});
         linux.exit(1);
     };
-    const dirs = proto.dictionaries_dirs;
-    var argv: [2 + dirs.len:null]?[*:0]const u8 = undefined;
-    argv[0] = proto.program_path;
-    argv[1] = proto.socket_path;
-    for (dirs, argv[2..]) |dir, *arg| arg.* = dir;
+    const argv = [_:null]?[*:0]const u8{proto.program_path};
     const envp = [_:null]?[*:0]const u8{};
     const err = linux.errno(linux.execve(proto.program_path, &argv, &envp));
     print(sys.log_warning ++ "dazzle: speech: cannot run {s} ({s})\n", .{ proto.program_path, @tagName(err) });

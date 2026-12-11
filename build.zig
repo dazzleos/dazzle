@@ -1585,12 +1585,21 @@ pub fn build(b: *std.Build) void {
     // The third-party software built into the system's programs, and its
     // licences (each app has its own: see below).
     addNotices(b, run_mkinitramfs, "os/NOTICES", "Dazzle's system programs", &.{ "MaterialIcons", "Reo" });
-    // The speech service: Reo's reo-speech (GPL, so a program of its own;
-    // see src/sys/speech.zig), with its dictionaries (English's is built in).
+    // The speech service, dazzle-speech: Reo's library (GPL, so a program
+    // of its own; see src/sys/speech.zig), with its dictionaries (English's
+    // is built in).
     if (b.lazyDependency("reo", .{ .target = target, .optimize = .ReleaseFast })) |reo| {
-        const service = reo.artifact("reo-speech");
-        service.root_module.strip = true;
-        run_mkinitramfs.addPrefixedArtifactArg("--program=os/speech/reo-speech=", service);
+        const service = b.addExecutable(.{ .name = "dazzle-speech", .root_module = b.createModule(.{
+            .root_source_file = b.path("src/speech/main.zig"),
+            .target = target,
+            .optimize = .ReleaseFast,
+            .strip = true,
+            .imports = &.{
+                .{ .name = "sys", .module = pi.sys },
+                .{ .name = "reo", .module = reo.module("reo") },
+            },
+        }) });
+        run_mkinitramfs.addPrefixedArtifactArg("--program=os/speech/dazzle-speech=", service);
         // (Russian's and Mandarin's, big, come with their language packs.)
         for ([_][]const u8{ "mi", "es", "fr", "de", "pt", "ar", "ja", "hi", "mr", "bn", "te", "ta", "ur", "pa", "gu", "ko", "uk", "tr", "vi", "id", "it", "fa", "sw", "pl", "ms", "nl", "ro", "ne", "kn", "ml", "or" }) |name|
             run_mkinitramfs.addPrefixedFileArg(b.fmt("--file=os/speech/{s}_dict=", .{name}), reo.path(b.fmt("data/{s}_dict", .{name})));

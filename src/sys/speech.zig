@@ -1,23 +1,25 @@
-//! The speech service's protocol. Init runs the service, Reo's
-//! `reo-speech` (/os/speech), as the Dazzle user; it listens on
-//! /os/sockets/speech. Reo is GPL licensed, so it is a program of its own
-//! that Dazzle and its apps talk to, and is not built into them.
+//! The speech service's protocol (`sys.ipc`, service "speech"). Init runs
+//! the service, `dazzle-speech` (src/speech), as the Dazzle user; it
+//! listens on /os/sockets/speech. It speaks with Reo, which is GPL
+//! licensed, so it is a program of its own that Dazzle and its apps talk
+//! to, and Reo is not built into them.
 //!
-//! A client sends lines:
-//!
-//!     language <voice>  the voice to speak with (see `voiceFor`): answered
-//!                       "ok", or "unavailable"
-//!     say <text>        say the text (on one line), stopping what is being
-//!                       said: answered with "audio <n>" lines, each followed
-//!                       by n samples (16 bit little endian, mono, at
-//!                       `sample_rate`), then "done"
-//!     stop              stop what is being said
+//!     language(Language)  the voice to speak with (see `voiceFor`):
+//!                         answered, or failed "unavailable"
+//!     say(Say)            one-way: say the text, stopping what is being
+//!                         said; its audio comes as "audio" events
+//!                         (`Audio`), then a "done" event
+//!     stop                one-way: stop what is being said
 //!
 //! Each "say" ends with one "done", whether it finished or was stopped.
+//! Audio is made a chunk at a time, as the client takes it, so a "stop"
+//! takes effect at once. The events come to the client that said; there
+//! is nothing to subscribe to.
 
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys.zig");
+const ipc = sys.ipc;
 
 /// The service's socket.
 pub const socket_path = "/os/sockets/speech";
@@ -25,7 +27,7 @@ pub const socket_path = "/os/sockets/speech";
 /// The service's program, and the folders of its dictionaries: the
 /// system's, and the language packs' with the big ones (found when they
 /// are installed).
-pub const program_path = "/os/speech/reo-speech";
+pub const program_path = "/os/speech/dazzle-speech";
 pub const dictionaries_dirs = [_][:0]const u8{
     "/os/speech",
     sys.system.apps_dir ++ "/dazzle-language-ru",
@@ -58,6 +60,16 @@ pub fn voiceFor(code: []const u8) ?[]const u8 {
     return null;
 }
 
+/// The service's name.
+pub const service = "speech";
+
+pub const Language = struct { voice: []const u8 };
+pub const Say = struct { text: []const u8 };
+pub const Audio = struct { samples: []const i16 };
+
+/// Most samples in one "audio" event.
+pub const max_chunk = 2048;
+
 pub const Event = union(enum) {
     /// Some of what is being said (in the buffer given to `Client.next`).
     audio: []i16,
@@ -68,126 +80,81 @@ pub const Event = union(enum) {
     unavailable,
 };
 
-pub const Error = sys.Error || error{
-    /// The service went away.
+pub const Error = error{
+    /// The service went away (or broke the protocol).
     Closed,
-    /// It said something not in the protocol.
-    BadAnswer,
 };
 
 /// A connection to the service. Its `fd` can be polled: when it is
 /// readable, `next` has something.
 pub const Client = struct {
+    conn: ipc.Client,
     fd: linux.fd_t,
-    /// Read and not yet taken.
-    buf: [8192]u8 = undefined,
-    len: usize = 0,
-    /// Samples of the last "audio" still to be taken.
-    pending: usize = 0,
+    /// Samples of the last "audio" not yet taken.
+    left: [max_chunk]i16 = undefined,
+    left_at: usize = 0,
+    left_len: usize = 0,
 
-    pub fn connect() Error!Client {
+    pub fn connect() !Client {
         return connectTo(socket_path);
     }
 
-    pub fn connectTo(path: []const u8) Error!Client {
-        const fd: linux.fd_t = @intCast(try sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0)));
-        errdefer sys.close(fd);
-        var addr: linux.sockaddr.un = .{ .path = @splat(0) };
-        if (path.len >= addr.path.len) return error.InvalidArgument;
-        @memcpy(addr.path[0..path.len], path);
-        _ = try sys.check(linux.connect(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un)));
-        return .{ .fd = fd };
+    pub fn connectTo(path: []const u8) !Client {
+        const conn: ipc.Client = try .connect(std.heap.page_allocator, path, service);
+        return .{ .conn = conn, .fd = conn.fd };
     }
 
     pub fn close(c: *Client) void {
-        sys.close(c.fd);
+        c.conn.deinit();
     }
 
-    /// Speak with `voice` (see `voiceFor`) from now on; answered "ok" or
-    /// "unavailable".
+    /// Speak with `voice` (see `voiceFor`) from now on; answered `.ok` or
+    /// `.unavailable`.
     pub fn language(c: *Client, voice: []const u8) Error!void {
-        try c.send(&.{ "language ", voice, "\n" });
+        _ = c.conn.call("language", Language{ .voice = voice }) catch return error.Closed;
     }
 
-    /// Say `text` (its line breaks are taken as spaces), stopping what is
-    /// being said.
+    /// Say `text`, stopping what is being said.
     pub fn say(c: *Client, text: []const u8) Error!void {
-        var line: [4096]u8 = undefined;
-        const n = @min(text.len, line.len);
-        for (line[0..n], text[0..n]) |*d, s| d.* = if (s == '\n' or s == '\r') ' ' else s;
-        try c.send(&.{ "say ", line[0..n], "\n" });
+        c.conn.oneway("say", Say{ .text = text }) catch return error.Closed;
     }
 
     /// Stop what is being said.
     pub fn stop(c: *Client) Error!void {
-        try c.send(&.{"stop\n"});
+        c.conn.oneway("stop", {}) catch return error.Closed;
     }
 
     /// The next thing the service has said, or null if there is nothing
     /// yet. Audio is put in `samples` (any length).
     pub fn next(c: *Client, samples: []i16) Error!?Event {
         while (true) {
-            if (try c.take(samples)) |e| return e;
-            if (c.len == c.buf.len) return error.BadAnswer;
-            const rc = linux.recvfrom(c.fd, c.buf[c.len..].ptr, c.buf.len - c.len, linux.MSG.DONTWAIT, null, null);
-            switch (linux.errno(rc)) {
-                .SUCCESS => if (rc == 0) return error.Closed else {
-                    c.len += rc;
-                },
-                .AGAIN => return null,
-                .INTR => {},
-                else => |e| return sys.errorFromErrno(e),
-            }
-        }
-    }
-
-    /// The next event in what has been read, if it is all there.
-    fn take(c: *Client, samples: []i16) Error!?Event {
-        while (true) {
-            if (c.pending > 0) {
-                const n = @min(c.pending, samples.len, c.len / 2);
-                if (n == 0) return null;
-                for (samples[0..n], 0..) |*s, i| s.* = std.mem.readInt(i16, c.buf[2 * i ..][0..2], .little);
-                c.consume(2 * n);
-                c.pending -= n;
+            if (c.left_len > 0) {
+                const n = @min(c.left_len, samples.len);
+                @memcpy(samples[0..n], c.left[c.left_at..][0..n]);
+                c.left_at += n;
+                c.left_len -= n;
                 return .{ .audio = samples[0..n] };
             }
-            const end = std.mem.indexOfScalar(u8, c.buf[0..c.len], '\n') orelse return null;
-            const line = c.buf[0..end];
-            if (std.mem.startsWith(u8, line, "audio ")) {
-                c.pending = std.fmt.parseInt(usize, line["audio ".len..], 10) catch return error.BadAnswer;
-                c.consume(end + 1);
+            const frame = (c.conn.next() catch return error.Closed) orelse {
+                var pfd = [_]linux.pollfd{.{ .fd = c.fd, .events = linux.POLL.IN, .revents = 0 }};
+                if (linux.poll(&pfd, 1, 0) == 0) return null;
+                c.conn.ready() catch return error.Closed;
                 continue;
-            }
-            const event: Event = if (std.mem.eql(u8, line, "done"))
-                .done
-            else if (std.mem.eql(u8, line, "ok"))
-                .ok
-            else if (std.mem.eql(u8, line, "unavailable"))
-                .unavailable
-            else
-                return error.BadAnswer;
-            c.consume(end + 1);
-            return event;
-        }
-    }
-
-    fn consume(c: *Client, n: usize) void {
-        std.mem.copyForwards(u8, c.buf[0 .. c.len - n], c.buf[n..c.len]);
-        c.len -= n;
-    }
-
-    fn send(c: *Client, parts: []const []const u8) Error!void {
-        for (parts) |part| {
-            var rest = part;
-            while (rest.len > 0) {
-                const rc = linux.write(c.fd, rest.ptr, rest.len);
-                switch (linux.errno(rc)) {
-                    .SUCCESS => rest = rest[rc..],
-                    .INTR => {},
-                    .PIPE => return error.Closed,
-                    else => |e| return sys.errorFromErrno(e),
-                }
+            };
+            switch (frame.kind) {
+                .reply => return .ok,
+                .@"error" => return .unavailable,
+                .event => if (std.mem.eql(u8, frame.name, "done")) {
+                    return .done;
+                } else if (std.mem.eql(u8, frame.name, "audio")) {
+                    var scratch: [2 * max_chunk + 64]u8 align(@alignOf(i16)) = undefined;
+                    var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+                    const chunk = frame.as(Audio, fba.allocator()) catch return error.Closed;
+                    @memcpy(c.left[0..chunk.samples.len], chunk.samples);
+                    c.left_at = 0;
+                    c.left_len = chunk.samples.len;
+                },
+                else => {},
             }
         }
     }
@@ -206,20 +173,70 @@ test "voices" {
     try std.testing.expect(voiceFor("est") == null);
 }
 
-test "events" {
-    var fds: [2]i32 = undefined;
-    _ = try sys.check(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &fds));
-    var c: Client = .{ .fd = fds[0] };
+test "speaking, through a service that answers as dazzle-speech does" {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/dazzle-speech-test-{d}", .{linux.getpid()}, 0);
+    var server = try ipc.Server.listen(std.testing.allocator, path, service, 0o600);
+    defer {
+        server.deinit();
+        _ = linux.unlink(path);
+    }
+    // Two languages asked for (one there is), then a "say" whose audio is
+    // two chunks, and its "done".
+    const Service = struct {
+        fn run(s: *ipc.Server) void {
+            var calls: usize = 0;
+            while (calls < 3) {
+                var fds: [1 + ipc.Server.max_clients]linux.pollfd = undefined;
+                const n = s.pollFds(&fds);
+                _ = linux.poll(&fds, n, 1000);
+                s.ready(fds[0..n]);
+                while (s.next()) |call| {
+                    calls += 1;
+                    var scratch: [256]u8 = undefined;
+                    var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+                    if (std.mem.eql(u8, call.frame.name, "language")) {
+                        const l = call.frame.as(Language, fba.allocator()) catch unreachable;
+                        if (std.mem.eql(u8, l.voice, "mi")) s.reply(call, {}) else s.fail(call, "unavailable", "");
+                    } else if (std.mem.eql(u8, call.frame.name, "say")) {
+                        const said = call.frame.as(Say, fba.allocator()) catch unreachable;
+                        std.debug.assert(std.mem.eql(u8, said.text, "Kia ora"));
+                        s.eventTo(call.client, "audio", Audio{ .samples = &.{ 1, -1, -32768 } });
+                        s.eventTo(call.client, "audio", Audio{ .samples = &.{7} });
+                        s.eventTo(call.client, "done", {});
+                    }
+                }
+            }
+        }
+    };
+    const thread = try std.Thread.spawn(.{}, Service.run, .{&server});
+    var c = try Client.connectTo(path);
     defer c.close();
-    var samples: [2]i16 = undefined;
-    try std.testing.expect(try c.next(&samples) == null);
-    const said = "ok\naudio 3\n\x01\x00\xff\xff\x00\x80done\n";
-    _ = linux.write(fds[1], said, said.len);
-    try std.testing.expectEqual(Event.ok, try c.next(&samples));
-    try std.testing.expectEqualSlices(i16, &.{ 1, -1 }, (try c.next(&samples)).?.audio);
-    try std.testing.expectEqualSlices(i16, &.{-32768}, (try c.next(&samples)).?.audio);
-    try std.testing.expectEqual(Event.done, try c.next(&samples));
-    try std.testing.expect(try c.next(&samples) == null);
-    sys.close(fds[1]);
-    try std.testing.expectError(error.Closed, c.next(&samples));
+    try c.language("xx");
+    try c.language("mi");
+    try c.say("Kia ora");
+    var got: [8]Event = undefined;
+    var audio: [8]i16 = undefined;
+    var n_audio: usize = 0;
+    var n: usize = 0;
+    while (n < got.len) {
+        var samples: [2]i16 = undefined;
+        var pfd = [_]linux.pollfd{.{ .fd = c.fd, .events = linux.POLL.IN, .revents = 0 }};
+        _ = linux.poll(&pfd, 1, 1000);
+        const e = (try c.next(&samples)) orelse continue;
+        if (e == .audio) {
+            @memcpy(audio[n_audio..][0..e.audio.len], e.audio);
+            n_audio += e.audio.len;
+        }
+        got[n] = e;
+        n += 1;
+        if (e == .done) break;
+    }
+    thread.join();
+    try std.testing.expectEqual(Event.unavailable, got[0]);
+    try std.testing.expectEqual(Event.ok, got[1]);
+    try std.testing.expectEqualSlices(i16, &.{ 1, -1, -32768, 7 }, audio[0..n_audio]);
+    // (in chunks of the caller's size)
+    try std.testing.expectEqual(@as(usize, 2), got[2].audio.len);
+    try std.testing.expectEqual(Event.done, got[n - 1]);
 }

@@ -7,7 +7,7 @@
 //! * `network`: the network manager's protocol, shared by init, setup, settings and the shell
 //! * `system`: the system manager's protocol, shared by init, setup and settings
 //! * `media`: the media manager's protocol, shared by init and files
-//! * `speech`: the speech service's protocol (Reo's reo-speech, which init runs)
+//! * `speech`: the speech service's protocol (dazzle-speech, src/speech, which init runs)
 //! * `reader`: the screen reader's protocol (the shell's), and its setting
 //! * `log`: reading the system log, shared by settings and the log server
 //! * `apps`: reading and managing installed apps in /data/apps

@@ -417,6 +417,8 @@ pub const Server = struct {
     clients: [max_clients]?Conn = @splat(null),
     /// The client whose frames `next` is giving.
     at: usize = 0,
+    /// Clients taken so far (each client's `serial`).
+    accepted: u32 = 0,
 
     pub const max_clients = 16;
     const max_topics = 8;
@@ -429,6 +431,8 @@ pub const Server = struct {
         topics: [max_topics]?[]u8 = @splat(null),
         /// Gone (or broke the protocol): closed once its frames are done.
         gone: bool = false,
+        /// Which client this is, of all taken (its slot is reused).
+        serial: u32,
     };
 
     /// A call (or one-way call), and who made it. Its frame lasts until
@@ -500,7 +504,8 @@ pub const Server = struct {
                 sys.close(fd);
                 continue;
             };
-            slot.* = .{ .fd = fd, .peer = .of(fd) };
+            s.accepted +%= 1;
+            slot.* = .{ .fd = fd, .peer = .of(fd), .serial = s.accepted };
             // Gone already (a one-way call sent, and hung up): what it
             // sent is still read.
             if (!send(s.gpa, fd, .hello, 0, s.name, Hello{})) {
@@ -563,6 +568,13 @@ pub const Server = struct {
             return s.reply(call, {});
         };
         s.fail(call, "failed", "too many topics");
+    }
+
+    /// Which client is in slot `client` (`Call.client`), of all taken; null
+    /// if none is. A service keeping something for each client checks it
+    /// is still the same one.
+    pub fn serial(s: *const Server, client: usize) ?u32 {
+        return if (s.clients[client]) |cl| cl.serial else null;
     }
 
     /// Whether `call`'s client is subscribed to `topic` (a service sends
