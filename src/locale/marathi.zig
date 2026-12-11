@@ -259,6 +259,8 @@ pub const marathi = [_][2][]const u8{
     .{ "All apps updated", "सर्व ॲप अपडेट झाले" },
     .{ "Cannot get the list of apps", "ॲपची यादी मिळू शकत नाही" },
     .{ "No list of apps yet: is the network up?", "अद्याप ॲपची यादी नाही: नेटवर्क चालू आहे का?" },
+    .{ "Not connected to a network: showing the last list of apps", "कोणत्याही नेटवर्कशी कनेक्ट नाही: ॲप्सची शेवटची यादी दाखवत आहे" },
+    .{ "Cannot reach the software server: showing the last list of apps", "सॉफ्टवेअर सर्व्हरपर्यंत पोहोचता येत नाही: ॲप्सची शेवटची यादी दाखवत आहे" },
     .{ "Installed, and no longer offered", "इंस्टॉल केलेले, आणि आता उपलब्ध नाही" },
     .{ "Server", "सर्व्हर" },
     .{ "Give an https:// URL", "https:// URL द्या" },

@@ -1101,6 +1101,9 @@ pub const Store = struct {
     message_len: usize = 0,
     /// Whether the catalogue has been asked for since the program started.
     asked: bool = false,
+    /// The list was last asked for and could not be got: what is listed
+    /// (if anything) is the one got before.
+    list_failed: bool = false,
 
     pub fn init(gpa: std.mem.Allocator, base_url: []const u8) Store {
         var s: Store = .{ .gpa = gpa, .base_url = base_url };
@@ -1166,6 +1169,7 @@ pub const Store = struct {
         s.asked = true;
         s.job = Job.spawn(.catalogue, "", childCatalogue, .{ s.gpa, s.base_url, s.check_os }) catch |err| {
             s.setMessage("Cannot get the list of apps: {s}", .{@errorName(err)});
+            s.list_failed = true;
             return;
         };
         s.message_len = 0;
@@ -1233,7 +1237,10 @@ pub const Store = struct {
         @memcpy(name, j.name());
         s.job = null;
         switch (kind) {
-            .catalogue => if (outcome) |why| s.setMessage("Cannot get the list of apps: {s}", .{why}) else s.loadCatalogue(),
+            .catalogue => {
+                s.list_failed = outcome != null;
+                if (outcome) |why| s.setMessage("Cannot get the list of apps: {s}", .{why}) else s.loadCatalogue();
+            },
             .install => if (outcome) |why| s.setMessage("Cannot install {s}: {s}", .{ s.title(name), why }),
             .update_all => if (outcome) |why| s.setMessage("Cannot update apps: {s}", .{why}) else {
                 s.message_len = 0;

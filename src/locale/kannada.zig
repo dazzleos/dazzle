@@ -259,6 +259,8 @@ pub const kannada = [_][2][]const u8{
     .{ "All apps updated", "ಎಲ್ಲಾ ಆ್ಯಪ್‌ಗಳು ಅಪ್‌ಡೇಟ್ ಆಗಿವೆ" },
     .{ "Cannot get the list of apps", "ಆ್ಯಪ್‌ಗಳ ಪಟ್ಟಿಯನ್ನು ಪಡೆಯಲು ಸಾಧ್ಯವಿಲ್ಲ" },
     .{ "No list of apps yet: is the network up?", "ಇನ್ನೂ ಆ್ಯಪ್‌ಗಳ ಪಟ್ಟಿ ಇಲ್ಲ: ನೆಟ್‌ವರ್ಕ್ ಆನ್ ಆಗಿದೆಯೇ?" },
+    .{ "Not connected to a network: showing the last list of apps", "ಯಾವುದೇ ನೆಟ್‌ವರ್ಕ್‌ಗೆ ಸಂಪರ್ಕಗೊಂಡಿಲ್ಲ: ಆ್ಯಪ್‌ಗಳ ಕೊನೆಯ ಪಟ್ಟಿಯನ್ನು ತೋರಿಸಲಾಗುತ್ತಿದೆ" },
+    .{ "Cannot reach the software server: showing the last list of apps", "ಸಾಫ್ಟ್‌ವೇರ್ ಸರ್ವರ್ ತಲುಪಲಾಗುತ್ತಿಲ್ಲ: ಆ್ಯಪ್‌ಗಳ ಕೊನೆಯ ಪಟ್ಟಿಯನ್ನು ತೋರಿಸಲಾಗುತ್ತಿದೆ" },
     .{ "Installed, and no longer offered", "ಇನ್‌ಸ್ಟಾಲ್ ಆಗಿದೆ, ಮತ್ತು ಇನ್ನು ಮುಂದೆ ನೀಡಲಾಗುವುದಿಲ್ಲ" },
     .{ "Server", "ಸರ್ವರ್" },
     .{ "Give an https:// URL", "https:// URL ನೀಡಿ" },

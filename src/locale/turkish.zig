@@ -258,6 +258,8 @@ pub const turkish = [_][2][]const u8{
     .{ "All apps updated", "Tüm uygulamalar güncel" },
     .{ "Cannot get the list of apps", "Uygulama listesi alınamıyor" },
     .{ "No list of apps yet: is the network up?", "Henüz uygulama listesi yok: ağ çalışıyor mu?" },
+    .{ "Not connected to a network: showing the last list of apps", "Bir ağa bağlı değil: son uygulama listesi gösteriliyor" },
+    .{ "Cannot reach the software server: showing the last list of apps", "Yazılım sunucusuna ulaşılamıyor: son uygulama listesi gösteriliyor" },
     .{ "Installed, and no longer offered", "Yüklü, artık sunulmuyor" },
     .{ "Server", "Sunucu" },
     .{ "Give an https:// URL", "Bir https:// URL'si girin" },

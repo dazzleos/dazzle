@@ -258,6 +258,8 @@ pub const polish = [_][2][]const u8{
     .{ "All apps updated", "Wszystkie aplikacje są aktualne" },
     .{ "Cannot get the list of apps", "Nie można pobrać listy aplikacji" },
     .{ "No list of apps yet: is the network up?", "Brak listy aplikacji: czy sieć działa?" },
+    .{ "Not connected to a network: showing the last list of apps", "Brak połączenia z siecią: wyświetlana jest ostatnia lista aplikacji" },
+    .{ "Cannot reach the software server: showing the last list of apps", "Nie można połączyć się z serwerem oprogramowania: wyświetlana jest ostatnia lista aplikacji" },
     .{ "Installed, and no longer offered", "Zainstalowana i już nie oferowana" },
     .{ "Server", "Serwer" },
     .{ "Give an https:// URL", "Podaj adres URL https://" },

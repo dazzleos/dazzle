@@ -258,6 +258,8 @@ pub const vietnamese = [_][2][]const u8{
     .{ "All apps updated", "Đã cập nhật tất cả ứng dụng" },
     .{ "Cannot get the list of apps", "Không lấy được danh sách ứng dụng" },
     .{ "No list of apps yet: is the network up?", "Chưa có danh sách ứng dụng: mạng có hoạt động không?" },
+    .{ "Not connected to a network: showing the last list of apps", "Chưa kết nối mạng: đang hiện danh sách ứng dụng gần nhất" },
+    .{ "Cannot reach the software server: showing the last list of apps", "Không kết nối được máy chủ phần mềm: đang hiện danh sách ứng dụng gần nhất" },
     .{ "Installed, and no longer offered", "Đã cài, không còn được cung cấp" },
     .{ "Server", "Máy chủ" },
     .{ "Give an https:// URL", "Nhập một URL https://" },

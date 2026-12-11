@@ -260,6 +260,8 @@ pub const brazil = [_][2][]const u8{
     .{ "All apps updated", "Todos os apps estão atualizados" },
     .{ "Cannot get the list of apps", "Não é possível obter a lista de apps" },
     .{ "No list of apps yet: is the network up?", "Ainda não há lista de apps: a rede está conectada?" },
+    .{ "Not connected to a network: showing the last list of apps", "Sem conexão com uma rede: mostrando a última lista de apps" },
+    .{ "Cannot reach the software server: showing the last list of apps", "Não foi possível acessar o servidor de software: mostrando a última lista de apps" },
     .{ "Installed, and no longer offered", "Instalado, mas não é mais oferecido" },
     .{ "Server", "Servidor" },
     .{ "Give an https:// URL", "Informe uma URL https://" },

@@ -259,6 +259,8 @@ pub const tongan = [_][2][]const u8{
     .{ "All apps updated", "Kuo fakafoʻou ʻa e ngaahi ʻapi kotoa" },
     .{ "Cannot get the list of apps", "ʻE ʻikai lava ke maʻu ʻa e lisi ʻo e ngaahi ʻapi" },
     .{ "No list of apps yet: is the network up?", "ʻIkai ha lisi ʻo e ngaahi ʻapi: ʻoku ngāue ʻa e netiueka?" },
+    .{ "Not connected to a network: showing the last list of apps", "ʻOku ʻikai fehokotaki ki ha netiueka: ʻoku fakahā ʻa e lisi fakamuimui ʻo e ngaahi ʻapi" },
+    .{ "Cannot reach the software server: showing the last list of apps", "ʻOku ʻikai lava ke aʻu ki he sēvea polokalama: ʻoku fakahā ʻa e lisi fakamuimui ʻo e ngaahi ʻapi" },
     .{ "Installed, and no longer offered", "Kuo fakahū, ka ʻoku ʻikai toe ʻoatu" },
     .{ "Server", "Seevea" },
     .{ "Give an https:// URL", "ʻOange ha URL https://" },

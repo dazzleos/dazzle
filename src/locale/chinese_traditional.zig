@@ -260,6 +260,8 @@ pub const taiwan = [_][2][]const u8{
     .{ "All apps updated", "所有應用程式均已更新" },
     .{ "Cannot get the list of apps", "無法取得應用程式清單" },
     .{ "No list of apps yet: is the network up?", "還沒有應用程式清單：網路是否已連線？" },
+    .{ "Not connected to a network: showing the last list of apps", "未連線網路：顯示上次的應用程式清單" },
+    .{ "Cannot reach the software server: showing the last list of apps", "無法連線到軟體伺服器：顯示上次的應用程式清單" },
     .{ "Installed, and no longer offered", "已安裝，但已不再提供" },
     .{ "Server", "伺服器" },
     .{ "Give an https:// URL", "請輸入 https:// 網址" },

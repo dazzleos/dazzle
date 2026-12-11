@@ -259,6 +259,8 @@ pub const bengali = [_][2][]const u8{
     .{ "All apps updated", "সব অ্যাপ আপডেট হয়েছে" },
     .{ "Cannot get the list of apps", "অ্যাপের তালিকা পাওয়া যাচ্ছে না" },
     .{ "No list of apps yet: is the network up?", "এখনও অ্যাপের তালিকা নেই: নেটওয়ার্ক কি চালু আছে?" },
+    .{ "Not connected to a network: showing the last list of apps", "কোনো নেটওয়ার্কে সংযুক্ত নয়: অ্যাপের শেষ তালিকা দেখানো হচ্ছে" },
+    .{ "Cannot reach the software server: showing the last list of apps", "সফটওয়্যার সার্ভারে পৌঁছানো যাচ্ছে না: অ্যাপের শেষ তালিকা দেখানো হচ্ছে" },
     .{ "Installed, and no longer offered", "ইনস্টল করা আছে, এবং আর দেওয়া হয় না" },
     .{ "Server", "সার্ভার" },
     .{ "Give an https:// URL", "একটি https:// URL দিন" },

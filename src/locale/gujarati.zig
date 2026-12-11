@@ -259,6 +259,8 @@ pub const gujarati = [_][2][]const u8{
     .{ "All apps updated", "બધી ઍપ અપડેટ થઈ ગઈ" },
     .{ "Cannot get the list of apps", "ઍપની સૂચિ મેળવી શકાતી નથી" },
     .{ "No list of apps yet: is the network up?", "હજી ઍપની કોઈ સૂચિ નથી: શું નેટવર્ક ચાલુ છે?" },
+    .{ "Not connected to a network: showing the last list of apps", "કોઈ નેટવર્ક સાથે જોડાયેલ નથી: ઍપ્સની છેલ્લી સૂચિ બતાવાઈ રહી છે" },
+    .{ "Cannot reach the software server: showing the last list of apps", "સૉફ્ટવેર સર્વર સુધી પહોંચી શકાતું નથી: ઍપ્સની છેલ્લી સૂચિ બતાવાઈ રહી છે" },
     .{ "Installed, and no longer offered", "ઇન્સ્ટૉલ છે, અને હવે ઑફર થતી નથી" },
     .{ "Server", "સર્વર" },
     .{ "Give an https:// URL", "https:// URL આપો" },

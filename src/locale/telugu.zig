@@ -259,6 +259,8 @@ pub const telugu = [_][2][]const u8{
     .{ "All apps updated", "అన్ని యాప్‌లు అప్‌డేట్ అయ్యాయి" },
     .{ "Cannot get the list of apps", "యాప్‌ల జాబితాను పొందలేము" },
     .{ "No list of apps yet: is the network up?", "ఇంకా యాప్‌ల జాబితా లేదు: నెట్‌వర్క్ ఆన్‌లో ఉందా?" },
+    .{ "Not connected to a network: showing the last list of apps", "ఏ నెట్‌వర్క్‌కూ కనెక్ట్ కాలేదు: యాప్‌ల చివరి జాబితా చూపబడుతోంది" },
+    .{ "Cannot reach the software server: showing the last list of apps", "సాఫ్ట్‌వేర్ సర్వర్‌ను చేరుకోలేకపోయాం: యాప్‌ల చివరి జాబితా చూపబడుతోంది" },
     .{ "Installed, and no longer offered", "ఇన్‌స్టాల్ అయింది, ఇకపై అందించబడదు" },
     .{ "Server", "సర్వర్" },
     .{ "Give an https:// URL", "https:// URL ఇవ్వండి" },

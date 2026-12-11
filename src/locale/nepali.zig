@@ -258,6 +258,8 @@ pub const nepali = [_][2][]const u8{
     .{ "All apps updated", "सबै एपहरू अपडेट भए" },
     .{ "Cannot get the list of apps", "एपहरूको सूची लिन सकिँदैन" },
     .{ "No list of apps yet: is the network up?", "अहिलेसम्म एपहरूको सूची छैन: नेटवर्क चलिरहेको छ?" },
+    .{ "Not connected to a network: showing the last list of apps", "कुनै नेटवर्कमा जडान छैन: एपहरूको पछिल्लो सूची देखाइँदै छ" },
+    .{ "Cannot reach the software server: showing the last list of apps", "सफ्टवेयर सर्भरमा पुग्न सकिएन: एपहरूको पछिल्लो सूची देखाइँदै छ" },
     .{ "Installed, and no longer offered", "स्थापित, र अब उपलब्ध छैन" },
     .{ "Server", "सर्भर" },
     .{ "Give an https:// URL", "https:// URL दिनुहोस्" },

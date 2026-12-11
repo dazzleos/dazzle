@@ -259,6 +259,8 @@ pub const italian = [_][2][]const u8{
     .{ "All apps updated", "Tutte le app aggiornate" },
     .{ "Cannot get the list of apps", "Impossibile ottenere l'elenco delle app" },
     .{ "No list of apps yet: is the network up?", "Ancora nessun elenco delle app: la rete è attiva?" },
+    .{ "Not connected to a network: showing the last list of apps", "Non connesso a una rete: ecco l’ultimo elenco di app" },
+    .{ "Cannot reach the software server: showing the last list of apps", "Il server del software non è raggiungibile: ecco l’ultimo elenco di app" },
     .{ "Installed, and no longer offered", "Installata, e non più offerta" },
     .{ "Server", "Server" },
     .{ "Give an https:// URL", "Indica un URL https://" },

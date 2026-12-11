@@ -259,6 +259,8 @@ pub const maori = [_][2][]const u8{
     .{ "All apps updated", "Kua whakahoutia ngā taupānga katoa" },
     .{ "Cannot get the list of apps", "E kore e taea te tiki i te rārangi taupānga" },
     .{ "No list of apps yet: is the network up?", "Kāore anō he rārangi taupānga: kei te kā te whatunga?" },
+    .{ "Not connected to a network: showing the last list of apps", "Kāore i tūhono ki tētahi whatunga: kei te whakaatu i te rārangi taupānga whakamutunga" },
+    .{ "Cannot reach the software server: showing the last list of apps", "Kāore e taea te tae atu ki te tūmau pūmanawa: kei te whakaatu i te rārangi taupānga whakamutunga" },
     .{ "Installed, and no longer offered", "Kua tāutaina, kua kore e tukuna" },
     .{ "Server", "Tūmau" },
     .{ "Give an https:// URL", "Hoatu he URL https://" },

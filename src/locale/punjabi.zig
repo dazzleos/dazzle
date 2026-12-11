@@ -259,6 +259,8 @@ pub const punjabi = [_][2][]const u8{
     .{ "All apps updated", "ਸਾਰੀਆਂ ਐਪਾਂ ਅੱਪਡੇਟ ਹੋ ਗਈਆਂ" },
     .{ "Cannot get the list of apps", "ਐਪਾਂ ਦੀ ਸੂਚੀ ਨਹੀਂ ਮਿਲ ਸਕਦੀ" },
     .{ "No list of apps yet: is the network up?", "ਅਜੇ ਐਪਾਂ ਦੀ ਕੋਈ ਸੂਚੀ ਨਹੀਂ: ਕੀ ਨੈੱਟਵਰਕ ਚਾਲੂ ਹੈ?" },
+    .{ "Not connected to a network: showing the last list of apps", "ਕਿਸੇ ਨੈੱਟਵਰਕ ਨਾਲ ਕਨੈਕਟ ਨਹੀਂ: ਐਪਾਂ ਦੀ ਪਿਛਲੀ ਸੂਚੀ ਦਿਖਾਈ ਜਾ ਰਹੀ ਹੈ" },
+    .{ "Cannot reach the software server: showing the last list of apps", "ਸਾਫ਼ਟਵੇਅਰ ਸਰਵਰ ਤੱਕ ਨਹੀਂ ਪਹੁੰਚਿਆ ਜਾ ਸਕਿਆ: ਐਪਾਂ ਦੀ ਪਿਛਲੀ ਸੂਚੀ ਦਿਖਾਈ ਜਾ ਰਹੀ ਹੈ" },
     .{ "Installed, and no longer offered", "ਸਥਾਪਤ ਹੈ, ਅਤੇ ਹੁਣ ਪੇਸ਼ ਨਹੀਂ ਕੀਤੀ ਜਾਂਦੀ" },
     .{ "Server", "ਸਰਵਰ" },
     .{ "Give an https:// URL", "ਇੱਕ https:// URL ਦਿਓ" },

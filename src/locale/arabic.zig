@@ -261,6 +261,8 @@ pub const arabic = [_][2][]const u8{
     .{ "All apps updated", "جميع التطبيقات محدّثة" },
     .{ "Cannot get the list of apps", "تعذّر الحصول على قائمة التطبيقات" },
     .{ "No list of apps yet: is the network up?", "لا توجد قائمة تطبيقات بعد: هل الشبكة متصلة؟" },
+    .{ "Not connected to a network: showing the last list of apps", "غير متصل بشبكة: تُعرض آخر قائمة تطبيقات" },
+    .{ "Cannot reach the software server: showing the last list of apps", "يتعذّر الوصول إلى خادم البرامج: تُعرض آخر قائمة تطبيقات" },
     .{ "Installed, and no longer offered", "مثبّت، ولم يعد معروضًا" },
     .{ "Server", "الخادم" },
     .{ "Give an https:// URL", "أدخل عنوان URL يبدأ بـ https://" },

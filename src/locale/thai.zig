@@ -261,6 +261,8 @@ pub const thai = [_][2][]const u8{
     .{ "All apps updated", "อัปเดต​แอป​ทั้งหมด​แล้ว" },
     .{ "Cannot get the list of apps", "รับ​รายการ​แอป​ไม่ได้" },
     .{ "No list of apps yet: is the network up?", "ยัง​ไม่มี​รายการ​แอป: เครือข่าย​ใช้​งาน​ได้​หรือ​ไม่" },
+    .{ "Not connected to a network: showing the last list of apps", "ไม่ได้เชื่อมต่อเครือข่าย: กำลังแสดงรายการแอปล่าสุด" },
+    .{ "Cannot reach the software server: showing the last list of apps", "เข้าถึงเซิร์ฟเวอร์ซอฟต์แวร์ไม่ได้: กำลังแสดงรายการแอปล่าสุด" },
     .{ "Installed, and no longer offered", "ติดตั้ง​แล้ว และ​ไม่มี​ให้​บริการ​แล้ว" },
     .{ "Server", "เซิร์ฟเวอร์" },
     .{ "Give an https:// URL", "ใส่ URL แบบ https://" },

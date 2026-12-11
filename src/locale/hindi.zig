@@ -259,6 +259,8 @@ pub const hindi = [_][2][]const u8{
     .{ "All apps updated", "सभी ऐप अपडेट हो गए" },
     .{ "Cannot get the list of apps", "ऐप की सूची नहीं मिल सकती" },
     .{ "No list of apps yet: is the network up?", "अभी ऐप की कोई सूची नहीं: क्या नेटवर्क चालू है?" },
+    .{ "Not connected to a network: showing the last list of apps", "किसी नेटवर्क से कनेक्ट नहीं: ऐप्स की पिछली सूची दिखाई जा रही है" },
+    .{ "Cannot reach the software server: showing the last list of apps", "सॉफ़्टवेयर सर्वर तक नहीं पहुँचा जा सका: ऐप्स की पिछली सूची दिखाई जा रही है" },
     .{ "Installed, and no longer offered", "इंस्टॉल है, और अब उपलब्ध नहीं" },
     .{ "Server", "सर्वर" },
     .{ "Give an https:// URL", "https:// URL दें" },

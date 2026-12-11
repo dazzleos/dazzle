@@ -259,6 +259,8 @@ pub const ukrainian = [_][2][]const u8{
     .{ "All apps updated", "Усі застосунки оновлено" },
     .{ "Cannot get the list of apps", "Не вдається отримати список застосунків" },
     .{ "No list of apps yet: is the network up?", "Списку застосунків поки немає: мережа працює?" },
+    .{ "Not connected to a network: showing the last list of apps", "Немає підключення до мережі: показано останній список застосунків" },
+    .{ "Cannot reach the software server: showing the last list of apps", "Сервер програм недоступний: показано останній список застосунків" },
     .{ "Installed, and no longer offered", "Встановлено, але більше не пропонується" },
     .{ "Server", "Сервер" },
     .{ "Give an https:// URL", "Вкажіть URL https://" },

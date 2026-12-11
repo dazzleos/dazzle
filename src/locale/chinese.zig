@@ -260,6 +260,8 @@ pub const simplified = [_][2][]const u8{
     .{ "All apps updated", "所有应用均已更新" },
     .{ "Cannot get the list of apps", "无法获取应用列表" },
     .{ "No list of apps yet: is the network up?", "还没有应用列表：网络是否已连接？" },
+    .{ "Not connected to a network: showing the last list of apps", "未连接网络：显示上次的应用列表" },
+    .{ "Cannot reach the software server: showing the last list of apps", "无法连接软件服务器：显示上次的应用列表" },
     .{ "Installed, and no longer offered", "已安装，但已不再提供" },
     .{ "Server", "服务器" },
     .{ "Give an https:// URL", "请输入 https:// 网址" },

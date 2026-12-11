@@ -259,6 +259,8 @@ pub const malayalam = [_][2][]const u8{
     .{ "All apps updated", "എല്ലാ ആപ്പുകളും അപ്‌ഡേറ്റ് ചെയ്തു" },
     .{ "Cannot get the list of apps", "ആപ്പുകളുടെ ലിസ്റ്റ് ലഭിക്കുന്നില്ല" },
     .{ "No list of apps yet: is the network up?", "ഇതുവരെ ആപ്പുകളുടെ ലിസ്റ്റ് ഇല്ല: നെറ്റ്‌വർക്ക് ഓണാണോ?" },
+    .{ "Not connected to a network: showing the last list of apps", "ഒരു നെറ്റ്‌വർക്കിലും കണക്റ്റ് ചെയ്തിട്ടില്ല: ആപ്പുകളുടെ അവസാന പട്ടിക കാണിക്കുന്നു" },
+    .{ "Cannot reach the software server: showing the last list of apps", "സോഫ്റ്റ്‌വെയർ സെർവറിൽ എത്താനാകുന്നില്ല: ആപ്പുകളുടെ അവസാന പട്ടിക കാണിക്കുന്നു" },
     .{ "Installed, and no longer offered", "ഇൻസ്റ്റാൾ ചെയ്തു, ഇനി ലഭ്യമാക്കുന്നില്ല" },
     .{ "Server", "സെർവർ" },
     .{ "Give an https:// URL", "ഒരു https:// URL നൽകുക" },

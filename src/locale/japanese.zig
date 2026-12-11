@@ -260,6 +260,8 @@ pub const japan = [_][2][]const u8{
     .{ "All apps updated", "すべてのアプリは最新です" },
     .{ "Cannot get the list of apps", "アプリの一覧を取得できません" },
     .{ "No list of apps yet: is the network up?", "アプリの一覧がまだありません: ネットワークにつながっていますか?" },
+    .{ "Not connected to a network: showing the last list of apps", "ネットワークにつながっていません: 前回のアプリの一覧を表示しています" },
+    .{ "Cannot reach the software server: showing the last list of apps", "ソフトウェアサーバーにつながりません: 前回のアプリの一覧を表示しています" },
     .{ "Installed, and no longer offered", "インストール済み (現在は提供されていません)" },
     .{ "Server", "サーバー" },
     .{ "Give an https:// URL", "https:// の URL を入力してください" },

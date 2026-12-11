@@ -50,6 +50,9 @@ pub const Apps = struct {
     transfer: store.Transfer = .{},
     /// What happened last.
     message: []const u8 = "",
+    /// Getting the list failed the last time it was tried: `list` is the
+    /// one got before.
+    list_failed: bool = false,
     /// Where they come from, and the default server URL.
     source: []const u8 = store.default_url,
     default_source: []const u8 = store.default_url,
@@ -310,6 +313,10 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
         locale.text("Checking for updates…")
     else if (self.update.status == .downloading or self.update.status == .installing)
         locale.text("Updating…")
+    else if (apps.list.len > 0 and self.network.gateway == null)
+        locale.text("Not connected to a network: showing the last list of apps")
+    else if (apps.list.len > 0 and apps.list_failed)
+        locale.text("Cannot reach the software server: showing the last list of apps")
     else if (updates == 1)
         locale.text("1 update available")
     else if (updates > 1)
@@ -895,6 +902,26 @@ test "installing and removing apps, and getting their list again" {
     u.frame(1920, 960, 5, settings);
     try testing.expect(view.findText(u.root.?, "No list of apps yet: is the network up?") != null);
     try testing.expect(view.findText(u.root.?, "Cannot get the list of apps: the server could not be reached (is the network up?)") == null);
+}
+
+test "a list of apps that could not be got again says it is the last one" {
+    const f = try font.Font.init(@embedFile("FiraSans-Regular.ttf"));
+    const u = try kete.ui.WindowUi.create(testing.allocator, testing.io, &f);
+    defer u.destroy();
+    var d = view.sample();
+    var actions: Actions = .{};
+    var apps = view.sample_apps;
+    apps.list_failed = true;
+    const settings: Settings = .{ .commit = "x", .actions = &actions, .system = &d.sys, .usage = d.usage, .network = &d.net, .apps = apps };
+    u.frame(1920, 960, 0, settings);
+    u.root.?.state(Settings.State).page = .apps;
+    u.frame(1920, 960, 1, settings);
+    try testing.expect(view.findText(u.root.?, "Cannot reach the software server: showing the last list of apps") != null);
+    try testing.expect(view.findText(u.root.?, "All apps updated") == null);
+    // Not connected at all: said so.
+    d.net.gateway = null;
+    u.frame(1920, 960, 2, settings);
+    try testing.expect(view.findText(u.root.?, "Not connected to a network: showing the last list of apps") != null);
 }
 
 test "an installed app the catalogue no longer offers is listed, and can be removed" {

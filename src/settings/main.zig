@@ -259,7 +259,14 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
                 if (!std.meta.eql(got, screen)) dirty = true;
                 screen = got;
             }
+            const was_online = network.gateway != null;
             network = info.Network.read();
+            // Connected again: the list of apps that could not be got is
+            // got now.
+            if (!was_online and network.gateway != null and apps.list_failed) {
+                apps.refresh(true);
+                dirty = true;
+            }
             if (view.shownPage(window.ui) == .board) {
                 devices = usb.Devices.read();
                 hardware = view.hardware.read(sound.output());
@@ -652,6 +659,7 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
                     .busy = apps.busy(),
                     .transfer = apps.transfer(),
                     .message = apps.message(),
+                    .list_failed = apps.list_failed,
                     .source = server_url,
                     .default_source = build_info.apps_url,
                     .default_key = build_info.signing_key,

@@ -258,6 +258,8 @@ pub const swahili = [_][2][]const u8{
     .{ "All apps updated", "Programu zote zimesasishwa" },
     .{ "Cannot get the list of apps", "Haiwezi kupata orodha ya programu" },
     .{ "No list of apps yet: is the network up?", "Bado hakuna orodha ya programu: je, mtandao umeunganishwa?" },
+    .{ "Not connected to a network: showing the last list of apps", "Haijaunganishwa kwenye mtandao: inaonyesha orodha ya mwisho ya programu" },
+    .{ "Cannot reach the software server: showing the last list of apps", "Seva ya programu haifikiki: inaonyesha orodha ya mwisho ya programu" },
     .{ "Installed, and no longer offered", "Imesakinishwa, na haitolewi tena" },
     .{ "Server", "Seva" },
     .{ "Give an https:// URL", "Weka URL ya https://" },

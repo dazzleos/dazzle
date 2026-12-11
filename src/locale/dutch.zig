@@ -258,6 +258,8 @@ pub const dutch = [_][2][]const u8{
     .{ "All apps updated", "Alle apps bijgewerkt" },
     .{ "Cannot get the list of apps", "Kan de lijst met apps niet ophalen" },
     .{ "No list of apps yet: is the network up?", "Nog geen lijst met apps: is het netwerk actief?" },
+    .{ "Not connected to a network: showing the last list of apps", "Niet verbonden met een netwerk: de laatste lijst met apps wordt getoond" },
+    .{ "Cannot reach the software server: showing the last list of apps", "De softwareserver is niet bereikbaar: de laatste lijst met apps wordt getoond" },
     .{ "Installed, and no longer offered", "Geïnstalleerd, en niet meer aangeboden" },
     .{ "Server", "Server" },
     .{ "Give an https:// URL", "Geef een https://-URL" },

@@ -258,6 +258,8 @@ pub const samoan = [_][2][]const u8{
     .{ "All apps updated", "Ua faafou polokalame uma" },
     .{ "Cannot get the list of apps", "E le mafai ona aumai le lisi o polokalame" },
     .{ "No list of apps yet: is the network up?", "Leai se lisi o polokalame: o loʻo ola le fesootaiga?" },
+    .{ "Not connected to a network: showing the last list of apps", "E le o fesootaʻi i se fesootaiga: o loʻo faʻaali le lisi mulimuli o polokalame" },
+    .{ "Cannot reach the software server: showing the last list of apps", "E le mafai ona oʻo i le server o polokalame: o loʻo faʻaali le lisi mulimuli o polokalame" },
     .{ "Installed, and no longer offered", "Ua faapipiʻi, ae ua le toe ofoina" },
     .{ "Server", "Tautua" },
     .{ "Give an https:// URL", "Tuu se URL https://" },

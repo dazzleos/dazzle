@@ -259,6 +259,8 @@ pub const urdu = [_][2][]const u8{
     .{ "All apps updated", "تمام ایپس اپ ڈیٹ ہو گئیں" },
     .{ "Cannot get the list of apps", "ایپس کی فہرست حاصل نہیں ہو سکتی" },
     .{ "No list of apps yet: is the network up?", "ابھی ایپس کی کوئی فہرست نہیں: کیا نیٹ ورک چل رہا ہے؟" },
+    .{ "Not connected to a network: showing the last list of apps", "کسی نیٹ ورک سے منسلک نہیں: ایپس کی آخری فہرست دکھائی جا رہی ہے" },
+    .{ "Cannot reach the software server: showing the last list of apps", "سافٹ ویئر سرور تک رسائی نہیں ہو سکی: ایپس کی آخری فہرست دکھائی جا رہی ہے" },
     .{ "Installed, and no longer offered", "انسٹال ہے، اور اب پیش نہیں کی جاتی" },
     .{ "Server", "سرور" },
     .{ "Give an https:// URL", "https:// URL دیں" },

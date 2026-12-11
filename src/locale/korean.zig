@@ -258,6 +258,8 @@ pub const korean = [_][2][]const u8{
     .{ "All apps updated", "모든 앱이 최신입니다" },
     .{ "Cannot get the list of apps", "앱 목록을 가져올 수 없습니다" },
     .{ "No list of apps yet: is the network up?", "아직 앱 목록이 없습니다: 네트워크가 연결되어 있나요?" },
+    .{ "Not connected to a network: showing the last list of apps", "네트워크에 연결되지 않음: 마지막 앱 목록을 표시합니다" },
+    .{ "Cannot reach the software server: showing the last list of apps", "소프트웨어 서버에 연결할 수 없음: 마지막 앱 목록을 표시합니다" },
     .{ "Installed, and no longer offered", "설치됨, 더 이상 제공되지 않음" },
     .{ "Server", "서버" },
     .{ "Give an https:// URL", "https:// URL을 입력하세요" },

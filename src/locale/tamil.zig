@@ -259,6 +259,8 @@ pub const tamil = [_][2][]const u8{
     .{ "All apps updated", "எல்லா ஆப்ஸும் புதுப்பிக்கப்பட்டன" },
     .{ "Cannot get the list of apps", "ஆப்ஸ் பட்டியலைப் பெற முடியவில்லை" },
     .{ "No list of apps yet: is the network up?", "இன்னும் ஆப்ஸ் பட்டியல் இல்லை: நெட்வொர்க் இயக்கத்தில் உள்ளதா?" },
+    .{ "Not connected to a network: showing the last list of apps", "எந்த நெட்வொர்க்குடனும் இணைக்கப்படவில்லை: ஆப்ஸின் கடைசிப் பட்டியல் காட்டப்படுகிறது" },
+    .{ "Cannot reach the software server: showing the last list of apps", "மென்பொருள் சேவையகத்தை அடைய முடியவில்லை: ஆப்ஸின் கடைசிப் பட்டியல் காட்டப்படுகிறது" },
     .{ "Installed, and no longer offered", "நிறுவப்பட்டது, இனி வழங்கப்படாது" },
     .{ "Server", "சர்வர்" },
     .{ "Give an https:// URL", "https:// URL ஐத் தரவும்" },

@@ -259,6 +259,8 @@ pub const russian = [_][2][]const u8{
     .{ "All apps updated", "Все приложения обновлены" },
     .{ "Cannot get the list of apps", "Не удаётся получить список приложений" },
     .{ "No list of apps yet: is the network up?", "Списка приложений пока нет: сеть работает?" },
+    .{ "Not connected to a network: showing the last list of apps", "Нет подключения к сети: показан последний список приложений" },
+    .{ "Cannot reach the software server: showing the last list of apps", "Сервер программ недоступен: показан последний список приложений" },
     .{ "Installed, and no longer offered", "Установлено, но больше не предлагается" },
     .{ "Server", "Сервер" },
     .{ "Give an https:// URL", "Укажите URL https://" },

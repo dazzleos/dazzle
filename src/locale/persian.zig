@@ -259,6 +259,8 @@ pub const persian = [_][2][]const u8{
     .{ "All apps updated", "همهٔ برنامه‌ها به‌روز شدند" },
     .{ "Cannot get the list of apps", "فهرست برنامه‌ها گرفته نشد" },
     .{ "No list of apps yet: is the network up?", "هنوز فهرست برنامه‌ای نیست: آیا شبکه وصل است؟" },
+    .{ "Not connected to a network: showing the last list of apps", "به هیچ شبکه‌ای وصل نیست: آخرین فهرست برنامه‌ها نشان داده می‌شود" },
+    .{ "Cannot reach the software server: showing the last list of apps", "دسترسی به کارساز نرم‌افزار ممکن نیست: آخرین فهرست برنامه‌ها نشان داده می‌شود" },
     .{ "Installed, and no longer offered", "نصب شده و دیگر عرضه نمی‌شود" },
     .{ "Server", "کارساز" },
     .{ "Give an https:// URL", "یک URL با https:// بدهید" },
