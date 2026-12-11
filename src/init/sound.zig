@@ -69,10 +69,122 @@ const Stream = struct {
     flowing: bool = false,
 };
 
+/// Where the sound goes: a sound card, or Bluetooth headphones or a
+/// speaker (through the process playing to them, which takes it as fast
+/// as it is played: its socket's buffer is the card's).
+const Output = union(enum) {
+    card: alsa.PcmOutput,
+    bluetooth: Bluetooth,
+
+    fn fd(o: *const Output) linux.fd_t {
+        return switch (o.*) {
+            .card => |c| c.fd,
+            .bluetooth => |b| b.fd,
+        };
+    }
+
+    fn rate(o: *const Output) u32 {
+        return switch (o.*) {
+            .card => |c| c.rate,
+            .bluetooth => |b| b.rate,
+        };
+    }
+
+    fn periodFrames(o: *const Output) usize {
+        return switch (o.*) {
+            .card => |c| c.period_frames,
+            .bluetooth => Bluetooth.period_frames,
+        };
+    }
+
+    fn write(o: *Output, frames: []const [2]i16, volume: u8, muted: bool) usize {
+        return switch (o.*) {
+            .card => |*c| c.writeStereoFrames(frames, volume, muted),
+            .bluetooth => |*b| b.write(frames, volume, muted),
+        };
+    }
+
+    fn setVolume(o: *Output, volume: u8, muted: bool) void {
+        switch (o.*) {
+            .card => |*c| c.hw_volume = alsa.setCardVolume(c.card, volume, muted),
+            .bluetooth => {},
+        }
+    }
+
+    fn close(o: *Output) void {
+        switch (o.*) {
+            .card => |*c| c.close(),
+            .bluetooth => |*b| sys.close(b.fd),
+        }
+    }
+};
+
+const Bluetooth = struct {
+    fd: linux.fd_t,
+    rate: u32,
+    /// The rest of a frame sent in part (sent before any more).
+    tail: [4]u8 = undefined,
+    tail_len: usize = 0,
+
+    const period_frames = 480;
+    /// What may wait in the socket: about 40 ms (the kernel counts more
+    /// than the bytes themselves).
+    const buffer_bytes = 8192;
+
+    fn open() ?Bluetooth {
+        const fd = sys.ipc.connectTo(audio.bluetooth_socket) catch return null;
+        // The rate it plays at, said first.
+        var r: [4]u8 = undefined;
+        var pfd = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
+        const rc = if (linux.poll(&pfd, 1, 2000) == 1) linux.read(fd, &r, 4) else 0;
+        if (linux.errno(rc) != .SUCCESS or rc != 4) {
+            sys.close(fd);
+            return null;
+        }
+        const size: i32 = buffer_bytes;
+        _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.SNDBUF, std.mem.asBytes(&size), @sizeOf(i32));
+        _ = linux.shutdown(fd, linux.SHUT.RD);
+        const rate = std.mem.readInt(u32, &r, .little);
+        if (rate < 8000 or rate > 96000) {
+            sys.close(fd);
+            return null;
+        }
+        return .{ .fd = fd, .rate = rate };
+    }
+
+    /// As many of `frames` as the socket takes, at `volume` (whole frames).
+    fn write(b: *Bluetooth, frames: []const [2]i16, volume: u8, muted: bool) usize {
+        var bytes: [period_frames * 4]u8 = undefined;
+        const n = @min(frames.len, period_frames);
+        const scale: i32 = if (muted) 0 else @min(@as(i32, volume), 100);
+        for (frames[0..n], 0..) |f, i| {
+            std.mem.writeInt(i16, bytes[4 * i ..][0..2], @intCast(@divTrunc(@as(i32, f[0]) * scale, 100)), .little);
+            std.mem.writeInt(i16, bytes[4 * i + 2 ..][0..2], @intCast(@divTrunc(@as(i32, f[1]) * scale, 100)), .little);
+        }
+        if (b.tail_len > 0) {
+            const rc = linux.sendto(b.fd, &b.tail, b.tail_len, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
+            if (linux.errno(rc) != .SUCCESS) return 0;
+            std.mem.copyForwards(u8, b.tail[0 .. b.tail_len - rc], b.tail[rc..b.tail_len]);
+            b.tail_len -= rc;
+            if (b.tail_len > 0) return 0;
+        }
+        const rc = linux.sendto(b.fd, &bytes, 4 * n, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
+        if (linux.errno(rc) != .SUCCESS) return 0;
+        // A frame sent in part: the rest kept, to go first next time.
+        const whole = rc / 4;
+        if (rc % 4 == 0) return whole;
+        b.tail_len = 4 - rc % 4;
+        @memcpy(b.tail[0..b.tail_len], bytes[rc..][0..b.tail_len]);
+        return whole + 1;
+    }
+};
+
 const Manager = struct {
     server: sys.ipc.Server = undefined,
     streams: [max_streams]?*Stream = @splat(null),
-    out: ?alsa.PcmOutput = null,
+    out: ?Output = null,
+    /// Whether Bluetooth headphones or a speaker were there, when last looked.
+    bluetooth_there: bool = false,
     settings: audio.Settings = .{},
     settings_at: u64 = 0,
     /// When the last stream ended (the card is let go a while after).
@@ -97,7 +209,7 @@ const Manager = struct {
             var fds: [ipc_fds + 1 + max_streams]linux.pollfd = undefined;
             _ = m.server.pollFds(fds[0..ipc_fds]);
             const card = &fds[ipc_fds];
-            card.* = .{ .fd = if (m.out) |o| o.fd else -1, .events = linux.POLL.OUT, .revents = 0 };
+            card.* = .{ .fd = if (m.out) |*o| o.fd() else -1, .events = linux.POLL.OUT, .revents = 0 };
             for (m.streams, fds[ipc_fds + 1 ..]) |slot, *f| {
                 f.* = .{ .fd = -1, .events = linux.POLL.IN, .revents = 0 };
                 const c = slot orelse continue;
@@ -229,22 +341,33 @@ const Manager = struct {
             m.failed_at = sys.nowNs();
             return;
         };
-        var out = alsa.PcmOutput.openWith(dev.card, dev.pcm_device, card_rate, timing) orelse {
-            if (m.failed_at == null) print(sys.log_warning ++ "dazzle: sound: cannot open {s}\n", .{dev.id()});
-            m.failed_at = sys.nowNs();
-            return;
-        };
+        var out: Output = if (dev.kind == .bluetooth)
+            .{ .bluetooth = Bluetooth.open() orelse return m.cannotOpen(&dev) }
+        else
+            .{ .card = alsa.PcmOutput.openWith(dev.card, dev.pcm_device, card_rate, timing) orelse return m.cannotOpen(&dev) };
         m.failed_at = null;
-        out.hw_volume = alsa.setCardVolume(dev.card, m.settings.volume, m.settings.muted);
-        print("dazzle: sound: playing on {s} at {d} Hz, {d} frames a period, {d} in all\n", .{ dev.id(), out.rate, out.period_frames, out.buffer_frames });
+        out.setVolume(m.settings.volume, m.settings.muted);
+        switch (out) {
+            .card => |c| print("dazzle: sound: playing on {s} at {d} Hz, {d} frames a period, {d} in all\n", .{ dev.id(), c.rate, c.period_frames, c.buffer_frames }),
+            .bluetooth => |b| print("dazzle: sound: playing on Bluetooth ({s}) at {d} Hz\n", .{ dev.name(), b.rate }),
+        }
         m.out = out;
         m.pending_len = 0;
         m.pending_pos = 0;
     }
 
+    fn cannotOpen(m: *Manager, dev: *const audio.Device) void {
+        if (m.failed_at == null) print(sys.log_warning ++ "dazzle: sound: cannot open {s}\n", .{dev.id()});
+        m.failed_at = sys.nowNs();
+    }
+
     fn closeCard(m: *Manager) void {
         if (m.out) |*o| {
-            print("dazzle: sound: let go of the card after {d} periods ({d} gaps in streams, {d} underruns)\n", .{ m.periods, m.gaps, o.underruns });
+            const underruns = switch (o.*) {
+                .card => |c| c.underruns,
+                .bluetooth => 0,
+            };
+            print("dazzle: sound: let go of the card after {d} periods ({d} gaps in streams, {d} underruns)\n", .{ m.periods, m.gaps, underruns });
             o.close();
         }
         m.periods = 0;
@@ -258,23 +381,30 @@ const Manager = struct {
         const now = sys.nowNs();
         if (now - m.settings_at < settings_ns) return;
         m.settings_at = now;
-        const s = audio.loadSettings();
+        var s = audio.loadSettings();
+        // Bluetooth headphones or a speaker, come: played to, from now on.
+        const there = linux.errno(linux.access(audio.bluetooth_socket, linux.F_OK)) == .SUCCESS;
+        if (there and !m.bluetooth_there and !std.mem.eql(u8, s.output(), audio.bluetooth_id)) {
+            s.setOutput(audio.bluetooth_id);
+            audio.saveSettings(s);
+        }
+        m.bluetooth_there = there;
         if (s.eql(&m.settings)) return;
         const moved = !std.mem.eql(u8, s.output(), m.settings.output());
         m.settings = s;
         if (moved) {
             m.closeCard();
         } else if (m.out) |*o| {
-            o.hw_volume = alsa.setCardVolume(o.card, s.volume, s.muted);
+            o.setVolume(s.volume, s.muted);
         }
     }
 
     /// Gives the card as much as it takes: a period mixed at a time.
     fn fill(m: *Manager) void {
-        const out = &(m.out orelse return);
+        const out = if (m.out) |*o| o else return;
         while (true) {
-            if (m.pending_pos == m.pending_len) m.mix(@min(out.period_frames, m.pending.len), out.rate);
-            const written = out.writeStereoFrames(m.pending[m.pending_pos..m.pending_len], m.settings.volume, m.settings.muted);
+            if (m.pending_pos == m.pending_len) m.mix(@min(out.periodFrames(), m.pending.len), out.rate());
+            const written = out.write(m.pending[m.pending_pos..m.pending_len], m.settings.volume, m.settings.muted);
             m.pending_pos += written;
             if (m.pending_pos < m.pending_len) return;
         }

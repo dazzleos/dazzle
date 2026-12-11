@@ -103,6 +103,8 @@ pub const DeviceKind = enum {
     mouse,
     /// A keyboard with a pointer (a touchpad), or a games controller.
     input,
+    /// Headphones or a speaker (classic Bluetooth's A2DP).
+    audio,
     other,
 };
 

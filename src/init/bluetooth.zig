@@ -28,6 +28,7 @@ const linux = std.os.linux;
 const sys = @import("sys");
 const mgmt = @import("btmgmt.zig");
 const bthid = @import("bthid.zig");
+const bta2dp = @import("bta2dp.zig");
 
 const proto = sys.bluetooth;
 const Address = proto.Address;
@@ -319,6 +320,8 @@ const Manager = struct {
     /// when it is about), and classic ones' channels are listened for.
     fn becamePowered(m: *Manager) void {
         for (m.store.slice()) |*k| m.allow(k.device.address);
+        // Headphones and speakers: played to, if they are on.
+        for (m.store.slice()) |*k| if (k.device.kind == .audio) m.spawn(k);
         for ([_]u16{ bthid.psm_hid_control, bthid.psm_hid_interrupt }, &m.listeners) |psm, *l| {
             if (l.* == null) l.* = bthid.listenL2cap(psm) catch |err| blk: {
                 print(sys.log_warning ++ "dazzle: bluetooth: cannot listen for HID channels ({s})\n", .{@errorName(err)});
@@ -504,6 +507,8 @@ const Manager = struct {
         k.device.connected = on;
         // An LE device about again: its reports passed on, once paired.
         if (on and a.isLe() and m.childOf(a) == null and !(a.eql(m.pairing.address) and m.pairing.state == .pairing)) m.spawn(k);
+        // Headphones or a speaker, turned on: played to.
+        if (on and k.device.kind == .audio and m.childOf(a) == null and !(a.eql(m.pairing.address) and m.pairing.state == .pairing)) m.spawn(k);
     }
 
     fn pinCode(m: *Manager, a: Address, secure: bool) void {
@@ -608,6 +613,7 @@ const Manager = struct {
         const name = name_buf[0..k.device.name_len];
         @memcpy(name, k.device.name());
         const hid = k.hid;
+        const kind = k.device.kind;
         const rc = linux.fork();
         if (linux.errno(rc) != .SUCCESS) {
             sys.close(fds[0]);
@@ -620,6 +626,7 @@ const Manager = struct {
             while (fd < 256) : (fd += 1) if (fd != fds[1]) {
                 _ = linux.close(fd);
             };
+            if (kind == .audio and !a.isLe()) bta2dp.run(a, name, fds[1]);
             if (a.isLe()) bthid.runLe(a, name, m.local, fds[1]);
             // A classic device paired before connects by itself; just paired, it is set up.
             if (hid) |*h| {
@@ -672,7 +679,7 @@ const Manager = struct {
                 m.heard(ch);
                 if (ch.out) |fd| sys.close(fd);
                 if (ch.address.eql(m.pairing.address) and m.pairing.state == .connecting) m.pairing.state = .failed;
-                if (ch.address.isLe()) if (m.store.find(ch.address)) |k| {
+                if (m.store.find(ch.address)) |k| if (ch.address.isLe() or k.device.kind == .audio) {
                     k.device.connected = false;
                 };
                 c.* = null;
@@ -915,8 +922,11 @@ test "devices found are reported while scanning, paired ones first, the rest str
     _ = m.store.add(Address.parse("00:00:00:00:00:01", .bredr).?);
     m.scan_until = 1;
     m.powered = true;
-    // A mouse, a keyboard (stronger), and headphones (not shown).
-    const found = [_]struct { []const u8, i8, u24 }{ .{ "00:00:00:00:00:02", -70, 0x002580 }, .{ "00:00:00:00:00:03", -40, 0x002540 }, .{ "00:00:00:00:00:04", -30, 0x240404 } };
+    // A mouse, a keyboard (stronger), headphones, and a camera (not shown).
+    const found = [_]struct { []const u8, i8, u24 }{
+        .{ "00:00:00:00:00:02", -70, 0x002580 }, .{ "00:00:00:00:00:03", -40, 0x002540 },
+        .{ "00:00:00:00:00:04", -50, 0x240404 }, .{ "00:00:00:00:00:05", -30, 0x000434 },
+    };
     for (found) |f| {
         var p: [14 + 5]u8 = undefined;
         p[0..7].* = mgmt.addressParams(Address.parse(f[0], .bredr).?);
@@ -929,10 +939,11 @@ test "devices found are reported while scanning, paired ones first, the rest str
         m.foundDevice(&p);
     }
     const r = m.report();
-    try testing.expectEqual(@as(usize, 3), r.len);
+    try testing.expectEqual(@as(usize, 4), r.len);
     try testing.expect(r.devices[0].paired);
     try testing.expectEqual(proto.DeviceKind.keyboard, r.devices[1].kind);
-    try testing.expectEqual(proto.DeviceKind.mouse, r.devices[2].kind);
+    try testing.expectEqual(proto.DeviceKind.audio, r.devices[2].kind);
+    try testing.expectEqual(proto.DeviceKind.mouse, r.devices[3].kind);
     // Not scanning: only those paired.
     m.scan_until = null;
     try testing.expectEqual(@as(usize, 1), m.report().len);
@@ -941,4 +952,5 @@ test "devices found are reported while scanning, paired ones first, the rest str
 test {
     _ = mgmt;
     _ = bthid;
+    _ = bta2dp;
 }

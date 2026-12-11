@@ -1,0 +1,418 @@
+//! Playing to Bluetooth headphones and speakers (A2DP, as its source): a
+//! process for the device (forked by the Bluetooth manager), which sets
+//! up a stream to it over AVDTP (SBC, stereo, 48 kHz if it takes it),
+//! then waits at `audio.bluetooth_socket` for the sound manager. What
+//! that plays is sent on as it comes, a packet of SBC frames at a time,
+//! at the rate it is played; the stream is suspended while nothing is.
+//! The process ends when the device goes.
+
+const std = @import("std");
+const linux = std.os.linux;
+const sys = @import("sys");
+const audio = @import("audio");
+const mgmt = @import("btmgmt.zig");
+const bthid = @import("bthid.zig");
+
+const sbc = audio.sbc;
+const Address = sys.bluetooth.Address;
+const print = sys.print;
+
+pub const psm_avdtp = 0x19;
+
+/// Our one stream end point: an SBC source.
+const local_seid = 1;
+
+const Signal = enum(u6) {
+    discover = 1,
+    get_capabilities = 2,
+    set_configuration = 3,
+    get_configuration = 4,
+    reconfigure = 5,
+    open = 6,
+    start = 7,
+    close = 8,
+    suspend_ = 9,
+    abort = 10,
+    security_control = 11,
+    get_all_capabilities = 12,
+    delay_report = 13,
+    _,
+};
+
+const MessageType = enum(u2) { command = 0, general_reject = 1, accept = 2, reject = 3 };
+
+/// Service categories in capabilities.
+const media_transport = 1;
+const media_codec = 7;
+const codec_sbc = 0;
+
+/// An SBC configuration (or, from a device, what it takes): the codec
+/// information's four bytes.
+pub const SbcConfig = struct {
+    rate: sbc.Rate,
+    mode: sbc.Mode,
+    bitpool_min: u8,
+    bitpool: u8,
+
+    /// What to ask of a device that takes `caps` (its SBC codec
+    /// information): stereo at 48 or 44.1 kHz (or mono), 16 blocks, 8
+    /// subbands, loudness, and as many bits as it takes up to "high
+    /// quality"; null if it takes none of those.
+    pub fn choose(caps: [4]u8) ?SbcConfig {
+        const rate: sbc.Rate = if (caps[0] & 0x10 != 0) .@"48000" else if (caps[0] & 0x20 != 0) .@"44100" else return null;
+        const mode: sbc.Mode = if (caps[0] & 0x02 != 0) .stereo else if (caps[0] & 0x08 != 0) .mono else return null;
+        if (caps[1] & 0x10 == 0 or caps[1] & 0x04 == 0 or caps[1] & 0x01 == 0) return null;
+        const high: u8 = if (mode == .mono) 31 else 53;
+        const min = @max(caps[2], 2);
+        const max = @min(caps[3], high);
+        if (max < min) return null;
+        return .{ .rate = rate, .mode = mode, .bitpool_min = min, .bitpool = max };
+    }
+
+    pub fn bytes(c: SbcConfig) [4]u8 {
+        const rate_bit: u8 = switch (c.rate) {
+            .@"16000" => 0x80,
+            .@"32000" => 0x40,
+            .@"44100" => 0x20,
+            .@"48000" => 0x10,
+        };
+        const mode_bit: u8 = switch (c.mode) {
+            .mono => 0x08,
+            .dual => 0x04,
+            .stereo => 0x02,
+            .joint => 0x01,
+        };
+        return .{ rate_bit | mode_bit, 0x10 | 0x04 | 0x01, c.bitpool_min, c.bitpool };
+    }
+};
+
+/// What we take (as a source): mono or stereo, 44.1 or 48 kHz, 16
+/// blocks, 8 subbands, loudness.
+const our_caps = [4]u8{ 0x20 | 0x10 | 0x08 | 0x02, 0x10 | 0x04 | 0x01, 2, 53 };
+
+/// A device's stream end point.
+const Sep = struct { seid: u6, in_use: bool, audio: bool, sink: bool };
+
+/// The end points in a discover answer.
+fn parseSeps(params: []const u8, out: []Sep) []Sep {
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i + 2 <= params.len and n < out.len) : (i += 2) {
+        out[n] = .{
+            .seid = @intCast(params[i] >> 2),
+            .in_use = params[i] & 0x02 != 0,
+            .audio = params[i + 1] >> 4 == 0,
+            .sink = params[i + 1] & 0x08 != 0,
+        };
+        n += 1;
+    }
+    return out[0..n];
+}
+
+/// The SBC codec information in capabilities, if there is.
+fn sbcCaps(params: []const u8) ?[4]u8 {
+    var i: usize = 0;
+    while (i + 2 <= params.len) {
+        const category = params[i];
+        const len = params[i + 1];
+        if (i + 2 + len > params.len) return null;
+        const v = params[i + 2 ..][0..len];
+        if (category == media_codec and len >= 6 and v[0] >> 4 == 0 and v[1] == codec_sbc) return v[2..6].*;
+        i += 2 + len;
+    }
+    return null;
+}
+
+/// AVDTP's signalling channel: commands to the device, and answers to its.
+const Signalling = struct {
+    fd: linux.fd_t,
+    label: u4 = 0,
+    /// The device asked to suspend (or to start again).
+    paused: bool = false,
+    /// The device closed or aborted the stream.
+    closed: bool = false,
+
+    fn send(s: *Signalling, label: u4, kind: MessageType, signal: Signal, params: []const u8) void {
+        var buf: [64]u8 = undefined;
+        buf[0] = @as(u8, label) << 4 | @intFromEnum(kind);
+        buf[1] = @intFromEnum(signal);
+        const n = @min(params.len, buf.len - 2);
+        @memcpy(buf[2..][0..n], params[0..n]);
+        _ = linux.sendto(s.fd, &buf, 2 + n, linux.MSG.NOSIGNAL, null, 0);
+    }
+
+    /// `signal` asked, and its answer's parameters (in `buf`).
+    fn command(s: *Signalling, signal: Signal, params: []const u8, buf: []u8) ![]const u8 {
+        s.label +%= 1;
+        s.send(s.label, .command, signal, params);
+        const until = sys.nowNs() + 5 * std.time.ns_per_s;
+        while (true) {
+            const now = sys.nowNs();
+            if (now >= until) return error.TimedOut;
+            const msg = try recv(s.fd, buf, @intCast((until - now) / std.time.ns_per_ms + 1));
+            if (msg.len < 2) continue;
+            const kind: MessageType = @enumFromInt(msg[0] & 0x03);
+            if (kind == .command) {
+                s.answer(msg);
+                continue;
+            }
+            if (msg[0] >> 4 != s.label) continue;
+            return switch (kind) {
+                .accept => msg[2..],
+                else => error.Rejected,
+            };
+        }
+    }
+
+    /// The device's command `msg`, answered.
+    fn answer(s: *Signalling, msg: []const u8) void {
+        const label: u4 = @intCast(msg[0] >> 4);
+        // A command in parts (start, continue, end) is not taken.
+        if ((msg[0] >> 2) & 0x03 != 0) return;
+        const signal: Signal = @enumFromInt(msg[1] & 0x3f);
+        switch (signal) {
+            .discover => s.send(label, .accept, signal, &.{ local_seid << 2 | 0x02, 0 << 4 | 0 << 3 }),
+            .get_capabilities, .get_all_capabilities => s.send(label, .accept, signal, &[_]u8{ media_transport, 0, media_codec, 6, 0, codec_sbc } ++ our_caps),
+            .set_configuration, .reconfigure => s.send(label, .reject, signal, &.{ 0, 0x13 }),
+            .start => {
+                s.paused = false;
+                s.send(label, .accept, signal, &.{});
+            },
+            .suspend_ => {
+                s.paused = true;
+                s.send(label, .accept, signal, &.{});
+            },
+            .close, .abort => {
+                s.closed = true;
+                s.send(label, .accept, signal, &.{});
+            },
+            .delay_report => s.send(label, .accept, signal, &.{}),
+            else => s.send(label, .general_reject, signal, &.{}),
+        }
+    }
+};
+
+fn recv(fd: linux.fd_t, buf: []u8, timeout_ms: i32) ![]u8 {
+    var pfd = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
+    if (linux.poll(&pfd, 1, timeout_ms) == 0) return error.TimedOut;
+    const rc = linux.read(fd, buf.ptr, buf.len);
+    if (linux.errno(rc) != .SUCCESS) return sys.errorFromErrno(linux.errno(rc));
+    if (rc == 0) return error.Disconnected;
+    return buf[0..rc];
+}
+
+/// A stream set up: its end point on the device, its configuration and
+/// its transport channel.
+const Stream = struct {
+    remote_seid: u6,
+    config: SbcConfig,
+    transport: linux.fd_t,
+    mtu: usize,
+};
+
+fn setUp(s: *Signalling, a: Address) !Stream {
+    var buf: [1024]u8 = undefined;
+    var seps_buf: [16]Sep = undefined;
+    const seps = parseSeps(try s.command(.discover, &.{}, &buf), &seps_buf);
+    for (seps) |sep| {
+        if (!sep.audio or !sep.sink or sep.in_use) continue;
+        const caps = sbcCaps(s.command(.get_capabilities, &.{@as(u8, sep.seid) << 2}, &buf) catch continue) orelse continue;
+        const config = SbcConfig.choose(caps) orelse continue;
+        const cfg = [_]u8{ @as(u8, sep.seid) << 2, local_seid << 2, media_transport, 0, media_codec, 6, 0, codec_sbc } ++ config.bytes();
+        _ = try s.command(.set_configuration, &cfg, &buf);
+        _ = try s.command(.open, &.{@as(u8, sep.seid) << 2}, &buf);
+        // The transport channel: a second channel on AVDTP's PSM.
+        const t = try bthid.connectL2cap(a, psm_avdtp, 0, mgmt.security_medium, 10_000);
+        var mtu: u16 = 672;
+        var len: linux.socklen_t = @sizeOf(u16);
+        _ = linux.getsockopt(t, mgmt.sol_bluetooth, bt_sndmtu, std.mem.asBytes(&mtu), &len);
+        return .{ .remote_seid = sep.seid, .config = config, .transport = t, .mtu = mtu };
+    }
+    return error.NoSbcSink;
+}
+
+const bt_sndmtu = 12;
+
+/// RTP's header and A2DP's (the frames in the packet).
+const header_len = 12 + 1;
+
+pub fn run(a: Address, name: []const u8, out: linux.fd_t) noreturn {
+    runOrFail(a, name, out) catch |err| {
+        if (err != error.Disconnected) print(sys.log_warning ++ "dazzle: bluetooth: {f}: cannot play to it ({s})\n", .{ a, @errorName(err) });
+        linux.exit(1);
+    };
+    linux.exit(0);
+}
+
+fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
+    // A device that has just connected by itself is let start first.
+    _ = linux.nanosleep(&.{ .sec = 1, .nsec = 0 }, null);
+    const sig_fd = try bthid.connectL2cap(a, psm_avdtp, 0, mgmt.security_medium, 10_000);
+    defer sys.close(sig_fd);
+    var s: Signalling = .{ .fd = sig_fd };
+    const st = try setUp(&s, a);
+    defer sys.close(st.transport);
+    print("dazzle: bluetooth: {f}: playing to it: SBC, {d} Hz, {s}, bitpool {d}, MTU {d}\n", .{ a, st.config.rate.hz(), @tagName(st.config.mode), st.config.bitpool, st.mtu });
+
+    const listener = try listen(name);
+    defer {
+        _ = linux.unlink(audio.bluetooth_socket);
+        _ = linux.unlink(audio.bluetooth_name_file);
+        sys.close(listener);
+    }
+    _ = linux.write(out, "ready\n", 6);
+
+    var enc: sbc.Encoder = .{ .rate = st.config.rate, .mode = st.config.mode, .bitpool = st.config.bitpool };
+    const per_packet = std.math.clamp((st.mtu - header_len) / enc.frameLen(), 1, 15);
+    const rate = st.config.rate.hz();
+    var client: ?linux.fd_t = null;
+    defer if (client) |c| sys.close(c);
+    var pcm: Pcm = .{};
+    var started = false;
+    var start_ns: u64 = 0;
+    var sent: u64 = 0;
+    var seq: u16 = 0;
+    var timestamp: u32 = 0;
+    var buf: [1024]u8 = undefined;
+    while (!s.closed) {
+        const streaming = started and !s.paused and client != null;
+        const deadline = start_ns + sent * std.time.ns_per_s / rate;
+        var fds = [_]linux.pollfd{
+            .{ .fd = sig_fd, .events = linux.POLL.IN, .revents = 0 },
+            .{ .fd = st.transport, .events = 0, .revents = 0 },
+            .{ .fd = listener, .events = linux.POLL.IN, .revents = 0 },
+            .{ .fd = client orelse -1, .events = 0, .revents = 0 },
+        };
+        const now = sys.nowNs();
+        const timeout: i32 = if (!streaming) -1 else if (deadline <= now) 0 else @intCast((deadline - now) / std.time.ns_per_ms + 1);
+        _ = linux.poll(&fds, fds.len, timeout);
+
+        if (fds[0].revents & linux.POLL.IN != 0) {
+            const msg = try recv(sig_fd, &buf, 0);
+            if (msg.len >= 2 and @as(MessageType, @enumFromInt(msg[0] & 0x03)) == .command) s.answer(msg);
+        } else if (fds[0].revents != 0) return error.Disconnected;
+        if (fds[1].revents & (linux.POLL.HUP | linux.POLL.ERR) != 0) return error.Disconnected;
+
+        // The sound manager, come (again): told the rate, and the stream started.
+        if (fds[2].revents != 0) {
+            const rc = linux.accept4(listener, null, null, linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK);
+            if (linux.errno(rc) == .SUCCESS) {
+                if (client) |c| sys.close(c);
+                const c: linux.fd_t = @intCast(rc);
+                client = c;
+                var r: [4]u8 = undefined;
+                std.mem.writeInt(u32, &r, rate, .little);
+                _ = linux.sendto(c, &r, 4, linux.MSG.NOSIGNAL, null, 0);
+                pcm = .{};
+                if (!started) {
+                    _ = try s.command(.start, &.{@as(u8, st.remote_seid) << 2}, &buf);
+                    started = true;
+                }
+                s.paused = false;
+                start_ns = sys.nowNs();
+                sent = 0;
+            }
+        }
+        // It has let go: the stream suspended.
+        if (client != null and fds[3].revents & (linux.POLL.HUP | linux.POLL.ERR) != 0) {
+            sys.close(client.?);
+            client = null;
+            if (started) {
+                _ = s.command(.suspend_, &.{@as(u8, st.remote_seid) << 2}, &buf) catch {};
+                started = false;
+            }
+        }
+
+        if (!(started and !s.paused and client != null)) continue;
+        const t = sys.nowNs();
+        if (t < start_ns + sent * std.time.ns_per_s / rate) continue;
+        // Far behind (the computer was busy): what was missed is skipped.
+        if (t - (start_ns + sent * std.time.ns_per_s / rate) > 200 * std.time.ns_per_ms) {
+            start_ns = t;
+            sent = 0;
+        }
+        var packet: [4096]u8 = undefined;
+        var len: usize = header_len;
+        for (0..per_packet) |_| {
+            const frames = pcm.take(client.?);
+            len += enc.encode(frames, packet[len..]);
+        }
+        packet[0] = 0x80;
+        packet[1] = 96;
+        std.mem.writeInt(u16, packet[2..4], seq, .big);
+        std.mem.writeInt(u32, packet[4..8], timestamp, .big);
+        std.mem.writeInt(u32, packet[8..12], 1, .big);
+        packet[12] = @intCast(per_packet);
+        // A packet the channel has no room for is dropped (it is late).
+        _ = linux.sendto(st.transport, &packet, len, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
+        seq +%= 1;
+        timestamp +%= @intCast(per_packet * sbc.frame_samples);
+        sent += per_packet * sbc.frame_samples;
+    }
+}
+
+/// What the sound manager has sent, a frame's samples at a time.
+const Pcm = struct {
+    frames: [sbc.frame_samples][2]i16 = undefined,
+    bytes: [sbc.frame_samples * 4]u8 = undefined,
+    have: usize = 0,
+
+    /// The next 128 samples (silence for any not yet sent).
+    fn take(p: *Pcm, fd: linux.fd_t) *const [sbc.frame_samples][2]i16 {
+        while (p.have < p.bytes.len) {
+            const rc = linux.read(fd, p.bytes[p.have..].ptr, p.bytes.len - p.have);
+            if (linux.errno(rc) != .SUCCESS or rc == 0) break;
+            p.have += rc;
+        }
+        const n = p.have / 4;
+        for (p.frames[0..n], 0..) |*f, i| f.* = .{
+            std.mem.readInt(i16, p.bytes[4 * i ..][0..2], .little),
+            std.mem.readInt(i16, p.bytes[4 * i + 2 ..][0..2], .little),
+        };
+        @memset(p.frames[n..], .{ 0, 0 });
+        const rest = p.have - 4 * n;
+        std.mem.copyForwards(u8, p.bytes[0..rest], p.bytes[4 * n ..][0..rest]);
+        p.have = rest;
+        return &p.frames;
+    }
+};
+
+/// The socket the sound manager plays to, and the device's name beside it.
+fn listen(name: []const u8) !linux.fd_t {
+    const fd: linux.fd_t = @intCast(try sys.check(linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0)));
+    errdefer sys.close(fd);
+    _ = linux.unlink(audio.bluetooth_socket);
+    var addr: linux.sockaddr.un = .{ .path = @splat(0) };
+    @memcpy(addr.path[0..audio.bluetooth_socket.len], audio.bluetooth_socket);
+    _ = try sys.check(linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un)));
+    _ = linux.chown(audio.bluetooth_socket, sys.user.uid, sys.user.gid);
+    _ = linux.fchmodat(linux.AT.FDCWD, audio.bluetooth_socket, 0o600);
+    _ = try sys.check(linux.listen(fd, 2));
+    const nf = sys.check(linux.open(audio.bluetooth_name_file, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644)) catch return fd;
+    defer sys.close(@intCast(nf));
+    _ = linux.write(@intCast(nf), name.ptr, name.len);
+    return fd;
+}
+
+const testing = std.testing;
+
+test "a device's end points, and the SBC it takes" {
+    var out: [4]Sep = undefined;
+    // An audio sink (SEID 1), and one in use (SEID 2).
+    const seps = parseSeps(&.{ 1 << 2, 0x08, 2 << 2 | 0x02, 0x08 }, &out);
+    try testing.expectEqual(@as(usize, 2), seps.len);
+    try testing.expect(seps[0].sink and seps[0].audio and !seps[0].in_use);
+    try testing.expect(seps[1].in_use);
+    // Capabilities: media transport, then SBC taking everything, bitpool 2 to 53.
+    const caps = [_]u8{ 1, 0, 7, 6, 0, 0, 0xff, 0xff, 2, 53 };
+    const c = SbcConfig.choose(sbcCaps(&caps).?).?;
+    try testing.expectEqual(sbc.Rate.@"48000", c.rate);
+    try testing.expectEqual(sbc.Mode.stereo, c.mode);
+    try testing.expectEqualSlices(u8, &.{ 0x12, 0x15, 2, 53 }, &c.bytes());
+    // Only 44.1 kHz, and at most bitpool 35.
+    const d = SbcConfig.choose(.{ 0x2f, 0xff, 2, 35 }).?;
+    try testing.expectEqual(sbc.Rate.@"44100", d.rate);
+    try testing.expectEqual(@as(u8, 35), d.bitpool);
+    // Not 16 blocks: not taken.
+    try testing.expect(SbcConfig.choose(.{ 0xff, 0xef, 2, 53 }) == null);
+}

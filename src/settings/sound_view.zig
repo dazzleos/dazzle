@@ -62,6 +62,7 @@ pub fn deviceIcon(kind: audio.Kind) kete.IconName {
         .hdmi => .tv,
         .usb => .usb,
         .speaker => .speaker,
+        .bluetooth => .bluetooth,
     };
 }
 

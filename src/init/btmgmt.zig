@@ -183,6 +183,8 @@ pub const Eir = struct {
     class: ?u24 = null,
     appearance: ?u16 = null,
     hid_service: bool = false,
+    /// It plays sound (an A2DP sink).
+    audio_sink: bool = false,
 
     pub fn parse(data: []const u8) Eir {
         var e: Eir = .{};
@@ -198,7 +200,11 @@ pub const Eir = struct {
                 0x02, 0x03 => {
                     var k: usize = 0;
                     while (k + 2 <= v.len) : (k += 2) {
-                        if (std.mem.readInt(u16, v[k..][0..2], .little) == 0x1812) e.hid_service = true;
+                        switch (std.mem.readInt(u16, v[k..][0..2], .little)) {
+                            0x1812 => e.hid_service = true,
+                            0x110b => e.audio_sink = true,
+                            else => {},
+                        }
                     }
                 },
                 0x08 => if (!e.complete_name) {
@@ -222,8 +228,8 @@ pub const Eir = struct {
         return e;
     }
 
-    /// What it is: a keyboard, a mouse, another input device, or something
-    /// else (which is not shown).
+    /// What it is: a keyboard, a mouse, another input device, headphones or
+    /// a speaker, or something else (which is not shown).
     pub fn kind(e: Eir) DeviceKind {
         if (e.class) |c| {
             // Peripheral (major class 5): keyboard, pointing device, both,
@@ -232,6 +238,12 @@ pub const Eir = struct {
                 1 => .keyboard,
                 2 => .mouse,
                 else => .input,
+            };
+            // Audio/video (major class 4): a headset, headphones, a speaker,
+            // hi-fi, a car's (not a microphone, a camera or a television).
+            if ((c >> 8) & 0x1f == 0x04) switch ((c >> 2) & 0x3f) {
+                1, 2, 5, 6, 7, 8, 10 => return .audio,
+                else => {},
             };
         }
         if (e.appearance) |a| {
@@ -243,6 +255,7 @@ pub const Eir = struct {
             };
         }
         if (e.hid_service) return .input;
+        if (e.audio_sink) return .audio;
         return .other;
     }
 };
@@ -278,8 +291,12 @@ test "an advertisement says what a device is called and what it is" {
     try testing.expectEqualStrings("MX", l.name);
     // Only the HID service: an input device of some sort.
     try testing.expectEqual(DeviceKind.input, Eir.parse(&.{ 0x05, 0x03, 0x0f, 0x18, 0x12, 0x18 }).kind());
-    // Headphones (audio/video, major class 4) are not shown.
-    try testing.expectEqual(DeviceKind.other, Eir.parse(&.{ 0x04, 0x0d, 0x04, 0x04, 0x24 }).kind());
+    // A headset (audio/video, class 0x240404), and a speaker only saying
+    // it is an A2DP sink.
+    try testing.expectEqual(DeviceKind.audio, Eir.parse(&.{ 0x04, 0x0d, 0x04, 0x04, 0x24 }).kind());
+    try testing.expectEqual(DeviceKind.audio, Eir.parse(&.{ 0x03, 0x03, 0x0b, 0x11 }).kind());
+    // A camera (audio/video, minor class 13) is not shown.
+    try testing.expectEqual(DeviceKind.other, Eir.parse(&.{ 0x04, 0x0d, 0x34, 0x04, 0x00 }).kind());
     // A field longer than what is left is not read.
     try testing.expectEqualStrings("", Eir.parse(&.{ 0x09, 0x09, 'a' }).name);
 }

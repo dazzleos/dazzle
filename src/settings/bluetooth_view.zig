@@ -142,6 +142,7 @@ fn kindIcon(k: bt.DeviceKind) kete.IconName {
         .keyboard => .keyboard,
         .mouse => .mouse,
         .input => .sports_esports,
+        .audio => .headphones,
         .other => .bluetooth,
     };
 }

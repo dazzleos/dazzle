@@ -12,6 +12,8 @@ pub const wav = @import("wav.zig");
 pub const alsa = @import("alsa.zig");
 pub const aac = @import("aac.zig");
 pub const mp3 = @import("mp3.zig");
+/// The codec of Bluetooth audio.
+pub const sbc = @import("sbc.zig");
 /// Playing sound, through the sound manager (apps play at once, mixed).
 pub const stream = @import("stream.zig");
 pub const Stream = stream.Stream;
@@ -21,11 +23,21 @@ pub const mixer = @import("mixer.zig");
 pub const settings_file = sys.system.apps_dir ++ "/.sound";
 pub const max_devices = 8;
 
+/// Where Bluetooth headphones or a speaker, while one is connected, take
+/// what the sound manager plays (see init's bta2dp.zig): on connecting,
+/// it is told the rate (4 bytes, little-endian), then sends frames of
+/// 16-bit stereo. Beside it, the device's name.
+pub const bluetooth_socket = "/os/sockets/bluetooth-audio";
+pub const bluetooth_name_file = "/os/sockets/bluetooth-audio.name";
+/// The output's ID, in the settings.
+pub const bluetooth_id = "bluetooth";
+
 pub const Kind = enum {
     headphones,
     hdmi,
     usb,
     speaker,
+    bluetooth,
 };
 
 pub const Device = struct {
@@ -134,7 +146,23 @@ pub fn listDevices() Devices {
         list.items[list.len] = Device.init(card, pcm_dev, card_id, classified.label, classified.kind);
         list.len += 1;
     }
+    if (list.len < max_devices) if (bluetoothDevice()) |d| {
+        list.items[list.len] = d;
+        list.len += 1;
+    };
     return list;
+}
+
+/// The Bluetooth headphones or speaker connected, if any.
+pub fn bluetoothDevice() ?Device {
+    if (linux.errno(linux.access(bluetooth_socket, linux.F_OK)) != .SUCCESS) return null;
+    var name_buf: [48]u8 = undefined;
+    const fd = sys.open(bluetooth_name_file, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }) catch return Device.init(0, 0, bluetooth_id, "Bluetooth", .bluetooth);
+    defer sys.close(fd);
+    const rc = linux.read(fd, &name_buf, name_buf.len);
+    const n: usize = if (linux.errno(rc) == .SUCCESS) rc else 0;
+    const name = std.mem.trim(u8, name_buf[0..n], " \n");
+    return Device.init(0, 0, bluetooth_id, if (name.len > 0) name else "Bluetooth", .bluetooth);
 }
 
 fn findPlaybackDevice(ctl_fd: linux.fd_t, card: u8) ?u8 {
@@ -229,8 +257,8 @@ pub fn saveSettingsTo(path: [:0]const u8, s: Settings) void {
 }
 
 /// Resolves which `Device` in `devices` should be used for `settings`.
-/// Prefers an exact match on `settings.output()`, then USB audio, then
-/// headphones, then HDMI/first available device.
+/// Prefers an exact match on `settings.output()`, then Bluetooth, then USB
+/// audio, then headphones, then HDMI/first available device.
 pub fn activeDevice(devices: *const Devices, settings: *const Settings) ?Device {
     const items = devices.slice();
     if (items.len == 0) return null;
@@ -240,6 +268,7 @@ pub fn activeDevice(devices: *const Devices, settings: *const Settings) ?Device 
             if (std.mem.eql(u8, d.id(), wanted)) return d;
         }
     }
+    for (items) |d| if (d.kind == .bluetooth) return d;
     for (items) |d| if (d.kind == .usb) return d;
     for (items) |d| if (d.kind == .headphones) return d;
     return items[0];
@@ -544,6 +573,7 @@ test {
     _ = mixer;
     _ = aac;
     _ = mp3;
+    _ = sbc;
 }
 
 test "classifyCard identifies Headphones, HDMI and USB audio outputs" {
