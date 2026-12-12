@@ -153,6 +153,7 @@ pub const swahili = [_][2][]const u8{
     .{ "Connect", "Unganisha" },
     .{ "Disconnect", "Tenganisha" },
     .{ "Connected", "Imeunganishwa" },
+    .{ "Connected, charging", "Imeunganishwa, inachaji" },
     .{ "Not connected", "Haijaunganishwa" },
     .{ "Not connected ({s})", "Haijaunganishwa ({s})" },
     .{ "Connected at {d} Mb/s", "Imeunganishwa kwa {d} Mb/s" },

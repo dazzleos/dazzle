@@ -154,6 +154,7 @@ pub const hindi = [_][2][]const u8{
     .{ "Connect", "कनेक्ट करें" },
     .{ "Disconnect", "डिस्कनेक्ट करें" },
     .{ "Connected", "कनेक्ट है" },
+    .{ "Connected, charging", "कनेक्ट है, चार्ज हो रहा है" },
     .{ "Not connected", "कनेक्ट नहीं है" },
     .{ "Not connected ({s})", "कनेक्ट नहीं है ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/s पर कनेक्ट है" },

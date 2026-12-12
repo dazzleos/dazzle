@@ -154,6 +154,7 @@ pub const russian = [_][2][]const u8{
     .{ "Connect", "Подключить" },
     .{ "Disconnect", "Отключить" },
     .{ "Connected", "Подключено" },
+    .{ "Connected, charging", "Подключено, заряжается" },
     .{ "Not connected", "Не подключено" },
     .{ "Not connected ({s})", "Не подключено ({s})" },
     .{ "Connected at {d} Mb/s", "Подключено на {d} Мбит/с" },

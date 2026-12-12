@@ -154,6 +154,7 @@ pub const malayalam = [_][2][]const u8{
     .{ "Connect", "കണക്റ്റ് ചെയ്യുക" },
     .{ "Disconnect", "വിച്ഛേദിക്കുക" },
     .{ "Connected", "കണക്റ്റ് ചെയ്തു" },
+    .{ "Connected, charging", "കണക്റ്റ് ചെയ്തു, ചാർജ് ചെയ്യുന്നു" },
     .{ "Not connected", "കണക്റ്റ് ചെയ്തിട്ടില്ല" },
     .{ "Not connected ({s})", "കണക്റ്റ് ചെയ്തിട്ടില്ല ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/s-ൽ കണക്റ്റ് ചെയ്തു" },

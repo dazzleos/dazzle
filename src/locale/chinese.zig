@@ -155,6 +155,7 @@ pub const simplified = [_][2][]const u8{
     .{ "Connect", "连接" },
     .{ "Disconnect", "断开连接" },
     .{ "Connected", "已连接" },
+    .{ "Connected, charging", "已连接，正在充电" },
     .{ "Not connected", "未连接" },
     .{ "Not connected ({s})", "未连接（{s}）" },
     .{ "Connected at {d} Mb/s", "已连接，{d} Mb/s" },

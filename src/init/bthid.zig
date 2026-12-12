@@ -9,7 +9,8 @@
 //! reports, as they come, are written to it (and the keyboard's lights,
 //! from it, are written back). That runs in a process of its own for as
 //! long as the device is connected (`runLe`), which also says how full
-//! its battery is (the Battery Service), as it changes.
+//! its battery is, and whether it is charging, as they change (from the
+//! Battery Service, or Logitech's HID++).
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -225,7 +226,7 @@ pub fn readPnpRecord(h: *HidInfo, lists: []const u8) void {
 
 /// Asks SDP (on `fd`) for every attribute of the records of service
 /// class `uuid`; their lists, joined (across continuations), in `out`.
-fn sdpQuery(fd: linux.fd_t, uuid: u16, out: []u8) ![]u8 {
+pub fn sdpQuery(fd: linux.fd_t, uuid: u16, out: []u8) ![]u8 {
     var len: usize = 0;
     var cont: [17]u8 = undefined;
     var cont_len: usize = 0;
@@ -395,6 +396,10 @@ const uuid_report_reference = 0x2908;
 const uuid_cccd = 0x2902;
 const uuid_battery = 0x180f;
 const uuid_battery_level = 0x2a19;
+const uuid_battery_level_status = 0x2bed;
+/// A characteristic's properties: it notifies, or indicates.
+const prop_notify = 0x10;
+const prop_indicate = 0x20;
 
 /// A 16-bit UUID, written as 2 bytes or (on the Bluetooth base UUID) 16.
 pub fn uuid16(bytes: []const u8) ?u16 {
@@ -618,15 +623,22 @@ fn runLeOrFail(a: Address, name: []const u8, local: Address, out: linux.fd_t) !v
     defer for (services[0..n_services]) |s| sys.close(s.uhid);
     sendAll(out, "ready\n");
 
-    // The battery: how full it is now, and told as it changes.
+    // The battery: how full it is now, and whether charging, and told
+    // as they change.
     const battery: Battery = if (battery_range) |range| findBattery(&att, range[0], range[1]) catch .{} else .{};
-    if (battery.value != 0) {
-        var level: [1]u8 = undefined;
-        if (att.read(battery.value, &level)) |v| {
-            if (v.len == 1) sayBattery(out, v[0]);
-        } else |_| {}
-        if (battery.cccd != 0) att.write(battery.cccd, &.{ 1, 0 }) catch {};
+    for ([_]Battery.Char{ battery.level, battery.status }) |c| {
+        if (c.value == 0) continue;
+        var value: [16]u8 = undefined;
+        if (att.read(c.value, &value)) |v| battery.heard(c.value, v, out) else |_| {}
+        c.subscribe(&att);
     }
+    // Logitech's (most of its mice and keyboards say whether they are
+    // charging only so).
+    var hidpp: Hidpp = .{};
+    for (services[0..n_services]) |sv| for (sv.reports[0..sv.report_len]) |r| {
+        if (r.id == Hidpp.report_id and r.kind == 2) hidpp.output = r.value;
+    };
+    hidpp.start(&att);
 
     // Reports as they come; the keyboard's lights back.
     var pfds: [3]linux.pollfd = undefined;
@@ -638,9 +650,11 @@ fn runLeOrFail(a: Address, name: []const u8, local: Address, out: linux.fd_t) !v
             const pdu = try recv(fd, &att.buf, 0);
             if (pdu.len >= 3 and (pdu[0] == att_notify or pdu[0] == att_indicate)) {
                 const handle = std.mem.readInt(u16, pdu[1..3], .little);
-                if (handle == battery.value and pdu.len >= 4) sayBattery(out, pdu[3]);
+                battery.heard(handle, pdu[3..], out);
                 for (services[0..n_services]) |s| for (s.reports[0..s.report_len]) |r| {
-                    if (r.value == handle and r.kind == 1) inputReport(s.uhid, r.id, pdu[3..]);
+                    if (r.value != handle or r.kind != 1) continue;
+                    if (r.id == Hidpp.report_id) hidpp.heard(&att, pdu[3..], out);
+                    inputReport(s.uhid, r.id, pdu[3..]);
                 };
             }
             if (pdu.len > 0) att.answerPeer(pdu);
@@ -651,36 +665,190 @@ fn runLeOrFail(a: Address, name: []const u8, local: Address, out: linux.fd_t) !v
     }
 }
 
-/// A device's battery level: where it is read, and where to ask for it to
-/// be sent as it changes (0: not there).
-const Battery = struct { value: u16 = 0, cccd: u16 = 0 };
+/// A device's Battery Service: its level, and its level's status (whether
+/// it is charging: Battery Service 1.1); each where it is read, and where
+/// to ask for it to be sent as it changes (0: not there).
+const Battery = struct {
+    level: Char = .{},
+    status: Char = .{},
 
-/// The Battery Service's (in [start, end]) level.
+    const Char = struct {
+        value: u16 = 0,
+        cccd: u16 = 0,
+        props: u8 = 0,
+
+        /// Asks for it to be sent as it changes (notified, or indicated).
+        fn subscribe(c: Char, att: *Att) void {
+            if (c.cccd == 0) return;
+            const on: u8 = if (c.props & prop_notify != 0) 1 else if (c.props & prop_indicate != 0) 2 else return;
+            att.write(c.cccd, &.{ on, 0 }) catch {};
+        }
+    };
+
+    /// `value`, read or sent, of the characteristic at `handle`: said, if
+    /// it is the battery's.
+    fn heard(b: Battery, handle: u16, value: []const u8, out: linux.fd_t) void {
+        if (handle == 0) return;
+        if (handle == b.level.value and value.len >= 1) sayBattery(out, value[0]);
+        if (handle == b.status.value) if (levelStatusPower(value)) |p| sayPower(out, p);
+    }
+};
+
+/// Whether a Battery Level Status (flags, then the power state) says it
+/// is charging.
+pub fn levelStatusPower(value: []const u8) ?sys.bluetooth.Power {
+    if (value.len < 3) return null;
+    const state = std.mem.readInt(u16, value[1..3], .little);
+    return switch ((state >> 5) & 3) {
+        1 => .charging,
+        2, 3 => .discharging,
+        else => null,
+    };
+}
+
+/// The Battery Service's (in [start, end]) level, and its status.
 fn findBattery(att: *Att, start: u16, end: u16) !Battery {
-    const Chars = struct { b: *Battery, after: *u16 };
+    const Decl = struct { decl: u16, value: u16, props: u8, uuid: u16 };
+    const Found = struct { list: *[8]Decl, len: *usize };
+    var decls: [8]Decl = undefined;
+    var n: usize = 0;
+    try att.eachOfType(att_read_type_req, start, end, uuid_characteristic, Found{ .list = &decls, .len = &n }, struct {
+        fn f(c: Found, handle: u16, rest: []const u8) void {
+            if (rest.len < 5 or c.len.* == c.list.len) return;
+            c.list[c.len.*] = .{ .decl = handle, .props = rest[0], .value = std.mem.readInt(u16, rest[1..3], .little), .uuid = uuid16(rest[3..]) orelse 0 };
+            c.len.* += 1;
+        }
+    }.f);
     var b: Battery = .{};
-    // The declaration after the level's, where its descriptors end.
-    var after: u16 = end +| 1;
-    try att.eachOfType(att_read_type_req, start, end, uuid_characteristic, Chars{ .b = &b, .after = &after }, struct {
-        fn f(c: Chars, handle: u16, rest: []const u8) void {
-            if (rest.len < 5) return;
-            if (c.b.value != 0 and c.after.* > handle and handle > c.b.value) c.after.* = handle;
-            if (c.b.value == 0 and uuid16(rest[3..]) == uuid_battery_level) c.b.value = std.mem.readInt(u16, rest[1..3], .little);
-        }
-    }.f);
-    if (b.value == 0 or b.value >= after - 1) return b;
-    try att.eachDescriptor(b.value + 1, after - 1, &b, struct {
-        fn f(bp: *Battery, handle: u16, uuid: u16) void {
-            if (uuid == uuid_cccd) bp.cccd = handle;
-        }
-    }.f);
+    for (decls[0..n], 0..) |d, i| {
+        const c: *Battery.Char = switch (d.uuid) {
+            uuid_battery_level => &b.level,
+            uuid_battery_level_status => &b.status,
+            else => continue,
+        };
+        c.* = .{ .value = d.value, .props = d.props };
+        // Its descriptors: up to the next declaration.
+        const last = if (i + 1 < n) decls[i + 1].decl - 1 else end;
+        if (d.value >= last) continue;
+        try att.eachDescriptor(d.value + 1, last, c, struct {
+            fn f(cp: *Battery.Char, handle: u16, uuid: u16) void {
+                if (uuid == uuid_cccd) cp.cccd = handle;
+            }
+        }.f);
+    }
     return b;
 }
 
 /// Tells the manager how full the battery is.
-fn sayBattery(out: linux.fd_t, percent: u8) void {
+pub fn sayBattery(out: linux.fd_t, percent: u8) void {
     var buf: [16]u8 = undefined;
     sendAll(out, std.fmt.bufPrint(&buf, "battery {d}\n", .{@min(percent, 100)}) catch return);
+}
+
+/// Tells the manager whether the battery is charging.
+pub fn sayPower(out: linux.fd_t, p: sys.bluetooth.Power) void {
+    var buf: [32]u8 = undefined;
+    sendAll(out, std.fmt.bufPrint(&buf, "power {s}\n", .{@tagName(p)}) catch return);
+}
+
+/// Logitech's HID++ 2.0 (in a vendor report of the HID service): its
+/// battery feature found (Unified Battery, or the older Battery Status),
+/// asked how it is, and heard as it changes.
+const Hidpp = struct {
+    /// The output report's handle (0: it has none).
+    output: u16 = 0,
+    stage: enum { off, finding_unified, finding_status, asking, on } = .off,
+    feature: u16 = 0,
+    index: u8 = 0,
+
+    const report_id = 0x11;
+    /// The device itself (not a receiver's).
+    const device = 0xff;
+    /// Ours, in requests (and their answers); events have 0.
+    const software_id = 0x0a;
+    const unified_battery = 0x1004;
+    const battery_status = 0x1000;
+
+    fn start(h: *Hidpp, att: *Att) void {
+        if (h.output == 0) return;
+        h.stage = .finding_unified;
+        h.find(att, unified_battery);
+    }
+
+    /// Asks the root feature where `feature` is.
+    fn find(h: *Hidpp, att: *Att, feature: u16) void {
+        h.send(att, 0, 0, &.{ @intCast(feature >> 8), @truncate(feature) });
+    }
+
+    fn send(h: *Hidpp, att: *Att, index: u8, function: u4, params: []const u8) void {
+        var r: [19]u8 = @splat(0);
+        r[0] = device;
+        r[1] = index;
+        r[2] = @as(u8, function) << 4 | software_id;
+        @memcpy(r[3..][0..params.len], params);
+        att.writeCommand(h.output, &r);
+    }
+
+    /// A report `r` (after its ID) from the device.
+    fn heard(h: *Hidpp, att: *Att, r: []const u8, out: linux.fd_t) void {
+        if (h.stage == .off or r.len < 7) return;
+        // An error (feature index 0xff): no such feature.
+        if (r[1] == 0xff) {
+            if (r[2] == 0 and (h.stage == .finding_unified or h.stage == .finding_status)) h.notFound(att);
+            return;
+        }
+        // The root's answer: where the feature is (0: not there).
+        if (r[1] == 0 and r[2] == software_id and (h.stage == .finding_unified or h.stage == .finding_status)) {
+            if (r[3] == 0) return h.notFound(att);
+            h.index = r[3];
+            h.feature = if (h.stage == .finding_unified) unified_battery else battery_status;
+            h.stage = .asking;
+            // Unified Battery's get_status (1), or Battery Status's (0).
+            h.send(att, h.index, if (h.feature == unified_battery) 1 else 0, &.{});
+            return;
+        }
+        if (h.index == 0 or r[1] != h.index) return;
+        const function = r[2] >> 4;
+        const answer = r[2] & 0x0f == software_id;
+        // Its answer, or its event (0) as the battery changes.
+        const status = if (answer) (if (h.feature == unified_battery) function == 1 else function == 0) else function == 0;
+        if (!status) return;
+        h.stage = .on;
+        const b = hidppBattery(h.feature, r[3..]);
+        if (b.percent) |pct| sayBattery(out, pct);
+        if (b.power) |p| sayPower(out, p);
+    }
+
+    fn notFound(h: *Hidpp, att: *Att) void {
+        if (h.stage == .finding_unified) {
+            h.stage = .finding_status;
+            h.find(att, battery_status);
+        } else h.stage = .off;
+    }
+};
+
+/// What a HID++ battery feature's status says: how full, and whether
+/// charging.
+pub fn hidppBattery(feature: u16, p: []const u8) struct { percent: ?u8, power: ?sys.bluetooth.Power } {
+    if (p.len < 3) return .{ .percent = null, .power = null };
+    if (feature == Hidpp.unified_battery) {
+        // State of charge (0 if it says only a level: critical, low,
+        // good, full), the level, then the charging status.
+        const percent: ?u8 = if (p[0] != 0) @min(p[0], 100) else if (p[1] & 8 != 0) 100 else if (p[1] & 4 != 0) 60 else if (p[1] & 2 != 0) 20 else if (p[1] & 1 != 0) 5 else null;
+        return .{ .percent = percent, .power = switch (p[2]) {
+            0 => .discharging,
+            1, 2 => .charging,
+            3 => .full,
+            else => null,
+        } };
+    }
+    // Battery Status: the level, the next level, then the status.
+    return .{ .percent = if (p[0] != 0) @min(p[0], 100) else null, .power = switch (p[2]) {
+        0 => .discharging,
+        1, 2, 4 => .charging,
+        3 => .full,
+        else => null,
+    } };
 }
 
 /// A HID service's characteristics: its report map, protocol mode, and
@@ -849,4 +1017,22 @@ test "the kernel's structures are the size it expects" {
     try testing.expectEqual(@as(usize, 14), @sizeOf(SockaddrL2));
     // 4 + 4 + 2 + 2 + pointer + 1 + 1 + 2 + 2 + 2 + 4 + 4 + 128, aligned.
     try testing.expectEqual(@as(usize, if (@sizeOf(usize) == 8) 168 else 160), @sizeOf(ConnAdd));
+}
+
+test "a battery's charging, from its Battery Level Status, and from HID++" {
+    // Flags, then the power state: charging (1 << 5), discharging (2 << 5).
+    try testing.expectEqual(@as(?sys.bluetooth.Power, .charging), levelStatusPower(&.{ 0, 0x21, 0 }));
+    try testing.expectEqual(@as(?sys.bluetooth.Power, .discharging), levelStatusPower(&.{ 0, 0x41, 0 }));
+    try testing.expectEqual(@as(?sys.bluetooth.Power, null), levelStatusPower(&.{ 0, 0x01, 0 }));
+    // Unified Battery: 55%, charging; a level only (good), full.
+    const u = hidppBattery(Hidpp.unified_battery, &.{ 55, 4, 1, 1 });
+    try testing.expectEqual(@as(?u8, 55), u.percent);
+    try testing.expectEqual(@as(?sys.bluetooth.Power, .charging), u.power);
+    const l = hidppBattery(Hidpp.unified_battery, &.{ 0, 8, 3, 1 });
+    try testing.expectEqual(@as(?u8, 100), l.percent);
+    try testing.expectEqual(@as(?sys.bluetooth.Power, .full), l.power);
+    // Battery Status: 30%, discharging.
+    const s = hidppBattery(Hidpp.battery_status, &.{ 30, 10, 0 });
+    try testing.expectEqual(@as(?u8, 30), s.percent);
+    try testing.expectEqual(@as(?sys.bluetooth.Power, .discharging), s.power);
 }

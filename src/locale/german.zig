@@ -156,6 +156,7 @@ pub const germany = [_][2][]const u8{
     .{ "Connect", "Verbinden" },
     .{ "Disconnect", "Trennen" },
     .{ "Connected", "Verbunden" },
+    .{ "Connected, charging", "Verbunden, wird geladen" },
     .{ "Not connected", "Nicht verbunden" },
     .{ "Not connected ({s})", "Nicht verbunden ({s})" },
     .{ "Connected at {d} Mb/s", "Verbunden mit {d} Mbit/s" },

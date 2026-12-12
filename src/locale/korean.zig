@@ -153,6 +153,7 @@ pub const korean = [_][2][]const u8{
     .{ "Connect", "연결" },
     .{ "Disconnect", "연결 끊기" },
     .{ "Connected", "연결됨" },
+    .{ "Connected, charging", "연결됨, 충전 중" },
     .{ "Not connected", "연결 안 됨" },
     .{ "Not connected ({s})", "연결 안 됨 ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/s로 연결됨" },

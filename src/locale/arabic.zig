@@ -156,6 +156,7 @@ pub const arabic = [_][2][]const u8{
     .{ "Connect", "اتصال" },
     .{ "Disconnect", "قطع الاتصال" },
     .{ "Connected", "متصل" },
+    .{ "Connected, charging", "متصل، قيد الشحن" },
     .{ "Not connected", "غير متصل" },
     .{ "Not connected ({s})", "غير متصل ({s})" },
     .{ "Connected at {d} Mb/s", "متصل بسرعة {d} Mb/s" },

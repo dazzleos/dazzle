@@ -44,6 +44,18 @@ pub fn isAllowedProgram(exe: []const u8) bool {
 pub const service = "bluetooth";
 
 pub const max_devices = 16;
+
+/// A device's battery: whether it is charging.
+pub const Power = enum(u8) {
+    unknown,
+    discharging,
+    charging,
+    full,
+
+    pub fn parse(text: []const u8) ?Power {
+        return std.meta.stringToEnum(Power, text);
+    }
+};
 pub const max_name = 48;
 
 /// A device's address, and its kind: classic (BR/EDR), or Bluetooth LE
@@ -169,9 +181,12 @@ pub const Report = struct {
     /// The manager refused the client (as `ask` says; never sent).
     denied: bool = false,
     /// Each device's battery (by its place in `devices`), in percent,
-    /// while it is connected and says (Bluetooth LE ones that have the
-    /// Battery Service).
+    /// while it is connected and says (Bluetooth LE ones with the Battery
+    /// Service or Logitech's HID++, and speakers and headphones that tell
+    /// over hands-free).
     battery: [max_devices]?u8 = @splat(null),
+    /// Whether each is charging, as it says.
+    power: [max_devices]Power = @splat(.unknown),
 
     pub fn slice(r: *const Report) []const Device {
         return r.devices[0..r.len];

@@ -172,6 +172,7 @@ pub const latin_america = [_][2][]const u8{
     .{ "Connect", "Conectar" },
     .{ "Disconnect", "Desconectar" },
     .{ "Connected", "Conectado" },
+    .{ "Connected, charging", "Conectado, cargando" },
     .{ "Not connected", "Sin conexión" },
     .{ "Not connected ({s})", "Sin conexión ({s})" },
     .{ "Connected at {d} Mb/s", "Conectado a {d} Mb/s" },

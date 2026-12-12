@@ -221,8 +221,10 @@ const Child = struct {
     out: ?linux.fd_t,
     said: [16 + 2 * bthid.max_descriptor + 64]u8 = undefined,
     said_len: usize = 0,
-    /// Its device's battery, in percent, as it last said.
+    /// Its device's battery, in percent, and whether it is charging, as it
+    /// last said.
     battery: ?u8 = null,
+    power: proto.Power = .unknown,
 };
 
 /// A classic device's control channel, come before its interrupt channel.
@@ -644,7 +646,7 @@ const Manager = struct {
     }
 
     /// What a child has said: its device's HID record, that it is set up,
-    /// and its battery.
+    /// and its battery (and whether it is charging).
     fn heard(m: *Manager, c: *Child) void {
         const fd = c.out orelse return;
         while (true) {
@@ -668,6 +670,8 @@ const Manager = struct {
                 if (std.fmt.parseInt(u8, line[8..], 10)) |pct| {
                     c.battery = @min(pct, 100);
                 } else |_| {}
+            } else if (std.mem.startsWith(u8, line, "power ")) {
+                if (proto.Power.parse(line[6..])) |p| c.power = p;
             } else if (std.mem.eql(u8, line, "ready")) {
                 if (c.address.eql(m.pairing.address) and m.pairing.state == .connecting) m.pairing.state = .done;
                 if (m.store.find(c.address)) |k| k.device.connected = true;
@@ -776,7 +780,10 @@ const Manager = struct {
             if (r.len == r.devices.len) break;
             r.devices[r.len] = k.device;
             r.devices[r.len].paired = true;
-            if (m.childOf(k.device.address)) |c| r.battery[r.len] = c.battery;
+            if (m.childOf(k.device.address)) |c| {
+                r.battery[r.len] = c.battery;
+                r.power[r.len] = c.power;
+            }
             r.len += 1;
         }
         // Those found, strongest first (only while scanning).
@@ -943,9 +950,11 @@ test "a connected device's battery, as its process says, is reported" {
     const r = m.report();
     try testing.expectEqual(@as(?u8, 85), r.battery[0]);
     try testing.expect(r.battery[1] == null);
-    _ = linux.write(fds[1], "battery 42\n", 11);
+    _ = linux.write(fds[1], "battery 42\npower charging\npower sideways\n", 41);
     m.heard(&m.children[0].?);
     try testing.expectEqual(@as(?u8, 42), m.report().battery[0]);
+    try testing.expectEqual(proto.Power.charging, m.report().power[0]);
+    try testing.expectEqual(proto.Power.unknown, m.report().power[1]);
 }
 
 test "devices found are reported while scanning, paired ones first, the rest strongest first" {
@@ -984,4 +993,5 @@ test {
     _ = mgmt;
     _ = bthid;
     _ = bta2dp;
+    _ = @import("bthfp.zig");
 }

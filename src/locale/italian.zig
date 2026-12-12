@@ -154,6 +154,7 @@ pub const italian = [_][2][]const u8{
     .{ "Connect", "Connetti" },
     .{ "Disconnect", "Disconnetti" },
     .{ "Connected", "Connesso" },
+    .{ "Connected, charging", "Connesso, in carica" },
     .{ "Not connected", "Non connesso" },
     .{ "Not connected ({s})", "Non connesso ({s})" },
     .{ "Connected at {d} Mb/s", "Connesso a {d} Mb/s" },

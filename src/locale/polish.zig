@@ -153,6 +153,7 @@ pub const polish = [_][2][]const u8{
     .{ "Connect", "Połącz" },
     .{ "Disconnect", "Rozłącz" },
     .{ "Connected", "Połączono" },
+    .{ "Connected, charging", "Połączono, ładowanie" },
     .{ "Not connected", "Nie połączono" },
     .{ "Not connected ({s})", "Nie połączono ({s})" },
     .{ "Connected at {d} Mb/s", "Połączono z prędkością {d} Mb/s" },

@@ -154,6 +154,7 @@ pub const tamil = [_][2][]const u8{
     .{ "Connect", "இணை" },
     .{ "Disconnect", "துண்டி" },
     .{ "Connected", "இணைக்கப்பட்டது" },
+    .{ "Connected, charging", "இணைக்கப்பட்டது, சார்ஜ் ஆகிறது" },
     .{ "Not connected", "இணைக்கப்படவில்லை" },
     .{ "Not connected ({s})", "இணைக்கப்படவில்லை ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/s இல் இணைக்கப்பட்டது" },

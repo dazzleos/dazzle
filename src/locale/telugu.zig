@@ -154,6 +154,7 @@ pub const telugu = [_][2][]const u8{
     .{ "Connect", "కనెక్ట్ చేయండి" },
     .{ "Disconnect", "డిస్‌కనెక్ట్ చేయండి" },
     .{ "Connected", "కనెక్ట్ అయింది" },
+    .{ "Connected, charging", "కనెక్ట్ అయింది, ఛార్జ్ అవుతోంది" },
     .{ "Not connected", "కనెక్ట్ కాలేదు" },
     .{ "Not connected ({s})", "కనెక్ట్ కాలేదు ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/s వద్ద కనెక్ట్ అయింది" },

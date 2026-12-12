@@ -153,6 +153,7 @@ pub const indonesian = [_][2][]const u8{
     .{ "Connect", "Sambungkan" },
     .{ "Disconnect", "Putuskan" },
     .{ "Connected", "Tersambung" },
+    .{ "Connected, charging", "Tersambung, sedang mengisi daya" },
     .{ "Not connected", "Tidak tersambung" },
     .{ "Not connected ({s})", "Tidak tersambung ({s})" },
     .{ "Connected at {d} Mb/s", "Tersambung pada {d} Mb/s" },

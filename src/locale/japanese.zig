@@ -155,6 +155,7 @@ pub const japan = [_][2][]const u8{
     .{ "Connect", "接続" },
     .{ "Disconnect", "切断" },
     .{ "Connected", "接続済み" },
+    .{ "Connected, charging", "接続済み、充電中" },
     .{ "Not connected", "未接続" },
     .{ "Not connected ({s})", "未接続 ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/s で接続済み" },

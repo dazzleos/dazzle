@@ -154,6 +154,7 @@ pub const odia = [_][2][]const u8{
     .{ "Connect", "ସଂଯୋଗ କରନ୍ତୁ" },
     .{ "Disconnect", "ସଂଯୋଗ ବିଚ୍ଛିନ୍ନ କରନ୍ତୁ" },
     .{ "Connected", "ସଂଯୁକ୍ତ" },
+    .{ "Connected, charging", "ସଂଯୁକ୍ତ, ଚାର୍ଜ ହେଉଛି" },
     .{ "Not connected", "ସଂଯୁକ୍ତ ନାହିଁ" },
     .{ "Not connected ({s})", "ସଂଯୁକ୍ତ ନାହିଁ ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/s ରେ ସଂଯୁକ୍ତ" },

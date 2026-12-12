@@ -153,6 +153,7 @@ pub const samoan = [_][2][]const u8{
     .{ "Connect", "Faafesootaʻi" },
     .{ "Disconnect", "Motusia" },
     .{ "Connected", "Ua fesootaʻi" },
+    .{ "Connected, charging", "Ua fesootaʻi, o loʻo faʻatumu" },
     .{ "Not connected", "E le o fesootaʻi" },
     .{ "Not connected ({s})", "E le o fesootaʻi ({s})" },
     .{ "Connected at {d} Mb/s", "Ua fesootaʻi i le {d} Mb/s" },

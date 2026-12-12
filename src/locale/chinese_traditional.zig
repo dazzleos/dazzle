@@ -155,6 +155,7 @@ pub const taiwan = [_][2][]const u8{
     .{ "Connect", "連線" },
     .{ "Disconnect", "中斷連線" },
     .{ "Connected", "已連線" },
+    .{ "Connected, charging", "已連線，正在充電" },
     .{ "Not connected", "未連線" },
     .{ "Not connected ({s})", "未連線（{s}）" },
     .{ "Connected at {d} Mb/s", "已連線，{d} Mb/s" },

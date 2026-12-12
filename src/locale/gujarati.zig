@@ -154,6 +154,7 @@ pub const gujarati = [_][2][]const u8{
     .{ "Connect", "કનેક્ટ કરો" },
     .{ "Disconnect", "ડિસ્કનેક્ટ કરો" },
     .{ "Connected", "કનેક્ટ છે" },
+    .{ "Connected, charging", "કનેક્ટ છે, ચાર્જ થઈ રહ્યું છે" },
     .{ "Not connected", "કનેક્ટ નથી" },
     .{ "Not connected ({s})", "કનેક્ટ નથી ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/s પર કનેક્ટ છે" },

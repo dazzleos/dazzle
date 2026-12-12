@@ -156,6 +156,7 @@ pub const thai = [_][2][]const u8{
     .{ "Connect", "เชื่อมต่อ" },
     .{ "Disconnect", "ตัด​การ​เชื่อมต่อ" },
     .{ "Connected", "เชื่อมต่อ​แล้ว" },
+    .{ "Connected, charging", "เชื่อมต่อ​แล้ว กำลังชาร์จ" },
     .{ "Not connected", "ไม่ได้​เชื่อมต่อ" },
     .{ "Not connected ({s})", "ไม่ได้​เชื่อมต่อ ({s})" },
     .{ "Connected at {d} Mb/s", "เชื่อมต่อ​ที่ {d} Mb/s" },

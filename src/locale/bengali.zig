@@ -154,6 +154,7 @@ pub const bengali = [_][2][]const u8{
     .{ "Connect", "সংযোগ করুন" },
     .{ "Disconnect", "সংযোগ বিচ্ছিন্ন করুন" },
     .{ "Connected", "সংযুক্ত" },
+    .{ "Connected, charging", "সংযুক্ত, চার্জ হচ্ছে" },
     .{ "Not connected", "সংযুক্ত নয়" },
     .{ "Not connected ({s})", "সংযুক্ত নয় ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/s এ সংযুক্ত" },

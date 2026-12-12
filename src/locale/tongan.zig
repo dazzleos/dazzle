@@ -154,6 +154,7 @@ pub const tongan = [_][2][]const u8{
     .{ "Connect", "Fehokotaki" },
     .{ "Disconnect", "Motuhi" },
     .{ "Connected", "Kuo fehokotaki" },
+    .{ "Connected, charging", "Kuo fehokotaki, ʻoku lolotonga fakafonu" },
     .{ "Not connected", "ʻOku ʻikai fehokotaki" },
     .{ "Not connected ({s})", "ʻOku ʻikai fehokotaki ({s})" },
     .{ "Connected at {d} Mb/s", "Kuo fehokotaki ʻi he {d} Mb/s" },

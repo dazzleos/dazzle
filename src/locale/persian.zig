@@ -154,6 +154,7 @@ pub const persian = [_][2][]const u8{
     .{ "Connect", "اتصال" },
     .{ "Disconnect", "قطع اتصال" },
     .{ "Connected", "وصل است" },
+    .{ "Connected, charging", "وصل است، در حال شارژ" },
     .{ "Not connected", "وصل نیست" },
     .{ "Not connected ({s})", "وصل نیست ({s})" },
     .{ "Connected at {d} Mb/s", "وصل با {d} Mb/s" },

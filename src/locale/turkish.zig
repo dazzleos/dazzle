@@ -153,6 +153,7 @@ pub const turkish = [_][2][]const u8{
     .{ "Connect", "Bağlan" },
     .{ "Disconnect", "Bağlantıyı kes" },
     .{ "Connected", "Bağlı" },
+    .{ "Connected, charging", "Bağlı, şarj oluyor" },
     .{ "Not connected", "Bağlı değil" },
     .{ "Not connected ({s})", "Bağlı değil ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/sn hızla bağlı" },

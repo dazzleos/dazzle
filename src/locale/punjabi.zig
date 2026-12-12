@@ -154,6 +154,7 @@ pub const punjabi = [_][2][]const u8{
     .{ "Connect", "ਕਨੈਕਟ ਕਰੋ" },
     .{ "Disconnect", "ਡਿਸਕਨੈਕਟ ਕਰੋ" },
     .{ "Connected", "ਕਨੈਕਟ ਹੈ" },
+    .{ "Connected, charging", "ਕਨੈਕਟ ਹੈ, ਚਾਰਜ ਹੋ ਰਿਹਾ ਹੈ" },
     .{ "Not connected", "ਕਨੈਕਟ ਨਹੀਂ ਹੈ" },
     .{ "Not connected ({s})", "ਕਨੈਕਟ ਨਹੀਂ ਹੈ ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/s 'ਤੇ ਕਨੈਕਟ ਹੈ" },

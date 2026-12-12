@@ -153,6 +153,7 @@ pub const nepali = [_][2][]const u8{
     .{ "Connect", "जडान गर्नुहोस्" },
     .{ "Disconnect", "जडान हटाउनुहोस्" },
     .{ "Connected", "जडान भयो" },
+    .{ "Connected, charging", "जडान भयो, चार्ज हुँदैछ" },
     .{ "Not connected", "जडान छैन" },
     .{ "Not connected ({s})", "जडान छैन ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/s मा जडान भयो" },

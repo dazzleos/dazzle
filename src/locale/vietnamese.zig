@@ -153,6 +153,7 @@ pub const vietnamese = [_][2][]const u8{
     .{ "Connect", "Kết nối" },
     .{ "Disconnect", "Ngắt kết nối" },
     .{ "Connected", "Đã kết nối" },
+    .{ "Connected, charging", "Đã kết nối, đang sạc" },
     .{ "Not connected", "Chưa kết nối" },
     .{ "Not connected ({s})", "Chưa kết nối ({s})" },
     .{ "Connected at {d} Mb/s", "Đã kết nối ở {d} Mb/s" },

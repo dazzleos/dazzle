@@ -154,6 +154,7 @@ pub const kannada = [_][2][]const u8{
     .{ "Connect", "ಸಂಪರ್ಕಿಸಿ" },
     .{ "Disconnect", "ಸಂಪರ್ಕ ಕಡಿತಗೊಳಿಸಿ" },
     .{ "Connected", "ಸಂಪರ್ಕಗೊಂಡಿದೆ" },
+    .{ "Connected, charging", "ಸಂಪರ್ಕಗೊಂಡಿದೆ, ಚಾರ್ಜ್ ಆಗುತ್ತಿದೆ" },
     .{ "Not connected", "ಸಂಪರ್ಕಗೊಂಡಿಲ್ಲ" },
     .{ "Not connected ({s})", "ಸಂಪರ್ಕಗೊಂಡಿಲ್ಲ ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/s ನಲ್ಲಿ ಸಂಪರ್ಕಗೊಂಡಿದೆ" },

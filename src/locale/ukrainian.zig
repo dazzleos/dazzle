@@ -154,6 +154,7 @@ pub const ukrainian = [_][2][]const u8{
     .{ "Connect", "Під’єднати" },
     .{ "Disconnect", "Від’єднати" },
     .{ "Connected", "Під’єднано" },
+    .{ "Connected, charging", "Під’єднано, заряджається" },
     .{ "Not connected", "Не під’єднано" },
     .{ "Not connected ({s})", "Не під’єднано ({s})" },
     .{ "Connected at {d} Mb/s", "Під’єднано на {d} Мбіт/с" },

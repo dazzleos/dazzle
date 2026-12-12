@@ -153,6 +153,7 @@ pub const romanian = [_][2][]const u8{
     .{ "Connect", "Conectează" },
     .{ "Disconnect", "Deconectează" },
     .{ "Connected", "Conectat" },
+    .{ "Connected, charging", "Conectat, se încarcă" },
     .{ "Not connected", "Neconectat" },
     .{ "Not connected ({s})", "Neconectat ({s})" },
     .{ "Connected at {d} Mb/s", "Conectat la {d} Mb/s" },

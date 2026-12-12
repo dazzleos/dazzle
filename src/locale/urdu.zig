@@ -154,6 +154,7 @@ pub const urdu = [_][2][]const u8{
     .{ "Connect", "منسلک کریں" },
     .{ "Disconnect", "منقطع کریں" },
     .{ "Connected", "منسلک ہے" },
+    .{ "Connected, charging", "منسلک ہے، چارج ہو رہا ہے" },
     .{ "Not connected", "منسلک نہیں" },
     .{ "Not connected ({s})", "منسلک نہیں ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/s پر منسلک ہے" },

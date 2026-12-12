@@ -153,6 +153,7 @@ pub const malay = [_][2][]const u8{
     .{ "Connect", "Sambung" },
     .{ "Disconnect", "Putuskan" },
     .{ "Connected", "Bersambung" },
+    .{ "Connected, charging", "Bersambung, sedang mengecas" },
     .{ "Not connected", "Tidak bersambung" },
     .{ "Not connected ({s})", "Tidak bersambung ({s})" },
     .{ "Connected at {d} Mb/s", "Bersambung pada {d} Mb/s" },

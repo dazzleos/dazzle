@@ -154,6 +154,7 @@ pub const maori = [_][2][]const u8{
     .{ "Connect", "Tūhono" },
     .{ "Disconnect", "Momotu" },
     .{ "Connected", "Kua tūhono" },
+    .{ "Connected, charging", "Kua tūhono, e whakahiko ana" },
     .{ "Not connected", "Kāore i tūhono" },
     .{ "Not connected ({s})", "Kāore i tūhono ({s})" },
     .{ "Connected at {d} Mb/s", "Kua tūhono ki {d} Mb/s" },

@@ -153,6 +153,7 @@ pub const dutch = [_][2][]const u8{
     .{ "Connect", "Verbinden" },
     .{ "Disconnect", "Verbreken" },
     .{ "Connected", "Verbonden" },
+    .{ "Connected, charging", "Verbonden, wordt opgeladen" },
     .{ "Not connected", "Niet verbonden" },
     .{ "Not connected ({s})", "Niet verbonden ({s})" },
     .{ "Connected at {d} Mb/s", "Verbonden met {d} Mb/s" },

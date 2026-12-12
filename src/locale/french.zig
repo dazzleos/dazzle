@@ -155,6 +155,7 @@ pub const france = [_][2][]const u8{
     .{ "Connect", "Se connecter" },
     .{ "Disconnect", "Se déconnecter" },
     .{ "Connected", "Connecté" },
+    .{ "Connected, charging", "Connecté, en charge" },
     .{ "Not connected", "Non connecté" },
     .{ "Not connected ({s})", "Non connecté ({s})" },
     .{ "Connected at {d} Mb/s", "Connecté à {d} Mb/s" },

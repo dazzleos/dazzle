@@ -154,6 +154,7 @@ pub const marathi = [_][2][]const u8{
     .{ "Connect", "कनेक्ट करा" },
     .{ "Disconnect", "डिस्कनेक्ट करा" },
     .{ "Connected", "कनेक्ट केलेले" },
+    .{ "Connected, charging", "कनेक्ट केलेले, चार्ज होत आहे" },
     .{ "Not connected", "कनेक्ट केलेले नाही" },
     .{ "Not connected ({s})", "कनेक्ट केलेले नाही ({s})" },
     .{ "Connected at {d} Mb/s", "{d} Mb/s वर कनेक्ट केलेले" },

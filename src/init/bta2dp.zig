@@ -4,7 +4,8 @@
 //! then waits at `audio.bluetooth_socket` for the sound manager. What
 //! that plays is sent on as it comes, a packet of SBC frames at a time,
 //! at the rate it is played; the stream is suspended while nothing is.
-//! The process ends when the device goes.
+//! It also opens hands-free to the device (bthfp.zig), for what it says
+//! of its battery. The process ends when the device goes.
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -12,6 +13,7 @@ const sys = @import("sys");
 const audio = @import("audio");
 const mgmt = @import("btmgmt.zig");
 const bthid = @import("bthid.zig");
+const bthfp = @import("bthfp.zig");
 
 const sbc = audio.sbc;
 const Address = sys.bluetooth.Address;
@@ -262,6 +264,14 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
     }
     _ = linux.write(out, "ready\n", 6);
 
+    // Hands-free, for its battery (played to without, if it has none).
+    var hfp: bthfp.Hfp = undefined;
+    hfp.open(a, out) catch |err| {
+        print("dazzle: bluetooth: {f}: no hands-free ({s})\n", .{ a, @errorName(err) });
+        hfp.gone = true;
+    };
+    defer hfp.close();
+
     var enc: sbc.Encoder = .{ .rate = st.config.rate, .mode = st.config.mode, .bitpool = st.config.bitpool };
     var link: Link = .{ .top = st.config.bitpool, .bottom = @max(st.config.bitpool_min, lowest_bitpool) };
     var sndbuf: i32 = 0;
@@ -291,6 +301,7 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
             .{ .fd = st.transport, .events = 0, .revents = 0 },
             .{ .fd = listener, .events = linux.POLL.IN, .revents = 0 },
             .{ .fd = client orelse -1, .events = 0, .revents = 0 },
+            .{ .fd = hfp.fd(), .events = linux.POLL.IN, .revents = 0 },
         };
         const now = sys.nowNs();
         const timeout: i32 = if (!streaming) -1 else if (deadline <= now) 0 else @intCast((deadline - now) / std.time.ns_per_ms + 1);
@@ -301,6 +312,7 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
             if (msg.len >= 2 and @as(MessageType, @enumFromInt(msg[0] & 0x03)) == .command) s.answer(msg);
         } else if (fds[0].revents != 0) return error.Disconnected;
         if (fds[1].revents & (linux.POLL.HUP | linux.POLL.ERR) != 0) return error.Disconnected;
+        if (fds[4].revents != 0) hfp.readable();
 
         // The sound manager, come (again): told the rate, and the stream started.
         if (fds[2].revents != 0) {
