@@ -15,24 +15,25 @@ pub const label = "Sound";
 pub const icon: kete.IconName = .volume_up;
 
 pub const State = struct {
-    picks: [audio.max_devices]Pick = undefined,
+    /// The devices in the output menu, in order.
+    outputs: [audio.max_devices]Output = undefined,
+    outputs_len: usize = 0,
     sound: audio.Settings = .{},
     actions: ?*Actions = null,
 
-    const Pick = struct {
-        actions: ?*Actions = null,
+    const Output = struct {
         id: [16]u8 = @splat(0),
         len: u8 = 0,
-        current: audio.Settings = .{},
-
-        fn press(p: *Pick) void {
-            if (p.actions) |a| {
-                var s = a.sound orelse p.current;
-                s.setOutput(p.id[0..p.len]);
-                a.sound = s;
-            }
-        }
     };
+
+    fn onOutput(st: *State, idx: usize) void {
+        const acts = st.actions orelse return;
+        if (idx >= st.outputs_len) return;
+        const out = &st.outputs[idx];
+        var next = acts.sound orelse st.sound;
+        next.setOutput(out.id[0..out.len]);
+        acts.sound = next;
+    }
 
     fn onVolumeChange(st: *State, v: f32) void {
         const acts = st.actions orelse return;
@@ -129,68 +130,23 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
         },
     })) catch {};
 
-    // Output devices row.
+    // Output: a menu of the devices, and the test chime under it.
     const devs = self.audio_devices.slice();
     if (devs.len == 0) {
         rows.append(a, b.item(locale.text("Output"), locale.text("No audio output devices found"))) catch {};
     } else {
         const active = audio.activeDevice(self.audio_devices, &self.sound);
-        var dev_rows: std.ArrayList(kete.Widget) = .empty;
-        for (devs, 0..) |*dev, idx| {
-            const selected = if (active) |act| std.mem.eql(u8, act.id(), dev.id()) and act.card == dev.card else idx == 0;
-            const pick = &state.picks[idx];
-            pick.* = .{
-                .actions = self.actions,
-                .current = self.sound,
+        const options = a.alloc(kete.MenuItem, devs.len) catch return b.page(rows.items);
+        var selected: usize = 0;
+        for (devs, options, state.outputs[0..devs.len], 0..) |*dev, *option, *out, idx| {
+            if (active) |act| if (std.mem.eql(u8, act.id(), dev.id()) and act.card == dev.card) {
+                selected = idx;
             };
-            pick.len = @intCast(@min(dev.id().len, pick.id.len));
-            @memcpy(pick.id[0..pick.len], dev.id()[0..pick.len]);
-
-            const fg = if (selected) t.on_surface else t.on_surface_variant;
-            const bg = if (selected) t.secondary_container else t.surface_container;
-
-            const item_row = cx.make(kete.RoundedBox{
-                .color = bg,
-                .radius = .all(10),
-                .child = cx.make(kete.Padding{
-                    .padding = .symmetric(12, 10),
-                    .child = cx.make(kete.Row{
-                        .cross_axis_alignment = .center,
-                        .spacing = 10,
-                        .children = &.{
-                            cx.make(kete.Icon{ .icon = deviceIcon(dev.kind), .size = 22, .color = fg }),
-                            cx.make(kete.Expanded{
-                                .child = cx.make(kete.Text{
-                                    .text = dev.name(),
-                                    .style = .{ .size = 18, .color = fg },
-                                    .wrap = false,
-                                    .ellipsis = true,
-                                }),
-                            }),
-                            if (selected)
-                                cx.make(kete.Icon{ .icon = .check, .size = 20, .color = fg })
-                            else
-                                cx.make(kete.SizedBox.empty),
-                        },
-                    }),
-                }),
-            });
-
-            dev_rows.append(a, cx.make(kete.Pressable{
-                .on_press = if (self.actions != null and devs.len > 1) .of(pick, State.Pick.press) else null,
-                .child = item_row,
-            }).withKey(idx)) catch {};
+            option.* = .{ .label = dev.name(), .leading_icon = deviceIcon(dev.kind) };
+            out.len = @intCast(@min(dev.id().len, out.id.len));
+            @memcpy(out.id[0..out.len], dev.id()[0..out.len]);
         }
-
-        dev_rows.append(a, cx.make(kete.Row{
-            .children = &.{
-                cx.make(kete.OutlinedButton{
-                    .label = locale.text("Test sound"),
-                    .icon = .volume_up,
-                    .on_press = if (self.actions != null) .of(state, State.onTestSound) else null,
-                }),
-            },
-        })) catch {};
+        state.outputs_len = devs.len;
 
         rows.append(a, cx.make(kete.Row{
             .cross_axis_alignment = .start,
@@ -199,10 +155,22 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
                 b.label(locale.text("Output")),
                 cx.make(kete.Expanded{
                     .child = cx.make(kete.Column{
-                        .cross_axis_alignment = .stretch,
+                        .cross_axis_alignment = .start,
                         .fill = false,
                         .spacing = 8,
-                        .children = dev_rows.items,
+                        .children = &.{
+                            cx.make(kete.DropdownMenu{
+                                .options = options,
+                                .selected = selected,
+                                .on_selected = if (self.actions != null) .of(state, State.onOutput) else null,
+                                .width = 280,
+                            }),
+                            cx.make(kete.OutlinedButton{
+                                .label = locale.text("Test sound"),
+                                .icon = .volume_up,
+                                .on_press = if (self.actions != null) .of(state, State.onTestSound) else null,
+                            }),
+                        },
                     }),
                 }),
             },
@@ -258,10 +226,12 @@ test "Sound page shows output devices, adjusts volume, toggles mute and triggers
 
     try testing.expect(view.findText(u.root.?, "75%") != null);
     try testing.expect(view.findText(u.root.?, "Headphones") != null);
-    try testing.expect(view.findText(u.root.?, "HDMI") != null);
 
-    // Selecting HDMI updates actions.sound.output.
-    view.click(u, view.up(view.findText(u.root.?, "HDMI").?, kete.Pressable).?);
+    // The output is a menu: choosing HDMI updates actions.sound.output.
+    const menu = view.findType(u.root.?, kete.DropdownMenu).?.widget.as(kete.DropdownMenu).?;
+    try testing.expectEqual(@as(?usize, 0), menu.selected);
+    try testing.expectEqual(@as(usize, 2), menu.options.len);
+    menu.on_selected.?.call(1);
     try testing.expectEqualStrings("vc4hdmi", actions.sound.?.output());
     sound = actions.sound.?;
     actions = .{};
