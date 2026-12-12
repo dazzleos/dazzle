@@ -468,7 +468,14 @@ pub const Player = struct {
         }
 
         const elapsed_ns = @max(@as(i128, 0), now_ns - p.start_ns);
-        const wall_frame: u64 = @intCast(@divTrunc(elapsed_ns, @max(frame_ns, 1)));
+        var wall_frame: u64 = @intCast(@divTrunc(elapsed_ns, @max(frame_ns, 1)));
+        // The sound manager taking nothing (Bluetooth headphones starting,
+        // say): the clock waits for it, so what is not yet sent still is,
+        // rather than the end coming first.
+        if (p.out != null and wall_frame > p.fed_frame and p.fed_frame < total) {
+            p.start_ns += @as(i128, @intCast(wall_frame - p.fed_frame)) * frame_ns;
+            wall_frame = p.fed_frame;
+        }
         p.current_frame = @min(wall_frame, total);
 
         if (p.out != null) p.feed();
@@ -637,4 +644,41 @@ test "Player plays, pauses, seeks and replays WAV audio" {
     try testing.expect(player.playing);
     try testing.expect(!player.ended);
     try testing.expectEqual(@as(u64, 0), player.positionMs());
+}
+
+test "the test tone is all sent, however long the sound manager takes nothing" {
+    var fds: [2]i32 = undefined;
+    _ = try sys.check(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0, &fds));
+    defer sys.close(fds[1]);
+    const size: i32 = stream.send_buffer;
+    _ = linux.setsockopt(fds[0], linux.SOL.SOCKET, linux.SO.SNDBUF, std.mem.asBytes(&size), @sizeOf(i32));
+    var player = Player.openTestTone(.{});
+    defer player.close();
+    if (player.out) |*o| o.close();
+    player.out = .{ .fd = fds[0], .rate = 48000 };
+    const total = player.header.totalFrames();
+
+    // Nothing taken for a second (the tone is 400 ms): it waits.
+    const t0: i128 = 1_000_000_000;
+    var t = t0;
+    while (t < t0 + std.time.ns_per_s) : (t += 16 * std.time.ns_per_ms) {
+        try testing.expect(player.step(t) != null);
+    }
+    try testing.expect(player.fed_frame < total);
+    try testing.expect(player.current_frame <= player.fed_frame);
+
+    // Then taken as it is played: all of it reaches the other end.
+    var got: usize = 0;
+    var buf: [65536]u8 = undefined;
+    while (player.step(t) != null) : (t += 16 * std.time.ns_per_ms) {
+        const rc = linux.read(fds[1], &buf, buf.len);
+        if (linux.errno(rc) == .SUCCESS) got += rc;
+        try testing.expect(t < t0 + 10 * std.time.ns_per_s);
+    }
+    while (true) {
+        const rc = linux.read(fds[1], &buf, buf.len);
+        if (linux.errno(rc) != .SUCCESS or rc == 0) break;
+        got += rc;
+    }
+    try testing.expectEqual(total * 4, got);
 }
