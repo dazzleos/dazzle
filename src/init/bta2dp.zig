@@ -276,6 +276,8 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
     var packets: u64 = 0;
     var unsent: u64 = 0;
     var late: u64 = 0;
+    var short: u64 = 0;
+    var queued_max: i32 = 0;
     var timestamp: u32 = 0;
     var buf: [1024]u8 = undefined;
     while (!s.closed) {
@@ -328,7 +330,9 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
             if (started) {
                 _ = s.command(.suspend_, &.{@as(u8, st.remote_seid) << 2}, &buf) catch {};
                 started = false;
-                print("dazzle: bluetooth: {f}: suspended, after {d} packets ({d} not sent, {d} late)\n", .{ a, packets, unsent, late });
+                print("dazzle: bluetooth: {f}: suspended, after {d} packets ({d} not sent, {d} late, {d} frames short of sound, at most {d} bytes queued)\n", .{ a, packets, unsent, late, short, queued_max });
+                short = 0;
+                queued_max = 0;
                 packets = 0;
                 unsent = 0;
                 late = 0;
@@ -348,6 +352,7 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
         var len: usize = header_len;
         for (0..per_packet) |_| {
             const frames = pcm.take(client.?);
+            if (pcm.short) short += 1;
             len += enc.encode(frames, packet[len..]);
         }
         packet[0] = 0x80;
@@ -359,6 +364,9 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
         // A packet the channel has no room for is dropped (it is late).
         const rc = linux.sendto(st.transport, &packet, len, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
         packets += 1;
+        var queued: i32 = 0;
+        _ = linux.ioctl(st.transport, linux.T.IOCOUTQ, @intFromPtr(&queued));
+        queued_max = @max(queued_max, queued);
         switch (linux.errno(rc)) {
             .SUCCESS => {},
             .AGAIN => unsent += 1,
@@ -378,6 +386,8 @@ const Pcm = struct {
     frames: [sbc.frame_samples][2]i16 = undefined,
     bytes: [sbc.frame_samples * 4]u8 = undefined,
     have: usize = 0,
+    /// The last frame taken was short (padded with silence).
+    short: bool = false,
 
     /// The next 128 samples (silence for any not yet sent).
     fn take(p: *Pcm, fd: linux.fd_t) *const [sbc.frame_samples][2]i16 {
@@ -387,6 +397,7 @@ const Pcm = struct {
             p.have += rc;
         }
         const n = p.have / 4;
+        p.short = n < sbc.frame_samples;
         for (p.frames[0..n], 0..) |*f, i| f.* = .{
             std.mem.readInt(i16, p.bytes[4 * i ..][0..2], .little),
             std.mem.readInt(i16, p.bytes[4 * i + 2 ..][0..2], .little),
