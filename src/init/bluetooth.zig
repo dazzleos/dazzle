@@ -621,9 +621,10 @@ const Manager = struct {
             return;
         }
         if (rc == 0) {
-            // Nothing of the manager's but its pipe.
+            // Nothing of the manager's but its pipe (and the kernel log,
+            // which it prints to).
             var fd: linux.fd_t = 3;
-            while (fd < 256) : (fd += 1) if (fd != fds[1]) {
+            while (fd < 256) : (fd += 1) if (fd != fds[1] and fd != sys.kmsgFd()) {
                 _ = linux.close(fd);
             };
             if (kind == .audio and !a.isLe()) bta2dp.run(a, name, fds[1]);

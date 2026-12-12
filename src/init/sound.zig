@@ -29,6 +29,9 @@ const timing: alsa.PcmOutput.Timing = .{ .period_ms = 10, .periods = 3 };
 const card_rate = 48000;
 /// How long the card is kept with no streams.
 const idle_ns = 3 * std.time.ns_per_s;
+/// More turns of the loop in a second than this, and it is slowed (it
+/// takes a period at least every 10 ms, and a few calls between).
+const max_turns = 1000;
 /// How often the settings are read again.
 const settings_ns = 500 * std.time.ns_per_ms;
 
@@ -125,6 +128,8 @@ const Bluetooth = struct {
     /// The rest of a frame sent in part (sent before any more).
     tail: [4]u8 = undefined,
     tail_len: usize = 0,
+    /// It failed (not only full): let go.
+    broken: bool = false,
 
     const period_frames = 480;
     /// What may wait in the socket: about 40 ms (the kernel counts more
@@ -155,7 +160,7 @@ const Bluetooth = struct {
     /// As many of `frames` as the socket takes, at `volume` (whole frames).
     fn write(b: *Bluetooth, frames: []const [2]i16, volume: u8, muted: bool) usize {
         var bytes: [period_frames * 4]u8 = undefined;
-        const n = @min(frames.len, period_frames);
+        const n: usize = @min(frames.len, period_frames);
         const scale: i32 = if (muted) 0 else @min(@as(i32, volume), 100);
         for (frames[0..n], 0..) |f, i| {
             std.mem.writeInt(i16, bytes[4 * i ..][0..2], @intCast(@divTrunc(@as(i32, f[0]) * scale, 100)), .little);
@@ -163,19 +168,27 @@ const Bluetooth = struct {
         }
         if (b.tail_len > 0) {
             const rc = linux.sendto(b.fd, &b.tail, b.tail_len, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
-            if (linux.errno(rc) != .SUCCESS) return 0;
+            if (linux.errno(rc) != .SUCCESS) return b.failed(linux.errno(rc));
             std.mem.copyForwards(u8, b.tail[0 .. b.tail_len - rc], b.tail[rc..b.tail_len]);
             b.tail_len -= rc;
             if (b.tail_len > 0) return 0;
         }
         const rc = linux.sendto(b.fd, &bytes, 4 * n, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
-        if (linux.errno(rc) != .SUCCESS) return 0;
+        if (linux.errno(rc) != .SUCCESS) return b.failed(linux.errno(rc));
         // A frame sent in part: the rest kept, to go first next time.
         const whole = rc / 4;
         if (rc % 4 == 0) return whole;
         b.tail_len = 4 - rc % 4;
         @memcpy(b.tail[0..b.tail_len], bytes[rc..][0..b.tail_len]);
         return whole + 1;
+    }
+
+    /// Nothing written: full (it waits), or broken.
+    fn failed(b: *Bluetooth, e: linux.E) usize {
+        if (e == .AGAIN or e == .INTR) return 0;
+        print(sys.log_warning ++ "dazzle: sound: cannot play to Bluetooth ({s})\n", .{@tagName(e)});
+        b.broken = true;
+        return 0;
     }
 };
 
@@ -205,7 +218,19 @@ const Manager = struct {
         m.settings = audio.loadSettings();
         m.settings_at = sys.nowNs();
         const ipc_fds = 1 + sys.ipc.Server.max_clients;
+        // Turns of the loop in the last second: in real time, a loop that
+        // does not wait would leave nothing for the rest of the system.
+        var turns: u32 = 0;
+        var turns_since: u64 = sys.nowNs();
+        var told = false;
         while (true) {
+            turns += 1;
+            const now_turn = sys.nowNs();
+            if (now_turn - turns_since >= std.time.ns_per_s) {
+                turns = 0;
+                turns_since = now_turn;
+            }
+            if (turns > max_turns) _ = linux.nanosleep(&.{ .sec = 0, .nsec = 2 * std.time.ns_per_ms }, null);
             var fds: [ipc_fds + 1 + max_streams]linux.pollfd = undefined;
             _ = m.server.pollFds(fds[0..ipc_fds]);
             const card = &fds[ipc_fds];
@@ -222,6 +247,10 @@ const Manager = struct {
             if (m.out == null and m.anyPlaying()) timeout = if (m.failed_at) |t| @intCast((t + std.time.ns_per_s -| now) / std.time.ns_per_ms + 1) else 0;
             if (m.quiet_since) |t| timeout = @min(timeout, @as(i32, @intCast((t + idle_ns -| now) / std.time.ns_per_ms + 1)));
             _ = linux.poll(&fds, fds.len, timeout);
+            if (turns == max_turns and !told) {
+                told = true;
+                print(sys.log_warning ++ "dazzle: sound: the loop is not waiting ({s} output): slowed\n", .{if (m.out) |o| @tagName(o) else "no"});
+            }
 
             m.server.ready(fds[0..ipc_fds]);
             while (m.server.next()) |call| m.called(call);
@@ -240,7 +269,10 @@ const Manager = struct {
             if (card.revents & (linux.POLL.ERR | linux.POLL.HUP | linux.POLL.NVAL) != 0) {
                 print(sys.log_warning ++ "dazzle: sound: the card went\n", .{});
                 m.closeCard();
-            } else if (m.out != null and card.revents != 0) m.fill();
+            } else if (m.out != null and card.revents != 0) {
+                m.fill();
+                if (m.out.? == .bluetooth and m.out.?.bluetooth.broken) m.closeCard();
+            }
             m.dropGone();
             m.letGo();
         }

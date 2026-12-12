@@ -136,7 +136,7 @@ const Signalling = struct {
         var buf: [64]u8 = undefined;
         buf[0] = @as(u8, label) << 4 | @intFromEnum(kind);
         buf[1] = @intFromEnum(signal);
-        const n = @min(params.len, buf.len - 2);
+        const n: usize = @min(params.len, buf.len - 2);
         @memcpy(buf[2..][0..n], params[0..n]);
         _ = linux.sendto(s.fd, &buf, 2 + n, linux.MSG.NOSIGNAL, null, 0);
     }
@@ -263,7 +263,7 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
     _ = linux.write(out, "ready\n", 6);
 
     var enc: sbc.Encoder = .{ .rate = st.config.rate, .mode = st.config.mode, .bitpool = st.config.bitpool };
-    const per_packet = std.math.clamp((st.mtu - header_len) / enc.frameLen(), 1, 15);
+    const per_packet: usize = std.math.clamp((st.mtu - header_len) / enc.frameLen(), 1, 15);
     const rate = st.config.rate.hz();
     var client: ?linux.fd_t = null;
     defer if (client) |c| sys.close(c);
@@ -272,6 +272,10 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
     var start_ns: u64 = 0;
     var sent: u64 = 0;
     var seq: u16 = 0;
+    // How it has gone, since started.
+    var packets: u64 = 0;
+    var unsent: u64 = 0;
+    var late: u64 = 0;
     var timestamp: u32 = 0;
     var buf: [1024]u8 = undefined;
     while (!s.closed) {
@@ -305,8 +309,12 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
                 _ = linux.sendto(c, &r, 4, linux.MSG.NOSIGNAL, null, 0);
                 pcm = .{};
                 if (!started) {
-                    _ = try s.command(.start, &.{@as(u8, st.remote_seid) << 2}, &buf);
+                    _ = s.command(.start, &.{@as(u8, st.remote_seid) << 2}, &buf) catch |err| {
+                        print(sys.log_warning ++ "dazzle: bluetooth: {f}: it would not start the stream ({s})\n", .{ a, @errorName(err) });
+                        return err;
+                    };
                     started = true;
+                    print("dazzle: bluetooth: {f}: started, {d} frames a packet\n", .{ a, per_packet });
                 }
                 s.paused = false;
                 start_ns = sys.nowNs();
@@ -320,6 +328,10 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
             if (started) {
                 _ = s.command(.suspend_, &.{@as(u8, st.remote_seid) << 2}, &buf) catch {};
                 started = false;
+                print("dazzle: bluetooth: {f}: suspended, after {d} packets ({d} not sent, {d} late)\n", .{ a, packets, unsent, late });
+                packets = 0;
+                unsent = 0;
+                late = 0;
             }
         }
 
@@ -330,6 +342,7 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
         if (t - (start_ns + sent * std.time.ns_per_s / rate) > 200 * std.time.ns_per_ms) {
             start_ns = t;
             sent = 0;
+            late += 1;
         }
         var packet: [4096]u8 = undefined;
         var len: usize = header_len;
@@ -344,7 +357,16 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
         std.mem.writeInt(u32, packet[8..12], 1, .big);
         packet[12] = @intCast(per_packet);
         // A packet the channel has no room for is dropped (it is late).
-        _ = linux.sendto(st.transport, &packet, len, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
+        const rc = linux.sendto(st.transport, &packet, len, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
+        packets += 1;
+        switch (linux.errno(rc)) {
+            .SUCCESS => {},
+            .AGAIN => unsent += 1,
+            else => |e| {
+                if (unsent == 0) print(sys.log_warning ++ "dazzle: bluetooth: {f}: cannot send a packet of {d} bytes ({s})\n", .{ a, len, @tagName(e) });
+                unsent += 1;
+            },
+        }
         seq +%= 1;
         timestamp +%= @intCast(per_packet * sbc.frame_samples);
         sent += per_packet * sbc.frame_samples;
