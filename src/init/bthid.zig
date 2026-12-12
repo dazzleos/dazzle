@@ -8,7 +8,8 @@
 //! found and read over ATT, and each service becomes a uhid device; its
 //! reports, as they come, are written to it (and the keyboard's lights,
 //! from it, are written back). That runs in a process of its own for as
-//! long as the device is connected (`runLe`).
+//! long as the device is connected (`runLe`), which also says how full
+//! its battery is (the Battery Service), as it changes.
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -392,6 +393,8 @@ const uuid_report = 0x2a4d;
 const uuid_protocol_mode = 0x2a4e;
 const uuid_report_reference = 0x2908;
 const uuid_cccd = 0x2902;
+const uuid_battery = 0x180f;
+const uuid_battery_level = 0x2a19;
 
 /// A 16-bit UUID, written as 2 bytes or (on the Bluetooth base UUID) 16.
 pub fn uuid16(bytes: []const u8) ?u16 {
@@ -580,13 +583,22 @@ fn runLeOrFail(a: Address, name: []const u8, local: Address, out: linux.fd_t) !v
 
     var services: [2]Service = undefined;
     var n_services: usize = 0;
-    const Found = struct { list: *[2]Service, len: *usize };
-    try att.eachOfType(att_read_group_req, 1, 0xffff, uuid_primary, Found{ .list = &services, .len = &n_services }, struct {
+    var battery_range: ?[2]u16 = null;
+    const Found = struct { list: *[2]Service, len: *usize, battery: *?[2]u16 };
+    try att.eachOfType(att_read_group_req, 1, 0xffff, uuid_primary, Found{ .list = &services, .len = &n_services, .battery = &battery_range }, struct {
         fn f(c: Found, handle: u16, rest: []const u8) void {
-            if (rest.len < 4 or c.len.* == c.list.len) return;
-            if (uuid16(rest[2..]) != uuid_hid) return;
-            c.list[c.len.*] = .{ .start = handle, .end = std.mem.readInt(u16, rest[0..2], .little) };
-            c.len.* += 1;
+            if (rest.len < 4) return;
+            const end = std.mem.readInt(u16, rest[0..2], .little);
+            switch (uuid16(rest[2..]) orelse return) {
+                uuid_hid => if (c.len.* < c.list.len) {
+                    c.list[c.len.*] = .{ .start = handle, .end = end };
+                    c.len.* += 1;
+                },
+                uuid_battery => if (c.battery.* == null) {
+                    c.battery.* = .{ handle, end };
+                },
+                else => {},
+            }
         }
     }.f);
     if (n_services == 0) return error.NotHid;
@@ -606,6 +618,16 @@ fn runLeOrFail(a: Address, name: []const u8, local: Address, out: linux.fd_t) !v
     defer for (services[0..n_services]) |s| sys.close(s.uhid);
     sendAll(out, "ready\n");
 
+    // The battery: how full it is now, and told as it changes.
+    const battery: Battery = if (battery_range) |range| findBattery(&att, range[0], range[1]) catch .{} else .{};
+    if (battery.value != 0) {
+        var level: [1]u8 = undefined;
+        if (att.read(battery.value, &level)) |v| {
+            if (v.len == 1) sayBattery(out, v[0]);
+        } else |_| {}
+        if (battery.cccd != 0) att.write(battery.cccd, &.{ 1, 0 }) catch {};
+    }
+
     // Reports as they come; the keyboard's lights back.
     var pfds: [3]linux.pollfd = undefined;
     pfds[0] = .{ .fd = fd, .events = linux.POLL.IN, .revents = 0 };
@@ -616,6 +638,7 @@ fn runLeOrFail(a: Address, name: []const u8, local: Address, out: linux.fd_t) !v
             const pdu = try recv(fd, &att.buf, 0);
             if (pdu.len >= 3 and (pdu[0] == att_notify or pdu[0] == att_indicate)) {
                 const handle = std.mem.readInt(u16, pdu[1..3], .little);
+                if (handle == battery.value and pdu.len >= 4) sayBattery(out, pdu[3]);
                 for (services[0..n_services]) |s| for (s.reports[0..s.report_len]) |r| {
                     if (r.value == handle and r.kind == 1) inputReport(s.uhid, r.id, pdu[3..]);
                 };
@@ -626,6 +649,38 @@ fn runLeOrFail(a: Address, name: []const u8, local: Address, out: linux.fd_t) !v
             if (pfds[i].revents != 0) uhidEvent(s, &att);
         }
     }
+}
+
+/// A device's battery level: where it is read, and where to ask for it to
+/// be sent as it changes (0: not there).
+const Battery = struct { value: u16 = 0, cccd: u16 = 0 };
+
+/// The Battery Service's (in [start, end]) level.
+fn findBattery(att: *Att, start: u16, end: u16) !Battery {
+    const Chars = struct { b: *Battery, after: *u16 };
+    var b: Battery = .{};
+    // The declaration after the level's, where its descriptors end.
+    var after: u16 = end +| 1;
+    try att.eachOfType(att_read_type_req, start, end, uuid_characteristic, Chars{ .b = &b, .after = &after }, struct {
+        fn f(c: Chars, handle: u16, rest: []const u8) void {
+            if (rest.len < 5) return;
+            if (c.b.value != 0 and c.after.* > handle and handle > c.b.value) c.after.* = handle;
+            if (c.b.value == 0 and uuid16(rest[3..]) == uuid_battery_level) c.b.value = std.mem.readInt(u16, rest[1..3], .little);
+        }
+    }.f);
+    if (b.value == 0 or b.value >= after - 1) return b;
+    try att.eachDescriptor(b.value + 1, after - 1, &b, struct {
+        fn f(bp: *Battery, handle: u16, uuid: u16) void {
+            if (uuid == uuid_cccd) bp.cccd = handle;
+        }
+    }.f);
+    return b;
+}
+
+/// Tells the manager how full the battery is.
+fn sayBattery(out: linux.fd_t, percent: u8) void {
+    var buf: [16]u8 = undefined;
+    sendAll(out, std.fmt.bufPrint(&buf, "battery {d}\n", .{@min(percent, 100)}) catch return);
 }
 
 /// A HID service's characteristics: its report map, protocol mode, and

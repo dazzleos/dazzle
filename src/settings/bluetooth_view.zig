@@ -43,15 +43,20 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
     // Those paired, in a card (a row saying there are none, if none).
     rows.append(a, heading(b, locale.text("Devices"))) catch {};
     var paired: std.ArrayList(kete.Widget) = .empty;
-    for (r.slice()) |*d| if (d.paired) {
+    for (r.slice(), r.battery[0..r.len]) |*d, battery| if (d.paired) {
+        const forget = cx.make(kete.OutlinedButton{
+            .label = locale.text("Forget"),
+            .on_press = if (self.actions) |acts| .of(act(cx, acts, d.address), Act.forget) else null,
+        });
         paired.append(a, cx.make(kete.ListItem{
             .headline = nameOf(d),
             .supporting_text = if (d.connected) locale.text("Connected") else locale.text("Not connected"),
             .leading_icon = kindIcon(d.kind),
-            .trailing = cx.make(kete.OutlinedButton{
-                .label = locale.text("Forget"),
-                .on_press = if (self.actions) |acts| .of(act(cx, acts, d.address), Act.forget) else null,
-            }),
+            .trailing = if (d.connected and battery != null) cx.make(kete.Row{
+                .cross_axis_alignment = .center,
+                .spacing = 16,
+                .children = cx.arena.dupe(kete.Widget, &.{ batteryLevel(b, battery.?), forget }) catch &.{},
+            }) else forget,
         })) catch {};
     };
     if (paired.items.len == 0) paired.append(a, cx.make(kete.ListItem{
@@ -143,6 +148,30 @@ fn nameOf(d: *const bt.Device) []const u8 {
     return if (d.name_len > 0) d.name() else locale.text("Unnamed device");
 }
 
+/// How full a device's battery is: an icon, and the percentage.
+fn batteryLevel(b: Builder, percent: u8) kete.Widget {
+    const cx = b.cx;
+    const t = cx.theme();
+    const low = percent <= 10;
+    const level_icon: kete.IconName = if (low) .battery_alert else switch (@as(u16, percent) * 6 / 100) {
+        0 => .battery_1_bar,
+        1 => .battery_2_bar,
+        2 => .battery_3_bar,
+        3 => .battery_4_bar,
+        4 => .battery_5_bar,
+        5 => .battery_6_bar,
+        else => .battery_full,
+    };
+    return cx.make(kete.Row{
+        .cross_axis_alignment = .center,
+        .spacing = 4,
+        .children = cx.arena.dupe(kete.Widget, &.{
+            cx.make(kete.Icon{ .icon = level_icon, .size = 20, .color = if (low) t.@"error" else t.on_surface_variant }),
+            cx.make(kete.Text{ .text = cx.fmt("{d}%", .{percent}), .style = .{ .size = 16, .color = t.on_surface_variant }, .wrap = false }),
+        }) catch &.{},
+    });
+}
+
 fn kindIcon(k: bt.DeviceKind) kete.IconName {
     return switch (k) {
         .keyboard => .keyboard,
@@ -213,6 +242,19 @@ test "the Bluetooth page: those paired, those found to pair with, and the number
     try testing.expect(view.findText(u.root.?, "Connected") != null);
     try testing.expect(view.findText(u.root.?, "Travel Keyboard") != null);
     try testing.expect(!view.overflows(u.root.?));
+
+    // How full its battery is, beside it (only while it is connected).
+    try testing.expect(view.findText(u.root.?, "80%") == null);
+    r.battery[0] = 80;
+    Draw(u, d, &r, &actions, &n);
+    try testing.expect(view.findText(u.root.?, "80%") != null);
+    try testing.expect(view.findIcon(u.root.?, .battery_5_bar) != null);
+    try testing.expect(!view.overflows(u.root.?));
+    r.devices[0].connected = false;
+    Draw(u, d, &r, &actions, &n);
+    try testing.expect(view.findText(u.root.?, "80%") == null);
+    r.devices[0].connected = true;
+    Draw(u, d, &r, &actions, &n);
 
     // Pair, with the keyboard found.
     view.click(u, view.findText(u.root.?, "Pair").?);

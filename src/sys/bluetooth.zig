@@ -168,6 +168,10 @@ pub const Report = struct {
     len: usize = 0,
     /// The manager refused the client (as `ask` says; never sent).
     denied: bool = false,
+    /// Each device's battery (by its place in `devices`), in percent,
+    /// while it is connected and says (Bluetooth LE ones that have the
+    /// Battery Service).
+    battery: [max_devices]?u8 = @splat(null),
 
     pub fn slice(r: *const Report) []const Device {
         return r.devices[0..r.len];

@@ -221,6 +221,8 @@ const Child = struct {
     out: ?linux.fd_t,
     said: [16 + 2 * bthid.max_descriptor + 64]u8 = undefined,
     said_len: usize = 0,
+    /// Its device's battery, in percent, as it last said.
+    battery: ?u8 = null,
 };
 
 /// A classic device's control channel, come before its interrupt channel.
@@ -641,7 +643,8 @@ const Manager = struct {
         slot.* = .{ .pid = @intCast(rc), .address = a, .out = fds[0] };
     }
 
-    /// What a child has said: its device's HID record, and that it is set up.
+    /// What a child has said: its device's HID record, that it is set up,
+    /// and its battery.
     fn heard(m: *Manager, c: *Child) void {
         const fd = c.out orelse return;
         while (true) {
@@ -661,6 +664,10 @@ const Manager = struct {
                     k.hid = h;
                     m.dirty = true;
                 };
+            } else if (std.mem.startsWith(u8, line, "battery ")) {
+                if (std.fmt.parseInt(u8, line[8..], 10)) |pct| {
+                    c.battery = @min(pct, 100);
+                } else |_| {}
             } else if (std.mem.eql(u8, line, "ready")) {
                 if (c.address.eql(m.pairing.address) and m.pairing.state == .connecting) m.pairing.state = .done;
                 if (m.store.find(c.address)) |k| k.device.connected = true;
@@ -769,6 +776,7 @@ const Manager = struct {
             if (r.len == r.devices.len) break;
             r.devices[r.len] = k.device;
             r.devices[r.len].paired = true;
+            if (m.childOf(k.device.address)) |c| r.battery[r.len] = c.battery;
             r.len += 1;
         }
         // Those found, strongest first (only while scanning).
@@ -916,6 +924,28 @@ test "no more devices are kept than there is room for: the oldest goes" {
     try testing.expectEqual(@as(usize, max_known), s.len);
     try testing.expect(s.find(.{ .bytes = .{ 0, 0, 0, 0, 0, 0 } }) == null);
     try testing.expect(s.find(.{ .bytes = .{ 0, 0, 0, 0, 0, max_known } }) != null);
+}
+
+test "a connected device's battery, as its process says, is reported" {
+    var m: Manager = .{ .sock = undefined, .store = .{} };
+    const a = Address.parse("00:00:00:00:00:01", .le_random).?;
+    _ = m.store.add(a);
+    _ = m.store.add(Address.parse("00:00:00:00:00:02", .bredr).?);
+    var fds: [2]linux.fd_t = undefined;
+    _ = try sys.check(linux.pipe2(&fds, .{ .CLOEXEC = true, .NONBLOCK = true }));
+    defer sys.close(fds[1]);
+    m.children[0] = .{ .pid = 1, .address = a, .out = fds[0] };
+    defer if (m.children[0].?.out) |fd| sys.close(fd);
+    try testing.expect(m.report().battery[0] == null);
+    // (300 is no percentage, x no number: both ignored.)
+    _ = linux.write(fds[1], "ready\nbattery 85\nbattery 300\nbattery x\n", 39);
+    m.heard(&m.children[0].?);
+    const r = m.report();
+    try testing.expectEqual(@as(?u8, 85), r.battery[0]);
+    try testing.expect(r.battery[1] == null);
+    _ = linux.write(fds[1], "battery 42\n", 11);
+    m.heard(&m.children[0].?);
+    try testing.expectEqual(@as(?u8, 42), m.report().battery[0]);
 }
 
 test "devices found are reported while scanning, paired ones first, the rest strongest first" {
