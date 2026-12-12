@@ -75,18 +75,18 @@ const Root = struct {
 
 /// The files that wake the loop, kept in step with kete_vc4's.
 const Wakes = struct {
-    const max = 4 + 1 + sys.ipc.Server.max_clients;
+    const max = 5 + 1 + sys.ipc.Server.max_clients;
     fds: [max]?linux.fd_t = @splat(null),
 
     /// Wakes on `others`, and on `pages`' sockets (its listener's and its
     /// clients').
-    fn set(w: *Wakes, host: *kete_vc4.Host, pages: ?*const sys.ipc.Server, others: [4]?linux.fd_t) void {
+    fn set(w: *Wakes, host: *kete_vc4.Host, pages: ?*const sys.ipc.Server, others: [5]?linux.fd_t) void {
         var want: [max]?linux.fd_t = @splat(null);
         for (others, 0..) |fd, i| want[i] = fd;
         if (pages) |p| {
             var pfds: [1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
             const n = p.pollFds(&pfds);
-            for (pfds[0..n], want[4..][0..n]) |f, *o| o.* = if (f.fd >= 0) f.fd else null;
+            for (pfds[0..n], want[5..][0..n]) |f, *o| o.* = if (f.fd >= 0) f.fd else null;
         }
         for (w.fds) |had| if (had) |fd| if (std.mem.indexOfScalar(?linux.fd_t, &want, fd) == null) host.wakeOn(fd, false);
         for (want) |wanted| if (wanted) |fd| if (std.mem.indexOfScalar(?linux.fd_t, &w.fds, fd) == null) host.wakeOn(fd, true);
@@ -119,9 +119,13 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
     var monitor: info.UsageMonitor = .{};
     var usage = monitor.read(sys.nowNs());
     var network = info.Network.read();
-    var sound = audio.loadSettings();
+    // The sound settings, as the sound manager has them: it keeps them,
+    // and tells of changes (the shell's volume keys' too).
+    var sound: audio.Settings = .{};
+    var sound_link: audio.SettingsLink = .{};
+    defer sound_link.deinit();
+    sound_link.connect();
     var audio_devices = audio.listDevices();
-    audio.applySettings(sound, &audio_devices);
     var test_player: ?audio.Player = null;
     defer if (test_player) |*p| p.close();
     // The USB devices, read while the board page shows.
@@ -236,7 +240,7 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
     var next_update: u64 = sys.nowNs() + std.time.ns_per_s;
     var last_transfer: [2]store.Transfer = .{ .{}, .{} };
     while (true) {
-        wakes.set(&host, if (pages) |*p| p else null, .{ net_sub.fd, bt_sub.fd, updater.sub.fd, if (view.shownPage(window.ui) == .log) syslog.fd else null });
+        wakes.set(&host, if (pages) |*p| p else null, .{ net_sub.fd, bt_sub.fd, updater.sub.fd, if (view.shownPage(window.ui) == .log) syslog.fd else null, sound_link.fd() });
         const board_page = view.shownPage(window.ui) == .board;
         // While something downloads: how far it has got, four times a second.
         const downloading = apps.job != null or updater.job != null;
@@ -297,18 +301,20 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
             pins.set(g.pin, g.mode);
             dirty = true;
         }
+        if (sound_link.poll()) |s| {
+            if (!s.eql(&sound)) dirty = true;
+            sound = s;
+        }
         if (actions.sound) |s| {
             actions.sound = null;
             sound = s;
-            audio.saveSettings(sound);
-            audio.applySettings(sound, &audio_devices);
-            if (test_player) |*p| p.updateSettings(sound);
+            _ = sound_link.set(sound);
             dirty = true;
         }
         if (actions.test_sound) {
             actions.test_sound = false;
             if (test_player) |*p| p.close();
-            test_player = audio.Player.openTestTone(sound);
+            test_player = audio.Player.openTestTone();
             dirty = true;
         }
         if (actions.appearance) |ap| {

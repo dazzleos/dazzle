@@ -186,6 +186,9 @@ fn findPlaybackDevice(ctl_fd: linux.fd_t, card: u8) ?u8 {
 }
 
 // --- Persistent Sound Settings -----------------------------------------------
+//
+// The sound manager's: it keeps them in `settings_file`; others ask it for
+// them, and to change them (`SettingsLink`).
 
 pub const Settings = struct {
     volume: u8 = 80,
@@ -274,26 +277,49 @@ pub fn activeDevice(devices: *const Devices, settings: *const Settings) ?Device 
     return items[0];
 }
 
-/// Applies `settings` to all detected ALSA cards' hardware mixers.
-pub fn applySettings(settings: Settings, devices: *const Devices) void {
-    for (devices.slice()) |d| {
-        _ = alsa.setCardVolume(d.card, settings.volume, settings.muted);
-    }
-}
+/// The sound settings, as the sound manager has them: they come as they
+/// change (its "settings" topic, the current ones first), and are changed
+/// by asking it ("set"), which applies and keeps them. Its `fd`, while
+/// connected, is readable when `poll` has something.
+pub const SettingsLink = struct {
+    sub: Subscription = .{},
+    /// The manager's socket (another, for testing).
+    path: []const u8 = stream.socket_path,
 
-/// Opens the active ALSA playback device for `settings` at `preferred_rate`
-/// and applies hardware mixer volume/mute.
-pub fn openOutput(preferred_rate: u32, settings: Settings) ?alsa.PcmOutput {
-    const devs = listDevices();
-    const dev = activeDevice(&devs, &settings) orelse return null;
-    const hw_vol = alsa.setCardVolume(dev.card, settings.volume, settings.muted);
-    if (alsa.PcmOutput.open(dev.card, dev.pcm_device, preferred_rate)) |out| {
-        var pcm = out;
-        pcm.hw_volume = hw_vol;
-        return pcm;
+    const Subscription = sys.ipc.Subscription(Settings, stream.socket_path, stream.service, settings_topic);
+
+    pub fn deinit(l: *SettingsLink) void {
+        l.sub.deinit();
     }
-    return null;
-}
+
+    /// Connects (if not yet): the current settings come soon after.
+    pub fn connect(l: *SettingsLink) void {
+        _ = l.sub.connectTo(l.path);
+    }
+
+    pub fn fd(l: *const SettingsLink) ?linux.fd_t {
+        return l.sub.fd;
+    }
+
+    /// The latest settings come, if any did.
+    pub fn poll(l: *SettingsLink) ?Settings {
+        return l.sub.pollFrom(l.path);
+    }
+
+    /// Asks for `s`; false if the manager cannot be reached.
+    pub fn set(l: *SettingsLink, s: Settings) bool {
+        l.connect();
+        const c = &(l.sub.client orelse return false);
+        c.oneway("set", s) catch {
+            l.sub.deinit();
+            return false;
+        };
+        return true;
+    }
+};
+
+/// The sound manager's topic of the settings.
+pub const settings_topic = "settings";
 
 // --- Streaming WAV & Test Tone Player ----------------------------------------
 
@@ -314,7 +340,6 @@ pub const Player = struct {
     /// Its sound, to the sound manager (which mixes it with others', at
     /// the volume the settings say).
     out: ?Stream = null,
-    settings: Settings = .{},
 
     /// Opens a `.wav` file descriptor for streaming playback.
     pub fn open(fd: linux.fd_t) ?Player {
@@ -327,7 +352,6 @@ pub const Player = struct {
         var p: Player = .{
             .fd = fd,
             .header = header,
-            .settings = loadSettings(),
         };
         p.openHardware();
         return p;
@@ -340,7 +364,6 @@ pub const Player = struct {
         return .{
             .mem_bytes = bytes,
             .header = header,
-            .settings = .{},
         };
     }
 
@@ -348,14 +371,13 @@ pub const Player = struct {
     /// settings have it). `bytes` must stay as they are while it plays.
     pub fn openMemory(bytes: []const u8) ?Player {
         var p = openBytes(bytes) orelse return null;
-        p.settings = loadSettings();
         p.openHardware();
         return p;
     }
 
     /// Opens a synthesized two-note chime (C5 -> G5, 400 ms at 48 kHz) for the
     /// Settings "Test sound" button.
-    pub fn openTestTone(settings: Settings) Player {
+    pub fn openTestTone() Player {
         const rate: u32 = 48000;
         const frames: u32 = (rate * 400) / 1000; // 400 ms
         var p: Player = .{
@@ -369,7 +391,6 @@ pub const Player = struct {
                 .data_offset = 0,
                 .data_size = frames * 4,
             },
-            .settings = settings,
         };
         p.openHardware();
         return p;
@@ -395,11 +416,6 @@ pub const Player = struct {
             sys.close(p.fd);
             p.fd = -1;
         }
-    }
-
-    /// Takes new sound settings (the sound manager follows them itself).
-    pub fn updateSettings(p: *Player, new_settings: Settings) void {
-        p.settings = new_settings;
     }
 
     pub fn durationMs(p: *const Player) u64 {
@@ -664,7 +680,7 @@ test "the test tone is all sent, however long the sound manager takes nothing" {
     defer sys.close(fds[1]);
     const size: i32 = stream.send_buffer;
     _ = linux.setsockopt(fds[0], linux.SOL.SOCKET, linux.SO.SNDBUF, std.mem.asBytes(&size), @sizeOf(i32));
-    var player = Player.openTestTone(.{});
+    var player = Player.openTestTone();
     defer player.close();
     if (player.out) |*o| o.close();
     player.out = .{ .fd = fds[0], .rate = 48000 };
@@ -693,4 +709,50 @@ test "the test tone is all sent, however long the sound manager takes nothing" {
         got += rc;
     }
     try testing.expectEqual(total * 4, got);
+}
+
+test "the settings link hears the settings as they change, and asks for others" {
+    var path_buf: [64]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/dazzle-sound-settings-{d}", .{linux.getpid()}, 0);
+    var server = try sys.ipc.Server.listen(testing.allocator, path, stream.service, 0o600);
+    defer {
+        server.deinit();
+        _ = linux.unlink(path);
+    }
+    var link: SettingsLink = .{ .path = path };
+    defer link.deinit();
+    link.connect();
+    try testing.expect(link.fd() != null);
+    try testing.expect(link.poll() == null);
+
+    var asked: ?Settings = null;
+    var told = false;
+    var wanted: Settings = .{ .volume = 35, .muted = true };
+    wanted.setOutput("bluetooth");
+    var heard: ?Settings = null;
+    var turns: usize = 0;
+    while (heard == null or asked == null) : (turns += 1) {
+        try testing.expect(turns < 100);
+        var fds: [1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
+        const n = server.pollFds(&fds);
+        _ = linux.poll(&fds, n, 20);
+        server.ready(fds[0..n]);
+        while (server.next()) |call| {
+            try testing.expectEqualStrings("set", call.frame.name);
+            var scratch: [64]u8 = undefined;
+            var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+            asked = try call.frame.as(Settings, fba.allocator());
+        }
+        // Subscribed: told the settings as they are, once.
+        if (!told and server.subscribed(0, settings_topic)) {
+            server.eventTo(0, settings_topic, Settings{ .volume = 60 });
+            told = true;
+        }
+        if (link.poll()) |s| {
+            heard = s;
+            try testing.expect(link.set(wanted));
+        }
+    }
+    try testing.expectEqual(@as(u8, 60), heard.?.volume);
+    try testing.expect(asked.?.eql(&wanted));
 }

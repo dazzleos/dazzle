@@ -10,6 +10,10 @@
 //!
 //! The card is opened when a stream starts, and let go a few seconds
 //! after the last ends.
+//!
+//! It keeps the sound settings: the shell and Settings change them by
+//! asking it ("set"), and hear them as they change (its "settings"
+//! topic), so that each shows what the other did.
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -32,8 +36,11 @@ const idle_ns = 3 * std.time.ns_per_s;
 /// More turns of the loop in a second than this, and it is slowed (it
 /// takes a period at least every 10 ms, and a few calls between).
 const max_turns = 1000;
-/// How often the settings are read again.
-const settings_ns = 500 * std.time.ns_per_ms;
+/// How often it looks for Bluetooth headphones or a speaker come.
+const bluetooth_ns = 500 * std.time.ns_per_ms;
+/// How long the settings are changed for before they are kept (the volume
+/// slider dragged writes them once, after).
+const save_ns = std.time.ns_per_s;
 
 /// Starts it; its PID, or null if it could not be started.
 pub fn start() ?linux.pid_t {
@@ -199,7 +206,13 @@ const Manager = struct {
     /// Whether Bluetooth headphones or a speaker were there, when last looked.
     bluetooth_there: bool = false,
     settings: audio.Settings = .{},
-    settings_at: u64 = 0,
+    /// When Bluetooth was last looked for.
+    bluetooth_at: u64 = 0,
+    /// When the settings changed, if not yet kept.
+    changed_at: ?u64 = null,
+    /// The clients told the settings (by serial): a new subscriber is
+    /// told them as they are.
+    told: [sys.ipc.Server.max_clients]?u32 = @splat(null),
     /// When the last stream ended (the card is let go a while after).
     quiet_since: ?u64 = null,
     /// When the card last could not be opened (tried again a second after).
@@ -216,7 +229,7 @@ const Manager = struct {
     fn run(m: *Manager) !void {
         m.server = try sys.ipc.Server.listen(std.heap.page_allocator, stream.socket_path, stream.service, 0o600);
         m.settings = audio.loadSettings();
-        m.settings_at = sys.nowNs();
+        m.bluetooth_at = sys.nowNs();
         const ipc_fds = 1 + sys.ipc.Server.max_clients;
         // Turns of the loop in the last second: in real time, a loop that
         // does not wait would leave nothing for the rest of the system.
@@ -243,7 +256,7 @@ const Manager = struct {
                 if (!c.gone and c.source.room() > 0) f.fd = c.fd;
             }
             const now = sys.nowNs();
-            var timeout: i32 = @intCast(settings_ns / std.time.ns_per_ms);
+            var timeout: i32 = @intCast(bluetooth_ns / std.time.ns_per_ms);
             if (m.out == null and m.anyPlaying()) timeout = if (m.failed_at) |t| @intCast((t + std.time.ns_per_s -| now) / std.time.ns_per_ms + 1) else 0;
             if (m.quiet_since) |t| timeout = @min(timeout, @as(i32, @intCast((t + idle_ns -| now) / std.time.ns_per_ms + 1)));
             _ = linux.poll(&fds, fds.len, timeout);
@@ -258,7 +271,9 @@ const Manager = struct {
                 const c = slot.* orelse continue;
                 if (f.revents != 0) read(c);
             }
-            m.followSettings();
+            m.followBluetooth();
+            m.keepSettings();
+            m.tellSettings();
             if (m.out == null and m.anyPlaying()) {
                 if (m.failed_at) |t| {
                     if (sys.nowNs() - t >= std.time.ns_per_s) m.openCard();
@@ -285,7 +300,8 @@ const Manager = struct {
 
     /// A call made: "play", answered with a new stream's socket.
     fn called(m: *Manager, call: sys.ipc.Server.Call) void {
-        if (!std.mem.eql(u8, call.frame.name, "play")) return m.server.fail(call, "unknown_method", "only play");
+        if (std.mem.eql(u8, call.frame.name, "set")) return m.setCalled(call);
+        if (!std.mem.eql(u8, call.frame.name, "play")) return m.server.fail(call, "unknown_method", "play or set");
         var scratch: [64]u8 = undefined;
         var fba: std.heap.FixedBufferAllocator = .init(&scratch);
         const play = call.frame.as(stream.Play, fba.allocator()) catch return m.server.fail(call, "bad_arguments", "a rate");
@@ -409,18 +425,24 @@ const Manager = struct {
     }
 
     /// The settings read again: a new volume set, another output used.
-    fn followSettings(m: *Manager) void {
-        const now = sys.nowNs();
-        if (now - m.settings_at < settings_ns) return;
-        m.settings_at = now;
-        var s = audio.loadSettings();
-        // Bluetooth headphones or a speaker, come: played to, from now on.
-        const there = linux.errno(linux.access(audio.bluetooth_socket, linux.F_OK)) == .SUCCESS;
-        if (there and !m.bluetooth_there and !std.mem.eql(u8, s.output(), audio.bluetooth_id)) {
-            s.setOutput(audio.bluetooth_id);
-            audio.saveSettings(s);
+    /// "set": the settings changed, by the shell or Settings only.
+    fn setCalled(m: *Manager, call: sys.ipc.Server.Call) void {
+        const exe = call.peer.program();
+        if (!std.mem.eql(u8, exe, sys.system.shell_program) and !std.mem.eql(u8, exe, sys.system.settings_program)) {
+            print("dazzle: sound: refused set from {s} (pid {d})\n", .{ exe, call.peer.pid });
+            return m.server.fail(call, "denied", "");
         }
-        m.bluetooth_there = there;
+        var scratch: [64]u8 = undefined;
+        var fba: std.heap.FixedBufferAllocator = .init(&scratch);
+        var s = call.frame.as(audio.Settings, fba.allocator()) catch return m.server.fail(call, "bad_arguments", "the settings");
+        s.volume = @min(s.volume, 100);
+        s.output_len = @min(s.output_len, s.output_buf.len);
+        m.change(s);
+        m.server.reply(call, {});
+    }
+
+    /// Plays as `s` says from now on, and tells those listening.
+    fn change(m: *Manager, s: audio.Settings) void {
         if (s.eql(&m.settings)) return;
         const moved = !std.mem.eql(u8, s.output(), m.settings.output());
         m.settings = s;
@@ -429,6 +451,40 @@ const Manager = struct {
         } else if (m.out) |*o| {
             o.setVolume(s.volume, s.muted);
         }
+        if (m.changed_at == null) m.changed_at = sys.nowNs();
+        m.server.publish(audio.settings_topic, m.settings);
+        for (&m.told, 0..) |*t, i| t.* = if (m.server.subscribed(i, audio.settings_topic)) m.server.serial(i) else null;
+    }
+
+    /// Those just subscribed, told the settings as they are.
+    fn tellSettings(m: *Manager) void {
+        for (&m.told, 0..) |*t, i| {
+            if (!m.server.subscribed(i, audio.settings_topic) or t.* == m.server.serial(i)) continue;
+            m.server.eventTo(i, audio.settings_topic, m.settings);
+            t.* = m.server.serial(i);
+        }
+    }
+
+    /// The settings kept, a while after they last changed.
+    fn keepSettings(m: *Manager) void {
+        const at = m.changed_at orelse return;
+        if (sys.nowNs() - at < save_ns) return;
+        m.changed_at = null;
+        audio.saveSettings(m.settings);
+    }
+
+    /// Bluetooth headphones or a speaker, come: played to, from now on.
+    fn followBluetooth(m: *Manager) void {
+        const now = sys.nowNs();
+        if (now - m.bluetooth_at < bluetooth_ns) return;
+        m.bluetooth_at = now;
+        const there = linux.errno(linux.access(audio.bluetooth_socket, linux.F_OK)) == .SUCCESS;
+        if (there and !m.bluetooth_there and !std.mem.eql(u8, m.settings.output(), audio.bluetooth_id)) {
+            var s = m.settings;
+            s.setOutput(audio.bluetooth_id);
+            m.change(s);
+        }
+        m.bluetooth_there = there;
     }
 
     /// Gives the card as much as it takes: a period mixed at a time.

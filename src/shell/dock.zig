@@ -224,11 +224,6 @@ pub const VolumeStatus = struct {
     }
 };
 
-pub fn readVolumeStatus() VolumeStatus {
-    const s = audio.loadSettings();
-    return .{ .volume = s.volume, .muted = s.muted };
-}
-
 /// The network manager's report, as the dock shows it: Wi-Fi when it is
 /// joined (or sharing a hotspot), else Ethernet once it has an address (a
 /// cable alone is not a connection), else offline.
@@ -420,8 +415,8 @@ pub fn rescan(gpa: std.mem.Allocator, old: []App, dir_path: []const u8, builtin:
 }
 
 /// Notices what changes in /data/apps, with inotify: apps installed or
-/// removed (each is renamed into or out of place), and the sound and
-/// appearance settings being written. Its descriptor is polled with the
+/// removed (each is renamed into or out of place), and the appearance
+/// settings being written. Its descriptor is polled with the
 /// shell's others.
 pub const AppsWatch = struct {
     fd: ?linux.fd_t,
@@ -431,14 +426,13 @@ pub const AppsWatch = struct {
 
     pub const Changes = struct {
         apps: bool = false,
-        sound: bool = false,
         appearance: bool = false,
         /// The apps' catalogue (and so what updates there are).
         catalogue: bool = false,
         /// Remote control turned on or off (`sys.remote`).
         remote: bool = false,
 
-        pub const all: Changes = .{ .apps = true, .sound = true, .appearance = true, .catalogue = true, .remote = true };
+        pub const all: Changes = .{ .apps = true, .appearance = true, .catalogue = true, .remote = true };
 
         pub fn any(c: Changes) bool {
             inline for (comptime std.meta.fieldNames(Changes)) |name| if (@field(c, name)) return true;
@@ -454,7 +448,6 @@ pub const AppsWatch = struct {
     };
 
     const mask = linux.IN.CREATE | linux.IN.DELETE | linux.IN.MOVED_FROM | linux.IN.MOVED_TO | linux.IN.CLOSE_WRITE | linux.IN.ONLYDIR;
-    const sound_name = std.fs.path.basename(audio.settings_file);
     const remote_name = std.fs.path.basename(sys.remote.settings_file);
     const appearance_name = std.fs.path.basename(appearance_file);
     const catalogue_name = std.fs.path.basename(store.catalogue_file);
@@ -504,9 +497,7 @@ pub const AppsWatch = struct {
                     continue;
                 }
                 const written = ev.mask & (linux.IN.CLOSE_WRITE | linux.IN.MOVED_TO) != 0;
-                if (std.mem.eql(u8, name, sound_name)) {
-                    if (written) c.sound = true;
-                } else if (std.mem.eql(u8, name, appearance_name)) {
+                if (std.mem.eql(u8, name, appearance_name)) {
                     if (written) c.appearance = true;
                 } else if (std.mem.eql(u8, name, catalogue_name)) {
                     if (written) c.catalogue = true;
@@ -1476,6 +1467,8 @@ test "the apps and the settings in the apps directory are noticed changing" {
     const sub = try std.mem.printSentinel(&sub_buf, "{s}/app", .{path}, 0);
     var sound_buf: [80]u8 = undefined;
     const sound = try std.mem.printSentinel(&sound_buf, "{s}/.sound", .{path}, 0);
+    var look_buf: [80]u8 = undefined;
+    const look = try std.mem.printSentinel(&look_buf, "{s}/{s}", .{ path, AppsWatch.appearance_name }, 0);
 
     // Not there yet: watched once it is.
     var w: AppsWatch = .init(path);
@@ -1489,14 +1482,17 @@ test "the apps and the settings in the apps directory are noticed changing" {
 
     _ = linux.mkdir(sub, 0o755);
     // Everything that changes is kept when changes are put together.
-    try testing.expectEqual(AppsWatch.Changes.all, (AppsWatch.Changes{ .apps = true, .sound = true }).with(.{ .appearance = true, .catalogue = true, .remote = true }));
+    try testing.expectEqual(AppsWatch.Changes.all, (AppsWatch.Changes{ .apps = true }).with(.{ .appearance = true, .catalogue = true, .remote = true }));
     try testing.expectEqual(AppsWatch.Changes{ .apps = true }, w.take());
     _ = linux.rmdir(sub);
     try testing.expectEqual(AppsWatch.Changes{ .apps = true }, w.take());
 
+    try sys.files.writeNew(look, "theme dark\n");
+    defer _ = linux.unlink(look);
+    try testing.expectEqual(AppsWatch.Changes{ .appearance = true }, w.take());
+    // The sound settings are the sound manager's to tell of, not watched.
     try sys.files.writeNew(sound, "volume 50\n");
     defer _ = linux.unlink(sound);
-    try testing.expectEqual(AppsWatch.Changes{ .sound = true }, w.take());
     try testing.expect(!w.take().any());
 }
 

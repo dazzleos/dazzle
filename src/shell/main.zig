@@ -214,7 +214,10 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
     var quick_dirty = false;
     // The touch dragging its slider.
     var quick_touch: ?i32 = null;
-    var audio_devices = audio.listDevices();
+    // The sound settings, as the sound manager has them.
+    var sound: Sound = .{};
+    defer sound.link.deinit();
+    sound.link.connect();
     // Notifications, at the top of the screen (a screenshot was saved).
     var notice = try notice_mod.Notice.init(gpa, try kit.panel(), renderer.width, dock.scale);
     // Parental controls (the system manager keeps them): while it says the
@@ -301,9 +304,6 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
     } else dock.network = dock_mod.readNetworkStatus();
     // The bytes moved so far, to see each second whether data is moving.
     var traffic = dock_mod.readTraffic();
-    const initial_sound = audio.loadSettings();
-    audio.applySettings(initial_sound, &audio_devices);
-    dock.volume = .{ .volume = initial_sound.volume, .muted = initial_sound.muted };
     // Updates of the system and the apps: checked for a minute from now,
     // then daily.
     var updates: updates_mod.Updates = undefined;
@@ -467,7 +467,6 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
             // Setup made /data/apps, and may have installed apps there.
             if (apps_watch.retry()) apps_pending.apps = true;
             if (net_sub.fd == null) dock.network = dock_mod.readNetworkStatus();
-            dock.volume = dock_mod.readVolumeStatus();
             const chosen = dock_mod.readAppearance();
             dock.theme = chosen.theme;
             dock.show_clock = chosen.clock;
@@ -482,7 +481,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
         // Wait for clients, input, the display (a page flip completing), or
         // the next clock tick; or not at all if a frame is due and can be
         // drawn.
-        var fds: [10 + 2 * max_clients + input.max_devices + reader_mod.max_fds + 1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
+        var fds: [11 + 2 * max_clients + input.max_devices + reader_mod.max_fds + 1 + sys.ipc.Server.max_clients]linux.pollfd = undefined;
         fds[0] = .{ .fd = listener, .events = linux.POLL.IN, .revents = 0 };
         fds[1] = .{ .fd = renderer.dev.fd, .events = linux.POLL.IN, .revents = 0 };
         const n_clients = @min(server.clients.items.len, max_clients);
@@ -505,7 +504,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
             // reached, the performance overlay, and the input devices if
             // they cannot be watched.
             const polled = (dock_shown and dock.slide < 1 and dock.show_network and dock.network.connected()) or
-                net_sub.fd == null or sys_sub.fd == null or !apps_watch.watching or
+                net_sub.fd == null or sys_sub.fd == null or sound.link.fd() == null or !apps_watch.watching or
                 perf_shown or devices.watch == null;
             if (polled) due = @min(due, last_tick + std.time.ns_per_s);
             // The clock, when the minute changes (and a little after).
@@ -570,6 +569,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
         const remote_index = opener_index + 5;
         const input_watch_index = opener_index + 6;
         const hotplug_index = opener_index + 7;
+        const sound_index = opener_index + 8;
         // (The shell's service's are last: see `opener_at`.)
         fds[opener_index] = .{ .fd = -1, .events = linux.POLL.IN, .revents = 0 };
         fds[net_index] = .{ .fd = net_sub.fd orelse -1, .events = linux.POLL.IN, .revents = 0 };
@@ -579,11 +579,12 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
         fds[remote_index] = .{ .fd = remote.listener orelse -1, .events = linux.POLL.IN, .revents = 0 };
         fds[input_watch_index] = .{ .fd = devices.watch orelse -1, .events = linux.POLL.IN, .revents = 0 };
         fds[hotplug_index] = .{ .fd = hotplug orelse -1, .events = linux.POLL.IN, .revents = 0 };
+        fds[sound_index] = .{ .fd = sound.link.fd() orelse -1, .events = linux.POLL.IN, .revents = 0 };
         // The clients' processes, to notice one ending (crashing) while its
         // socket is still open elsewhere.
-        const exits = fds[hotplug_index + 1 ..][0..n_clients];
+        const exits = fds[sound_index + 1 ..][0..n_clients];
         for (server.clients.items[0..n_clients], exits) |c, *f| f.* = .{ .fd = c.pidfd orelse -1, .events = linux.POLL.IN, .revents = 0 };
-        const reader_index = hotplug_index + 1 + n_clients;
+        const reader_index = sound_index + 1 + n_clients;
         const n_reader = reader.pollFds(fds[reader_index..]);
         const opener_at = reader_index + n_reader;
         const n_opener = if (opener) |*o| o.pollFds(fds[opener_at..]) else 0;
@@ -662,6 +663,9 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
             };
             if (apps_watch.retry()) apps_changes = .all;
         }
+        // The sound settings changed (here, or in Settings): the dock and
+        // quick settings show them (not while the slider is dragged).
+        if (fds[sound_index].revents != 0) followSound(&sound, &quick, &dock, &renderer, dock_shown, &quick_dirty, &panels_damaged);
         if (fds[watch_index].revents != 0) {
             const c = apps_watch.take();
             apps_changes = apps_changes.with(c);
@@ -1105,7 +1109,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                 // The volume keys are the shell's, whatever shows (even
                 // locked): the volume up, down, or muted, and kept.
                 if (e == .key) if (dock.volume.afterKey(e.key.code)) |v| {
-                    if (e.key.pressed) setVolume(v, true, &quick, &dock, &renderer, &audio_devices, &quick_dirty);
+                    if (e.key.pressed) setVolume(v, &quick, &dock, &renderer, &sound, &quick_dirty);
                     continue;
                 };
                 // The media keys go to the app that last started playing,
@@ -1332,7 +1336,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                             dock_touches.set(t.id);
                             const action = quick.press(at[0], at[1]);
                             if (quick.dragging) quick_touch = t.id;
-                            quickAction(action, &quick, &dock, &renderer, apps, &server, runtime_dir, &audio_devices, &quick_dirty, &power);
+                            quickAction(action, &quick, &dock, &renderer, apps, &server, runtime_dir, &sound, &quick_dirty, &power);
                         } else if (quick.shown and !(on_dock and dock.hitStatus((dock.local(x, y) orelse continue)[0], dock.local(x, y).?[1]))) {
                             // Elsewhere, it closes (the status box toggles
                             // it, below), and that is all the touch does.
@@ -1354,7 +1358,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                             overview_tap = .{ .id = t.id, .x = x, .y = y };
                         } else server.touchDown(time_ms, t.id, x, y),
                         .motion => if (quick_touch == t.id) {
-                            if (quick.drag(x - @as(f64, @floatFromInt(quick.x)))) |v| setVolume(v, false, &quick, &dock, &renderer, &audio_devices, &quick_dirty);
+                            if (quick.drag(x - @as(f64, @floatFromInt(quick.x)))) |v| setVolume(v, &quick, &dock, &renderer, &sound, &quick_dirty);
                         } else if (dock_slide != null and dock_slide.?.id == t.id) {
                             const sl = &dock_slide.?;
                             if (!sl.moved and @abs(x - sl.from[0]) > 10 * dock.scale) sl.moved = true;
@@ -1370,7 +1374,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                         .up => {
                             if (quick_touch == t.id) {
                                 quick_touch = null;
-                                if (quick.release()) setVolume(quick.volume, true, &quick, &dock, &renderer, &audio_devices, &quick_dirty);
+                                if (quick.release()) setVolume(quick.volume, &quick, &dock, &renderer, &sound, &quick_dirty);
                             }
                             if (dock_slide) |sl| if (sl.id == t.id) {
                                 dock_slide = null;
@@ -1401,11 +1405,11 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                 if (dock_tap == null and quick.shown and e == .button and e.button.code == evdev.btn_left) {
                     if (!e.button.pressed) {
                         if (quick.release()) {
-                            setVolume(quick.volume, true, &quick, &dock, &renderer, &audio_devices, &quick_dirty);
+                            setVolume(quick.volume, &quick, &dock, &renderer, &sound, &quick_dirty);
                             continue;
                         }
                     } else if (quick.local(pointer.x, pointer.y)) |at| {
-                        quickAction(quick.press(at[0], at[1]), &quick, &dock, &renderer, apps, &server, runtime_dir, &audio_devices, &quick_dirty, &power);
+                        quickAction(quick.press(at[0], at[1]), &quick, &dock, &renderer, apps, &server, runtime_dir, &sound, &quick_dirty, &power);
                         continue;
                     } else {
                         const on_status = if (dock_visible) if (dock.local(pointer.x, pointer.y)) |at| dock.hitStatus(at[0], at[1]) else false else false;
@@ -1430,8 +1434,6 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                         if (quick.shown) {
                             quick.close();
                         } else {
-                            // Sound cards plugged in since are set too.
-                            audio_devices = audio.listDevices();
                             quick.shown = true;
                             quick_dirty = true;
                         }
@@ -1466,7 +1468,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
             }
             // The slider follows the pointer while it is dragged; the
             // quick settings highlight what is under it.
-            if (quick.drag(pointer.x - @as(f64, @floatFromInt(quick.x)))) |v| setVolume(v, false, &quick, &dock, &renderer, &audio_devices, &quick_dirty);
+            if (quick.drag(pointer.x - @as(f64, @floatFromInt(quick.x)))) |v| setVolume(v, &quick, &dock, &renderer, &sound, &quick_dirty);
             if (quick.pointerAt(if (server.grab == null and server.drag == null) quick.local(pointer.x, pointer.y) else null)) quick_dirty = true;
             const in_dock = dock_visible and server.grab == null and server.drag == null and server.buttons_down == 0;
             const on = if (in_dock) dock.local(pointer.x, pointer.y) else null;
@@ -1558,18 +1560,6 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
 
         const top = server.topWindow();
         const t_now = sys.nowNs();
-        if (apps_changes.sound) {
-            const vol = dock_mod.readVolumeStatus();
-            if (!std.meta.eql(vol, dock.volume) and !quick.dragging) {
-                dock.volume = vol;
-                quick_dirty = true;
-                if (dock_shown) {
-                    dock.draw();
-                    showDock(&renderer, &dock);
-                    panels_damaged = true;
-                }
-            }
-        }
         if (apps_changes.remote) if (remote.configure(sys.remote.load())) {
             // The person at the screen is told, and how to reach it.
             notice.theme = dock.theme;
@@ -1612,6 +1602,10 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                     showDock(&renderer, &dock);
                     panels_damaged = true;
                 }
+            }
+            if (sound.link.fd() == null) {
+                sound.link.connect();
+                followSound(&sound, &quick, &dock, &renderer, dock_shown, &quick_dirty, &panels_damaged);
             }
             if (net_sub.fd == null) {
                 net_sub.connect();
@@ -2250,20 +2244,40 @@ fn wantBackground(loader: *background_mod.Loader, renderer: *render.Renderer, a:
     loader.want(path, if (path != null) renderer.backgroundKind() else renderer.background16());
 }
 
-/// Sets the volume (as the quick settings' slider or mute say): on the
-/// sound cards at once, and kept (`save`) once it is chosen (not while the
-/// slider is still dragged).
-fn setVolume(v: dock_mod.VolumeStatus, save: bool, quick: *quick_mod.Quick, dock: *dock_mod.Dock, renderer: *render.Renderer, devices: *const audio.Devices, quick_dirty: *bool) void {
-    var s = audio.loadSettings();
-    s.volume = v.volume;
-    s.muted = v.muted;
-    audio.applySettings(s, devices);
-    if (save) audio.saveSettings(s);
+/// The sound settings, as the sound manager says they are (it keeps them,
+/// and tells of changes, Settings' too).
+const Sound = struct {
+    link: audio.SettingsLink = .{},
+    settings: audio.Settings = .{},
+};
+
+/// Sets the volume (as the volume keys, or the quick settings' slider or
+/// mute, say): the sound manager is asked, and it is shown at once.
+fn setVolume(v: dock_mod.VolumeStatus, quick: *quick_mod.Quick, dock: *dock_mod.Dock, renderer: *render.Renderer, sound: *Sound, quick_dirty: *bool) void {
+    sound.settings.volume = v.volume;
+    sound.settings.muted = v.muted;
+    _ = sound.link.set(sound.settings);
     dock.volume = v;
     quick.volume = v;
     quick_dirty.* = true;
     dock.draw();
     showDock(renderer, dock);
+}
+
+/// The sound settings as the sound manager last said, if it did: shown.
+fn followSound(sound: *Sound, quick: *quick_mod.Quick, dock: *dock_mod.Dock, renderer: *render.Renderer, dock_shown: bool, quick_dirty: *bool, panels_damaged: *bool) void {
+    const s = sound.link.poll() orelse return;
+    sound.settings = s;
+    const vol: dock_mod.VolumeStatus = .{ .volume = s.volume, .muted = s.muted };
+    if (quick.dragging or std.meta.eql(vol, dock.volume)) return;
+    dock.volume = vol;
+    quick.volume = vol;
+    quick_dirty.* = true;
+    if (dock_shown) {
+        dock.draw();
+        showDock(renderer, dock);
+        panels_damaged.* = true;
+    }
 }
 
 /// Does what pressing the quick settings asked.
@@ -2275,14 +2289,14 @@ fn quickAction(
     apps: []dock_mod.App,
     server: *server_mod.Server,
     runtime_dir: ?[:0]const u8,
-    devices: *const audio.Devices,
+    sound: *Sound,
     quick_dirty: *bool,
     power: *power_mod.Menu,
 ) void {
     switch (action) {
         .none => {},
         .redraw => quick_dirty.* = true,
-        .volume => |v| setVolume(v, !quick.dragging, quick, dock, renderer, devices, quick_dirty),
+        .volume => |v| setVolume(v, quick, dock, renderer, sound, quick_dirty),
         // Settings' Software page, to update.
         .updates => {
             quick.close();
