@@ -33,10 +33,14 @@ pub const Play = struct {
 /// "play"'s answer: the stream's socket.
 pub const Playing = struct { socket: sys.ipc.Fd };
 
-/// What a stream's socket holds, at most, waiting for the manager (with
-/// its own buffer, how far ahead of what is heard an app can be): the
-/// manager sets it.
-pub const send_buffer = 4096;
+/// What a stream's socket holds, at most, waiting for the manager: the
+/// manager sets it. Room for a fifth of a second or more (the kernel
+/// doubles it, and counts a little more than the bytes themselves), so
+/// that an app held up for a while (drawing, say) does not leave the
+/// manager without, and its sound is not choppy. An app whose sound must
+/// be heard at once sends only as far ahead as it needs to (as `Player`
+/// does), not as much as the socket takes.
+pub const send_buffer = 32 * 1024;
 
 /// How long an app waits for "play" to be answered.
 const timeout_ms = 2000;
@@ -184,6 +188,25 @@ test "frames reach the other end, little endian" {
     var buf: [8]u8 = undefined;
     const n = linux.read(fds[1], &buf, buf.len);
     try std.testing.expectEqualSlices(u8, &.{ 1, 0, 0xff, 0xff, 0, 1, 0, 0 }, buf[0..n]);
+}
+
+test "a stream's socket holds a fifth of a second at 48 kHz, sent as an app sends" {
+    var fds: [2]i32 = undefined;
+    _ = try sys.check(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0, &fds));
+    defer sys.close(fds[0]);
+    defer sys.close(fds[1]);
+    const size: i32 = send_buffer;
+    _ = linux.setsockopt(fds[0], linux.SOL.SOCKET, linux.SO.SNDBUF, std.mem.asBytes(&size), @sizeOf(i32));
+    var s: Stream = .{ .fd = fds[0], .rate = 48000 };
+    // A decoded frame at a time (as a radio, say, sends).
+    const frames: [1152][2]i16 = @splat(.{ 0, 0 });
+    var held: usize = 0;
+    while (true) {
+        const n = s.write(&frames);
+        if (n == 0) break;
+        held += n;
+    }
+    try std.testing.expect(held >= 48000 / 5);
 }
 
 test "a full socket takes nothing more, and frames sent in part are finished first" {

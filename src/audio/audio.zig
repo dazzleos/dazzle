@@ -398,13 +398,6 @@ pub const Player = struct {
 
     fn openHardware(p: *Player) void {
         p.out = Stream.open(p.header.sample_rate);
-        // Room for as far ahead as it sends (a stream's own buffer is
-        // small, for sound that must be heard at once): an app busy
-        // drawing for a while does not leave the manager without.
-        if (p.out) |o| {
-            const size: i32 = player_send_buffer;
-            _ = linux.setsockopt(o.fd, linux.SOL.SOCKET, linux.SO.SNDBUF, std.mem.asBytes(&size), @sizeOf(i32));
-        }
     }
 
     pub fn close(p: *Player) void {
@@ -570,11 +563,9 @@ pub const Player = struct {
 
 /// Generates a two-note chime (C5 523.25 Hz for the first half, G5 783.99 Hz
 /// for the second half) with a soft envelope.
-/// How far ahead of what is heard a player sends.
+/// How far ahead of what is heard a player sends (a stream's socket holds
+/// that, and more: see `stream.send_buffer`).
 const lookahead_ms = 120;
-/// The send buffer that holds that: the kernel doubles it, and counts
-/// about 4 KB for each 2 KB sent.
-const player_send_buffer = 24 * 1024;
 
 pub fn synthesizeTestTone(start_frame: u64, total_frames: u64, sample_rate: u32, out: [][2]i16) usize {
     if (start_frame >= total_frames or sample_rate == 0) return 0;
