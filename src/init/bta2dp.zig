@@ -277,7 +277,8 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
     var unsent: u64 = 0;
     var late: u64 = 0;
     var short: u64 = 0;
-    var queued_max: i32 = 0;
+    var room_min: i32 = std.math.maxInt(i32);
+    var behind_max: u64 = 0;
     var timestamp: u32 = 0;
     var buf: [1024]u8 = undefined;
     while (!s.closed) {
@@ -330,9 +331,10 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
             if (started) {
                 _ = s.command(.suspend_, &.{@as(u8, st.remote_seid) << 2}, &buf) catch {};
                 started = false;
-                print("dazzle: bluetooth: {f}: suspended, after {d} packets ({d} not sent, {d} late, {d} frames short of sound, at most {d} bytes queued)\n", .{ a, packets, unsent, late, short, queued_max });
+                print("dazzle: bluetooth: {f}: suspended, after {d} packets ({d} not sent, {d} late, {d} frames short of sound, room down to {d} bytes, up to {d} ms behind)\n", .{ a, packets, unsent, late, short, room_min, behind_max / std.time.ns_per_ms });
                 short = 0;
-                queued_max = 0;
+                room_min = std.math.maxInt(i32);
+                behind_max = 0;
                 packets = 0;
                 unsent = 0;
                 late = 0;
@@ -348,6 +350,7 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
             sent = 0;
             late += 1;
         }
+        behind_max = @max(behind_max, t - (start_ns + sent * std.time.ns_per_s / rate));
         var packet: [4096]u8 = undefined;
         var len: usize = header_len;
         for (0..per_packet) |_| {
@@ -364,9 +367,10 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
         // A packet the channel has no room for is dropped (it is late).
         const rc = linux.sendto(st.transport, &packet, len, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
         packets += 1;
-        var queued: i32 = 0;
-        _ = linux.ioctl(st.transport, linux.T.IOCOUTQ, @intFromPtr(&queued));
-        queued_max = @max(queued_max, queued);
+        // (For Bluetooth sockets, the room left in the send buffer.)
+        var room: i32 = 0;
+        _ = linux.ioctl(st.transport, linux.T.IOCOUTQ, @intFromPtr(&room));
+        room_min = @min(room_min, room);
         switch (linux.errno(rc)) {
             .SUCCESS => {},
             .AGAIN => unsent += 1,
