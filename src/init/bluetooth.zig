@@ -374,8 +374,10 @@ const Manager = struct {
             .device_connected => if (mgmt.addressOf(p)) |a| m.connected(a, true),
             .device_disconnected => if (mgmt.addressOf(p)) |a| m.connected(a, false),
             .user_confirm_request => if (mgmt.addressOf(p)) |a| {
-                // A keyboard or mouse has nothing to show: just pair.
-                m.send(.user_confirm_reply, &mgmt.addressParams(a));
+                // A keyboard or mouse has nothing to show: just pair (the
+                // one being paired, and no other: nothing nearby pairs
+                // with Dazzle by itself).
+                m.send(if (m.pairingWith(a)) .user_confirm_reply else .user_confirm_negative_reply, &mgmt.addressParams(a));
             },
             .user_passkey_request => if (mgmt.addressOf(p)) |a| m.send(.user_passkey_negative_reply, &mgmt.addressParams(a)),
             .passkey_notify => if (mgmt.addressOf(p)) |a| if (p.len >= 12 and a.eql(m.pairing.address)) {
@@ -515,8 +517,14 @@ const Manager = struct {
         if (on and k.device.kind == .audio and m.childOf(a) == null and !(a.eql(m.pairing.address) and m.pairing.state == .pairing)) m.spawn(k);
     }
 
+    /// Whether `a` is being paired (as Settings asked): only then is
+    /// pairing with it agreed to.
+    fn pairingWith(m: *const Manager, a: Address) bool {
+        return a.eql(m.pairing.address) and (m.pairing.state == .pairing or m.pairing.state == .typing);
+    }
+
     fn pinCode(m: *Manager, a: Address, secure: bool) void {
-        if (!a.eql(m.pairing.address)) {
+        if (!m.pairingWith(a)) {
             m.send(.pin_code_negative_reply, &mgmt.addressParams(a));
             return;
         }
@@ -931,6 +939,24 @@ test "no more devices are kept than there is room for: the oldest goes" {
     try testing.expectEqual(@as(usize, max_known), s.len);
     try testing.expect(s.find(.{ .bytes = .{ 0, 0, 0, 0, 0, 0 } }) == null);
     try testing.expect(s.find(.{ .bytes = .{ 0, 0, 0, 0, 0, max_known } }) != null);
+}
+
+test "pairing is agreed to only with the device being paired, while it is" {
+    var m: Manager = .{ .sock = undefined, .store = .{} };
+    const a = Address.parse("00:00:00:00:00:01", .bredr).?;
+    const other = Address.parse("00:00:00:00:00:02", .bredr).?;
+    try testing.expect(!m.pairingWith(a));
+    m.pairing = .{ .address = a, .state = .pairing };
+    try testing.expect(m.pairingWith(a));
+    try testing.expect(!m.pairingWith(other));
+    try testing.expect(!m.pairingWith(Address.parse("00:00:00:00:00:01", .le_public).?));
+    m.pairing.state = .typing;
+    try testing.expect(m.pairingWith(a));
+    // Done, or failed: no more.
+    for ([_]@TypeOf(m.pairing.state){ .connecting, .done, .failed }) |state| {
+        m.pairing.state = state;
+        try testing.expect(!m.pairingWith(a));
+    }
 }
 
 test "a connected device's battery, as its process says, is reported" {

@@ -43,6 +43,7 @@ pub const Op = enum(u16) {
     cancel_pair_device = 0x001a,
     unpair_device = 0x001b,
     user_confirm_reply = 0x001c,
+    user_confirm_negative_reply = 0x001d,
     user_passkey_negative_reply = 0x001f,
     start_discovery = 0x0023,
     stop_discovery = 0x0024,
