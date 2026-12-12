@@ -263,7 +263,10 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
     _ = linux.write(out, "ready\n", 6);
 
     var enc: sbc.Encoder = .{ .rate = st.config.rate, .mode = st.config.mode, .bitpool = st.config.bitpool };
-    const per_packet: usize = std.math.clamp((st.mtu - header_len) / enc.frameLen(), 1, 15);
+    var link: Link = .{ .top = st.config.bitpool, .bottom = @max(st.config.bitpool_min, lowest_bitpool) };
+    var sndbuf: i32 = 0;
+    var sndbuf_len: linux.socklen_t = @sizeOf(i32);
+    _ = linux.getsockopt(st.transport, linux.SOL.SOCKET, linux.SO.SNDBUF, std.mem.asBytes(&sndbuf), &sndbuf_len);
     const rate = st.config.rate.hz();
     var client: ?linux.fd_t = null;
     defer if (client) |c| sys.close(c);
@@ -277,7 +280,6 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
     var unsent: u64 = 0;
     var late: u64 = 0;
     var short: u64 = 0;
-    var room_min: i32 = std.math.maxInt(i32);
     var behind_max: u64 = 0;
     var timestamp: u32 = 0;
     var buf: [1024]u8 = undefined;
@@ -317,7 +319,7 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
                         return err;
                     };
                     started = true;
-                    print("dazzle: bluetooth: {f}: started, {d} frames a packet\n", .{ a, per_packet });
+                    print("dazzle: bluetooth: {f}: started\n", .{a});
                 }
                 s.paused = false;
                 start_ns = sys.nowNs();
@@ -331,10 +333,11 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
             if (started) {
                 _ = s.command(.suspend_, &.{@as(u8, st.remote_seid) << 2}, &buf) catch {};
                 started = false;
-                print("dazzle: bluetooth: {f}: suspended, after {d} packets ({d} not sent, {d} late, {d} frames short of sound, room down to {d} bytes, up to {d} ms behind)\n", .{ a, packets, unsent, late, short, room_min, behind_max / std.time.ns_per_ms });
+                print("dazzle: bluetooth: {f}: suspended, after {d} packets ({d} not sent, {d} late, {d} frames short of sound, up to {d} ms behind, bitpool down to {d}, up to {d} packets waiting)\n", .{ a, packets, unsent, late, short, behind_max / std.time.ns_per_ms, link.lowest, link.most_waiting });
                 short = 0;
-                room_min = std.math.maxInt(i32);
                 behind_max = 0;
+                link.lowest = enc.bitpool;
+                link.most_waiting = 0;
                 packets = 0;
                 unsent = 0;
                 late = 0;
@@ -351,6 +354,12 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
             late += 1;
         }
         behind_max = @max(behind_max, t - (start_ns + sent * std.time.ns_per_s / rate));
+        // What waits to go over the air: the bitrate follows it.
+        var room: i32 = 0;
+        _ = linux.ioctl(st.transport, linux.T.IOCOUTQ, @intFromPtr(&room));
+        const waiting = link.waiting(sndbuf - room);
+        enc.bitpool = link.bitpool(enc.bitpool, waiting, t);
+        const per_packet: usize = std.math.clamp((st.mtu - header_len) / enc.frameLen(), 1, 15);
         var packet: [4096]u8 = undefined;
         var len: usize = header_len;
         for (0..per_packet) |_| {
@@ -364,13 +373,16 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
         std.mem.writeInt(u32, packet[4..8], timestamp, .big);
         std.mem.writeInt(u32, packet[8..12], 1, .big);
         packet[12] = @intCast(per_packet);
-        // A packet the channel has no room for is dropped (it is late).
-        const rc = linux.sendto(st.transport, &packet, len, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
+        // Far behind over the air: dropped, so the device catches up
+        // rather than falling further behind (as is one the channel has
+        // no room for).
+        const rc = if (waiting > Link.drop_at) @as(usize, @bitCast(@as(isize, -@as(isize, @intFromEnum(linux.E.AGAIN))))) else linux.sendto(st.transport, &packet, len, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
         packets += 1;
-        // (For Bluetooth sockets, the room left in the send buffer.)
-        var room: i32 = 0;
-        _ = linux.ioctl(st.transport, linux.T.IOCOUTQ, @intFromPtr(&room));
-        room_min = @min(room_min, room);
+        if (waiting == 0 and linux.errno(rc) == .SUCCESS) {
+            var after: i32 = 0;
+            _ = linux.ioctl(st.transport, linux.T.IOCOUTQ, @intFromPtr(&after));
+            link.measured(room - after);
+        }
         switch (linux.errno(rc)) {
             .SUCCESS => {},
             .AGAIN => unsent += 1,
@@ -384,6 +396,62 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
         sent += per_packet * sbc.frame_samples;
     }
 }
+
+/// The least bitpool the bitrate is lowered to (about 170 kbit/s at
+/// 48 kHz stereo).
+const lowest_bitpool = 24;
+
+/// How the link to the device keeps up: the bitpool lowered while packets
+/// wait to go over the air (the radio is busy, or the device far), and
+/// raised again while none do.
+const Link = struct {
+    top: u8,
+    bottom: u8,
+    /// A packet's size in the send buffer (the kernel counts more than
+    /// its bytes), as last measured.
+    packet_size: i32 = 1500,
+    last_change: u64 = 0,
+    clear_since: ?u64 = null,
+    /// Since started.
+    lowest: u8 = 255,
+    most_waiting: usize = 0,
+
+    /// Waiting packets past which it is lowered (about 40 ms), and one is
+    /// dropped (about 200 ms).
+    const lower_at = 3;
+    const drop_at = 15;
+
+    fn measured(l: *Link, size: i32) void {
+        if (size > 0) l.packet_size = size;
+    }
+
+    fn waiting(l: *Link, bytes: i32) usize {
+        const n: usize = if (bytes <= 0) 0 else @intCast(@divTrunc(bytes, l.packet_size));
+        l.most_waiting = @max(l.most_waiting, n);
+        return n;
+    }
+
+    /// The bitpool for the next packet, from the one before and the packets waiting.
+    fn bitpool(l: *Link, current: u8, n_waiting: usize, now: u64) u8 {
+        var b = current;
+        if (n_waiting > lower_at) {
+            l.clear_since = null;
+            if (now -| l.last_change >= 200 * std.time.ns_per_ms) {
+                b = @max(l.bottom, current -| 4);
+                l.last_change = now;
+            }
+        } else if (n_waiting == 0) {
+            const since = l.clear_since orelse now;
+            l.clear_since = since;
+            if (now - since >= 3 * std.time.ns_per_s and now -| l.last_change >= std.time.ns_per_s) {
+                b = @min(l.top, current + 2);
+                l.last_change = now;
+            }
+        }
+        l.lowest = @min(l.lowest, b);
+        return b;
+    }
+};
 
 /// What the sound manager has sent, a frame's samples at a time.
 const Pcm = struct {
@@ -452,4 +520,30 @@ test "a device's end points, and the SBC it takes" {
     try testing.expectEqual(@as(u8, 35), d.bitpool);
     // Not 16 blocks: not taken.
     try testing.expect(SbcConfig.choose(.{ 0xff, 0xef, 2, 53 }) == null);
+}
+
+test "the bitpool follows the link: down while packets wait, up again while none do" {
+    const ms = std.time.ns_per_ms;
+    var l: Link = .{ .top = 53, .bottom = 24 };
+    try testing.expectEqual(@as(u8, 53), l.bitpool(53, 0, 1000 * ms));
+    // Backed up: lowered, but not again within 200 ms.
+    try testing.expectEqual(@as(u8, 49), l.bitpool(53, 5, 2000 * ms));
+    try testing.expectEqual(@as(u8, 49), l.bitpool(49, 5, 2100 * ms));
+    try testing.expectEqual(@as(u8, 45), l.bitpool(49, 5, 2200 * ms));
+    // Never below the bottom.
+    var b: u8 = 45;
+    var t: u64 = 2400 * ms;
+    while (t < 10_000 * ms) : (t += 200 * ms) b = l.bitpool(b, 20, t);
+    try testing.expectEqual(@as(u8, 24), b);
+    // Clear: raised after 3 seconds, then a step a second, up to the top.
+    try testing.expectEqual(@as(u8, 24), l.bitpool(24, 0, 11_000 * ms));
+    try testing.expectEqual(@as(u8, 24), l.bitpool(24, 0, 13_000 * ms));
+    try testing.expectEqual(@as(u8, 26), l.bitpool(24, 0, 14_000 * ms));
+    try testing.expectEqual(@as(u8, 26), l.bitpool(26, 0, 14_500 * ms));
+    try testing.expectEqual(@as(u8, 28), l.bitpool(26, 0, 15_000 * ms));
+    try testing.expectEqual(@as(u8, 24), l.lowest);
+    // Measured in packets of the size last seen.
+    l.measured(2000);
+    try testing.expectEqual(@as(usize, 3), l.waiting(7000));
+    try testing.expectEqual(@as(usize, 0), l.waiting(-5));
 }
