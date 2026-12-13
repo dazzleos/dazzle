@@ -300,7 +300,7 @@ const Buffer = struct {
 };
 
 /// How many extra files a window's `wait` can wake for (`Window.wake_fds`).
-pub const max_wake_fds = 8;
+pub const max_wake_fds = 16;
 
 pub const Window = struct {
     gpa: std.mem.Allocator,

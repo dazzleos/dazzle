@@ -11,7 +11,8 @@
 //! popups (menus are drawn in the window).
 
 const std = @import("std");
-const evdev = @import("sys").evdev;
+const sys = @import("sys");
+const evdev = sys.evdev;
 const linux = std.os.linux;
 const kete = @import("kete");
 const vc4 = @import("vc4");
@@ -412,7 +413,9 @@ pub const Display = struct {
     renderer: ?*renderer_mod.Renderer = null,
 
     const max_app_fds = app.window.max_wake_fds - max_sources;
-    const max_sources = 3;
+    /// kete's: the image loader, its `Waker`s, the accessibility bus, and
+    /// games controllers (/dev/input watched, and four controllers).
+    const max_sources = 8;
 
     /// Wakes the app's loop (`kete.App.step` returns) when `fd` can be
     /// read, or no longer (`on` false). False if there is no room for it.
@@ -448,6 +451,7 @@ pub const Display = struct {
             slot.* = source;
             return;
         };
+        sys.print(sys.log_warning ++ "kete_vc4: too many of kete's sources to wait on\n", .{});
     }
 
     /// Gives the window the files to wake for.
