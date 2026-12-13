@@ -22,8 +22,10 @@
 //! A classic device's battery is its own process's to say if it is an
 //! LE one's; a games controller's is its kernel driver's (hid-nintendo,
 //! hid-playstation, hid-sony): a power supply under its HID device, under
-//! its connection, whose level and state the kernel's uevents give
-//! (`KernelBattery`).
+//! its connection, which the kernel's uevents say come and go. Its level
+//! and state are read from it as they come, and again every so often
+//! while a program is following the report (Settings, open): these
+//! drivers say nothing when they change (`KernelBattery`).
 //!
 //! It listens on /os/sockets/bluetooth (see `sys.bluetooth` for the
 //! protocol) and answers only the settings app, the setup app and the
@@ -246,32 +248,43 @@ const KernelBattery = struct {
     conn: Connection = .{},
     battery: ?u8 = null,
     power: proto.Power = .unknown,
+    /// Where it is under /sys (its DEVPATH), to read it again.
+    path_buf: [256]u8 = undefined,
+    path_len: usize = 0,
 
-    /// A power supply's uevent ("change@/devices/...\x00ACTION=change\x00
-    /// SUBSYSTEM=power_supply\x00POWER_SUPPLY_NAME=..."): the battery it
-    /// says, and whether it went (removed); null if it is not one of a
-    /// device's.
-    fn parse(msg: []const u8) ?struct { battery: KernelBattery, removed: bool, devpath: []const u8 } {
-        var it = std.mem.splitScalar(u8, msg, 0);
-        _ = it.next();
-        var power_supply = false;
-        var removed = false;
-        var devpath: []const u8 = "";
-        var kb: KernelBattery = .{ .address = .{} };
+    /// How often its level and state are read again, while followed.
+    const read_every_ns = 10 * std.time.ns_per_s;
+
+    fn path(kb: *const KernelBattery) []const u8 {
+        return kb.path_buf[0..kb.path_len];
+    }
+
+    /// Reads its level and state again, from its uevent file under /sys.
+    fn readAgain(kb: *KernelBattery) void {
+        var path_buf: [300]u8 = undefined;
+        const file = std.fmt.bufPrintSentinel(&path_buf, "/sys{s}/uevent", .{kb.path()}, 0) catch return;
+        const fd = sys.open(file, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }) catch return;
+        defer sys.close(fd);
+        var buf: [1024]u8 = undefined;
+        const rc = linux.read(fd, &buf, buf.len);
+        if (linux.errno(rc) != .SUCCESS) return;
+        kb.read(buf[0..rc]);
+    }
+
+    /// Its level and state, as `properties` (its uevent's, or its uevent
+    /// file's: "POWER_SUPPLY_STATUS=Discharging", and so on) say.
+    fn read(kb: *KernelBattery, properties: []const u8) void {
+        var it = std.mem.tokenizeAny(u8, properties, "\x00\n");
+        var percent: ?u8 = null;
         var level: ?u8 = null;
+        kb.power = .unknown;
         while (it.next()) |field| {
             const eq = std.mem.indexOfScalar(u8, field, '=') orelse continue;
             const key = field[0..eq];
             const value = field[eq + 1 ..];
-            if (std.mem.eql(u8, key, "SUBSYSTEM")) {
-                power_supply = std.mem.eql(u8, value, "power_supply");
-            } else if (std.mem.eql(u8, key, "DEVPATH")) {
-                devpath = value;
-            } else if (std.mem.eql(u8, key, "ACTION")) {
-                removed = std.mem.eql(u8, value, "remove");
-            } else if (std.mem.eql(u8, key, "POWER_SUPPLY_CAPACITY")) {
+            if (std.mem.eql(u8, key, "POWER_SUPPLY_CAPACITY")) {
                 if (std.fmt.parseInt(u8, value, 10)) |pct| {
-                    kb.battery = @min(pct, 100);
+                    percent = @min(pct, 100);
                 } else |_| {}
             } else if (std.mem.eql(u8, key, "POWER_SUPPLY_CAPACITY_LEVEL")) {
                 level = capacityLevel(value);
@@ -279,9 +292,35 @@ const KernelBattery = struct {
                 kb.power = if (std.mem.eql(u8, value, "Charging")) .charging else if (std.mem.eql(u8, value, "Discharging") or std.mem.eql(u8, value, "Not charging")) .discharging else if (std.mem.eql(u8, value, "Full")) .full else .unknown;
             }
         }
+        kb.battery = percent orelse level;
+    }
+
+    /// A power supply's uevent ("change@/devices/...\x00ACTION=change\x00
+    /// SUBSYSTEM=power_supply\x00POWER_SUPPLY_NAME=..."): the battery it
+    /// says, and whether it went (removed); null if it is not one of a
+    /// device's.
+    fn parse(msg: []const u8) ?struct { battery: KernelBattery, removed: bool } {
+        var it = std.mem.splitScalar(u8, msg, 0);
+        _ = it.next();
+        var power_supply = false;
+        var removed = false;
+        var kb: KernelBattery = .{ .address = .{} };
+        while (it.next()) |field| {
+            const eq = std.mem.indexOfScalar(u8, field, '=') orelse continue;
+            const key = field[0..eq];
+            const value = field[eq + 1 ..];
+            if (std.mem.eql(u8, key, "SUBSYSTEM")) {
+                power_supply = std.mem.eql(u8, value, "power_supply");
+            } else if (std.mem.eql(u8, key, "DEVPATH")) {
+                kb.path_len = @min(value.len, kb.path_buf.len);
+                @memcpy(kb.path_buf[0..kb.path_len], value[0..kb.path_len]);
+            } else if (std.mem.eql(u8, key, "ACTION")) {
+                removed = std.mem.eql(u8, value, "remove");
+            }
+        }
         if (!power_supply) return null;
-        if (kb.battery == null) kb.battery = level;
-        return .{ .battery = kb, .removed = removed, .devpath = devpath };
+        kb.read(msg);
+        return .{ .battery = kb, .removed = removed };
     }
 
     /// A Bluetooth connection: an adapter's, by its handle.
@@ -332,6 +371,9 @@ const Manager = struct {
     children: [max_known]?Child = @splat(null),
     /// Devices' batteries as their kernel drivers have them.
     kernel_batteries: [max_known]?KernelBattery = @splat(null),
+    /// When they are next read again, while a program follows the report.
+    batteries_read_at: u64 = 0,
+    followed: bool = false,
     listeners: [2]?linux.fd_t = .{ null, null },
     waiting: [4]?Waiting = @splat(null),
 
@@ -791,23 +833,26 @@ const Manager = struct {
     /// is kept, or dropped as it goes.
     fn uevent(m: *Manager, msg: []const u8, address: *const fn (KernelBattery.Connection) ?Address) void {
         var u = KernelBattery.parse(msg) orelse return;
-        u.battery.conn = KernelBattery.connection(u.devpath) orelse return;
+        u.battery.conn = KernelBattery.connection(u.battery.path()) orelse return;
         for (&m.kernel_batteries) |*slot| if (slot.*) |b| if (std.meta.eql(b.conn, u.battery.conn)) {
             if (u.removed) {
                 slot.* = null;
             } else {
                 u.battery.address = b.address;
                 slot.* = u.battery;
+                // (Not ready as it was added, it may say nothing.)
+                if (!builtin.is_test) slot.*.?.readAgain();
             }
             return;
         };
         if (u.removed) return;
         u.battery.address = address(u.battery.conn) orelse {
-            print(sys.log_warning ++ "dazzle: bluetooth: a battery on no connection there is ({s})\n", .{u.devpath});
+            print(sys.log_warning ++ "dazzle: bluetooth: a battery on no connection there is ({s})\n", .{u.battery.path()});
             return;
         };
         for (&m.kernel_batteries) |*slot| if (slot.* == null) {
             slot.* = u.battery;
+            if (!builtin.is_test) slot.*.?.readAgain();
             if (!builtin.is_test) print("dazzle: bluetooth: {f}: its battery, from its driver\n", .{u.battery.address});
             return;
         };
@@ -865,7 +910,18 @@ const Manager = struct {
         };
     }
 
+    /// Whether a program follows the report: its batteries are read again
+    /// only then (at once, as one starts to).
+    fn follow(m: *Manager, followed: bool) void {
+        if (followed and !m.followed) m.batteries_read_at = 0;
+        m.followed = followed;
+    }
+
     fn tick(m: *Manager, now: u64) void {
+        if (m.followed and now >= m.batteries_read_at) {
+            m.batteries_read_at = now + KernelBattery.read_every_ns;
+            for (&m.kernel_batteries) |*slot| if (slot.*) |*b| b.readAgain();
+        }
         if (m.scan_until) |until| if (now >= until) {
             m.scan_until = null;
             m.stopDiscovering();
@@ -996,6 +1052,7 @@ fn run() !void {
             m.request(req, now);
             server.reply(call, m.report());
         }
+        m.follow(following(&server));
         m.tick(now);
         publish(&server, m.report(), &last, &told);
     }
@@ -1045,6 +1102,16 @@ fn request(frame: sys.ipc.Frame, arena: std.mem.Allocator) ?proto.Request {
 
 /// Sends the programs answered that are subscribed `r` if it changed, and
 /// new ones it as it is.
+/// Whether a program allowed to is subscribed to the report.
+fn following(server: *const sys.ipc.Server) bool {
+    for (0..sys.ipc.Server.max_clients) |i| {
+        if (!server.subscribed(i, "status")) continue;
+        const peer = server.peer(i) orelse continue;
+        if (proto.isAllowedProgram(peer.program())) return true;
+    }
+    return false;
+}
+
 fn publish(server: *sys.ipc.Server, r: proto.Report, last: *std.ArrayList(u8), told: []?u32) void {
     const gpa = std.heap.page_allocator;
     var now: std.ArrayList(u8) = .empty;
