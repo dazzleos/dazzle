@@ -21,8 +21,9 @@
 //!
 //! A classic device's battery is its own process's to say if it is an
 //! LE one's; a games controller's is its kernel driver's (hid-nintendo,
-//! hid-playstation, hid-sony): a power supply named after its address,
-//! whose level and state the kernel's uevents give (`KernelBattery`).
+//! hid-playstation, hid-sony): a power supply under its HID device (whose
+//! HID_UNIQ is its address), whose level and state the kernel's uevents
+//! give (`KernelBattery`).
 //!
 //! It listens on /os/sockets/bluetooth (see `sys.bluetooth` for the
 //! protocol) and answers only the settings app, the setup app and the
@@ -232,9 +233,11 @@ const Child = struct {
     power: proto.Power = .unknown,
 };
 
-/// A device's battery as its kernel driver has it: a power supply whose
-/// name ends in the device's address ("nintendo_switch_controller_battery_
-/// 98:b6:..."), from its uevents.
+/// A device's battery as its kernel driver has it: a power supply under
+/// its HID device, from its uevents. Which device's is the HID device's
+/// HID_UNIQ (HIDP's: its Bluetooth address); its name may end in an
+/// address too ("nintendo_switch_controller_battery_98:b6:..."), but the
+/// one the controller says it has, which may not be its own (8BitDo's).
 const KernelBattery = struct {
     address: Address,
     battery: ?u8 = null,
@@ -244,12 +247,13 @@ const KernelBattery = struct {
     /// SUBSYSTEM=power_supply\x00POWER_SUPPLY_NAME=..."): the battery it
     /// says, and whether it went (removed); null if it is not one of a
     /// device's.
-    fn parse(msg: []const u8) ?struct { battery: KernelBattery, removed: bool } {
+    fn parse(msg: []const u8) ?struct { battery: KernelBattery, removed: bool, devpath: []const u8 } {
         var it = std.mem.splitScalar(u8, msg, 0);
         _ = it.next();
         var power_supply = false;
         var removed = false;
         var address: ?Address = null;
+        var devpath: []const u8 = "";
         var kb: KernelBattery = .{ .address = .{} };
         var level: ?u8 = null;
         while (it.next()) |field| {
@@ -258,6 +262,8 @@ const KernelBattery = struct {
             const value = field[eq + 1 ..];
             if (std.mem.eql(u8, key, "SUBSYSTEM")) {
                 power_supply = std.mem.eql(u8, value, "power_supply");
+            } else if (std.mem.eql(u8, key, "DEVPATH")) {
+                devpath = value;
             } else if (std.mem.eql(u8, key, "ACTION")) {
                 removed = std.mem.eql(u8, value, "remove");
             } else if (std.mem.eql(u8, key, "POWER_SUPPLY_NAME")) {
@@ -273,9 +279,24 @@ const KernelBattery = struct {
             }
         }
         if (!power_supply) return null;
-        kb.address = address orelse return null;
+        kb.address = address orelse .{};
         if (kb.battery == null) kb.battery = level;
-        return .{ .battery = kb, .removed = removed };
+        return .{ .battery = kb, .removed = removed, .devpath = devpath };
+    }
+
+    /// The HID device a power supply is under ("/devices/.../0005:057E:
+    /// 2009.0005/power_supply/x" is under "/devices/.../0005:057E:
+    /// 2009.0005"), if it is.
+    fn hidDevice(devpath: []const u8) ?[]const u8 {
+        const at = std.mem.lastIndexOf(u8, devpath, "/power_supply/") orelse return null;
+        return devpath[0..at];
+    }
+
+    /// A HID device's address, from its uevent file (its HID_UNIQ line).
+    fn hidUniq(uevent: []const u8) ?Address {
+        var lines = std.mem.splitScalar(u8, uevent, '\n');
+        while (lines.next()) |line| if (std.mem.startsWith(u8, line, "HID_UNIQ=")) return Address.parse(line["HID_UNIQ=".len..], .bredr);
+        return null;
     }
 
     /// A level the driver gives in words (hid-nintendo's), as a percent.
@@ -767,7 +788,10 @@ const Manager = struct {
     /// A uevent from the kernel: a device's power supply's (its battery)
     /// is kept, or dropped as it goes.
     fn uevent(m: *Manager, msg: []const u8) void {
-        const u = KernelBattery.parse(msg) orelse return;
+        var u = KernelBattery.parse(msg) orelse return;
+        if (KernelBattery.hidDevice(u.devpath)) |hid| if (hidAddress(hid)) |a| {
+            u.battery.address = a;
+        };
         for (&m.kernel_batteries) |*slot| if (slot.*) |b| if (b.address.eql(u.battery.address)) {
             slot.* = if (u.removed) null else u.battery;
             return;
@@ -967,6 +991,18 @@ fn run() !void {
     }
 }
 
+/// The address of the HID device at `devpath` (under /sys), if it says.
+fn hidAddress(devpath: []const u8) ?Address {
+    var path_buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&path_buf, "/sys{s}/uevent", .{devpath}, 0) catch return null;
+    const fd = sys.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }) catch return null;
+    defer sys.close(fd);
+    var buf: [1024]u8 = undefined;
+    const rc = linux.read(fd, &buf, buf.len);
+    if (linux.errno(rc) != .SUCCESS) return null;
+    return KernelBattery.hidUniq(buf[0..rc]);
+}
+
 /// A socket the kernel's uevents come on; null if it cannot be had.
 fn openUevents() ?linux.fd_t {
     const rc = linux.socket(linux.AF.NETLINK, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, linux.NETLINK.KOBJECT_UEVENT);
@@ -1069,6 +1105,9 @@ test "a controller's battery, as its kernel driver says" {
     // A percent, where the driver gives one.
     m.uevent("change@/x\x00ACTION=change\x00SUBSYSTEM=power_supply\x00POWER_SUPPLY_NAME=ps-controller-battery-98:b6:e9:01:02:03\x00POWER_SUPPLY_CAPACITY=40\x00POWER_SUPPLY_STATUS=Discharging\x00");
     try testing.expectEqual(@as(?u8, 40), m.report().battery[0]);
+    // Under the HID device whose address it is.
+    try testing.expectEqualStrings("/devices/x/0005:057E:2009.0005", KernelBattery.hidDevice("/devices/x/0005:057E:2009.0005/power_supply/nintendo_switch_controller_battery_98:b6:e9:91:00:00").?);
+    try testing.expect(KernelBattery.hidUniq("HID_ID=0005:0000057E:00002009\nHID_NAME=Pro Controller\nHID_UNIQ=98:b6:e9:01:02:03\n").?.eql(a));
     // Others' uevents are not batteries.
     m.uevent("add@/x\x00ACTION=add\x00SUBSYSTEM=input\x00");
     m.uevent("remove@/x\x00ACTION=remove\x00SUBSYSTEM=power_supply\x00POWER_SUPPLY_NAME=nintendo_switch_controller_battery_98:b6:e9:01:02:03\x00");
