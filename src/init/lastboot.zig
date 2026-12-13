@@ -36,9 +36,9 @@ pub fn logIfCrashed() void {
 fn readEnd(path: [*:0]const u8, buf: []u8) ?[]const u8 {
     const fd = sys.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }) catch return null;
     defer sys.close(fd);
-    var st: linux.Stat = undefined;
-    if (linux.errno(linux.fstat(fd, &st)) != .SUCCESS) return null;
-    const size: usize = @intCast(@max(st.size, 0));
+    const end = linux.lseek(fd, 0, linux.SEEK.END);
+    if (linux.errno(end) != .SUCCESS) return null;
+    const size: usize = end;
     const from = size -| buf.len;
     const rc = linux.pread(fd, buf.ptr, buf.len, @intCast(from));
     if (linux.errno(rc) != .SUCCESS or rc == 0) return null;
