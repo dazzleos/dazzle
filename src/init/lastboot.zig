@@ -32,17 +32,23 @@ pub fn logIfCrashed() void {
     }
 }
 
-/// The end of a file (as much as fits in `buf`).
+/// The end of a file (as much as fits in `buf`), read through to it.
 fn readEnd(path: [*:0]const u8, buf: []u8) ?[]const u8 {
     const fd = sys.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }) catch return null;
     defer sys.close(fd);
-    const end = linux.lseek(fd, 0, linux.SEEK.END);
-    if (linux.errno(end) != .SUCCESS) return null;
-    const size: usize = end;
-    const from = size -| buf.len;
-    const rc = linux.pread(fd, buf.ptr, buf.len, @intCast(from));
-    if (linux.errno(rc) != .SUCCESS or rc == 0) return null;
-    return buf[0..rc];
+    const half = buf.len / 2;
+    var len: usize = 0;
+    while (true) {
+        // Full: the older half goes.
+        if (len == buf.len) {
+            @memcpy(buf[0..half], buf[half..]);
+            len = half;
+        }
+        const rc = linux.read(fd, buf[len..].ptr, buf.len - len);
+        if (linux.errno(rc) != .SUCCESS or rc == 0) break;
+        len += rc;
+    }
+    return if (len == 0) null else buf[0..len];
 }
 
 /// Whether a start's log ends with it restarting or turning off
