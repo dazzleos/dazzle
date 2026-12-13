@@ -124,6 +124,11 @@ pub const Window = struct {
         return w.win.suspended;
     }
 
+    /// Whether it has the keyboard (so a controller's input is its).
+    pub fn isActive(w: *const Window) bool {
+        return w.win.keyboard_focused orelse !w.win.suspended;
+    }
+
     pub fn isMaximized(w: *const Window) bool {
         return w.win.maximized;
     }

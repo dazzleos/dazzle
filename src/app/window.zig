@@ -327,6 +327,8 @@ pub const Window = struct {
     closed: bool = false,
     /// Covered by another window: there is no point drawing.
     suspended: bool = false,
+    /// Whether it has the keyboard (null until the shell says).
+    keyboard_focused: ?bool = null,
     /// Filling the work area (the shell's configure says so); otherwise
     /// movable and resizable.
     maximized: bool = false,
@@ -1570,7 +1572,9 @@ pub const Window = struct {
                 }
                 w.pushInput(.{ .key = .{ .code = code, .pressed = pressed } });
             },
+            p.wl_keyboard.event.enter => w.keyboard_focused = true,
             p.wl_keyboard.event.leave => {
+                w.keyboard_focused = false;
                 w.repeat = null;
                 var it = w.keys_down.iterator(.{});
                 while (it.next()) |code| {
