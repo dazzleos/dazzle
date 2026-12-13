@@ -43,6 +43,7 @@ const linux = std.os.linux;
 const sys = @import("sys");
 const logserver = @import("logserver.zig");
 const bootlog = @import("bootlog.zig");
+const lastboot = @import("lastboot.zig");
 const network = @import("network.zig");
 const bluetooth = @import("bluetooth.zig");
 const devices = @import("devices.zig");
@@ -69,6 +70,7 @@ pub fn main() void {
     prepareRoot();
     sys.logToKmsg();
     print("dazzle: starting as init (build {s})\n", .{build_info.commit});
+    lastboot.logIfCrashed();
     // The boot screen, until the shell shows its first frame.
     const screen = splash.start("Starting");
     // Asked to restart or turn off (by the system manager): see shutdown.zig.
@@ -459,6 +461,7 @@ fn reapForever(first_shell_pid: ?linux.pid_t, first_network_pid: ?linux.pid_t, f
 test {
     _ = @import("logserver.zig");
     _ = @import("bootlog.zig");
+    _ = @import("lastboot.zig");
     _ = @import("network.zig");
     _ = @import("bluetooth.zig");
     _ = @import("dhcp.zig");

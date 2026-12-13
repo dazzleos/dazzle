@@ -903,6 +903,38 @@ const Kernel = struct {
         return .{ .cwd_relative = b.pathJoin(&.{ k.v7, "arch/arm/boot/dts/broadcom", name }) };
     }
 
+    /// A board's device tree (see `deviceTree`) with memory kept for the
+    /// kernel's log (ramoops: 1 MB at 176 MB, in every board's memory),
+    /// so that what it said before it hung or crashed is there after the
+    /// watchdog restarts it (init logs it then: /sys/fs/pstore).
+    fn deviceTreeKeepingLog(k: Kernel, b: *std.Build, name: []const u8) std.Build.LazyPath {
+        const tools = requireTools(b, &.{ "fdtput:device-tree-compiler", "fdtget:device-tree-compiler" });
+        const run = b.addSystemCommand(&.{
+            "sh",
+            "-c",
+            \\set -e
+            \\cp "$1" "$2"
+            \\chmod u+w "$2"
+            \\n=/reserved-memory/ramoops@b000000
+            \\fdtput -c "$2" $n
+            \\fdtput -t s "$2" $n compatible ramoops
+            \\if [ "$(fdtget "$2" /reserved-memory '#address-cells')" = 2 ]; then
+            \\  fdtput -t x "$2" $n reg 0 0xb000000 0x100000
+            \\else
+            \\  fdtput -t x "$2" $n reg 0xb000000 0x100000
+            \\fi
+            \\fdtput -t x "$2" $n record-size 0x20000
+            \\fdtput -t x "$2" $n console-size 0x80000
+            ,
+            "dtb",
+        });
+        run.addFileArg(k.deviceTree(b, name));
+        const out = run.addOutputFileArg(name);
+        run.step.dependOn(k.step);
+        run.step.dependOn(&tools.step);
+        return out;
+    }
+
     fn arm64DeviceTree(k: Kernel, b: *std.Build, name: []const u8) std.Build.LazyPath {
         return .{ .cwd_relative = b.pathJoin(&.{ k.v8, "arch/arm64/boot/dts/broadcom", name }) };
     }
@@ -1217,7 +1249,7 @@ fn addImage(b: *std.Build, kernel: Kernel, initramfs: std.Build.LazyPath) *std.B
     }) catch @panic("OOM");
     // Every board's device tree, and the overlays (the display driver, and
     // the cameras, applied when the firmware finds one).
-    for (device_trees) |d| files.append(b.allocator, .{ d, kernel.deviceTree(b, d) }) catch @panic("OOM");
+    for (device_trees) |d| files.append(b.allocator, .{ d, kernel.deviceTreeKeepingLog(b, d) }) catch @panic("OOM");
     for (arm64_device_trees) |d| files.append(b.allocator, .{ d, kernel.arm64DeviceTree(b, d) }) catch @panic("OOM");
     for (overlays) |d| files.append(b.allocator, .{ b.fmt("overlays/{s}", .{d}), kernel.overlay(b, d) }) catch @panic("OOM");
     // The firmware takes overlays from the slot's overlays/ (config.txt's
