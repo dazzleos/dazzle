@@ -491,15 +491,28 @@ const Manager = struct {
             k.device.rssi = rssi;
             return;
         }
+        const kind = eir.kind();
         const d = m.foundAt(a) orelse blk: {
-            if (m.found_len == m.found.len) return;
-            m.found[m.found_len] = .{ .address = a };
-            m.found_len += 1;
-            break :blk &m.found[m.found_len - 1];
+            // Only what could be paired with is kept: beacons, phones and
+            // televisions (some with a new address every few minutes)
+            // would leave no room for it.
+            if (kind == .other) return;
+            if (m.found_len < m.found.len) {
+                m.found_len += 1;
+                m.found[m.found_len - 1] = .{ .address = a };
+                break :blk &m.found[m.found_len - 1];
+            }
+            // Full: the weakest makes way, for a stronger one.
+            var weakest = &m.found[0];
+            for (m.found[1..]) |*f| if (f.rssi < weakest.rssi) {
+                weakest = f;
+            };
+            if (weakest.rssi >= rssi) return;
+            weakest.* = .{ .address = a };
+            break :blk weakest;
         };
         d.rssi = rssi;
         if (eir.name.len > 0 and (eir.complete_name or d.name_len == 0)) d.setName(eir.name);
-        const kind = eir.kind();
         if (kind != .other) d.kind = kind;
     }
 
@@ -981,6 +994,50 @@ test "a connected device's battery, as its process says, is reported" {
     try testing.expectEqual(@as(?u8, 42), m.report().battery[0]);
     try testing.expectEqual(proto.Power.charging, m.report().power[0]);
     try testing.expectEqual(proto.Power.unknown, m.report().power[1]);
+}
+
+/// A device found (classic Bluetooth's inquiry): its parameters, as the
+/// kernel gives them.
+fn foundParams(address: []const u8, rssi: i8, class: u24) [19]u8 {
+    var p: [19]u8 = undefined;
+    p[0..7].* = mgmt.addressParams(Address.parse(address, .bredr).?);
+    p[7] = @bitCast(rssi);
+    @memset(p[8..12], 0);
+    std.mem.writeInt(u16, p[12..14], 5, .little);
+    p[14] = 4;
+    p[15] = 0x0d;
+    std.mem.writeInt(u24, p[16..19], class, .little);
+    return p;
+}
+
+test "the found are not crowded out by what could not be paired with" {
+    var m: Manager = .{ .sock = undefined, .store = .{} };
+    m.scan_until = 1;
+    m.powered = true;
+    // Many cameras (not shown), then a games controller: it is kept.
+    for (0..100) |i| {
+        var addr: [17]u8 = undefined;
+        _ = try std.fmt.bufPrint(&addr, "00:00:00:00:{x:0>2}:{x:0>2}", .{ i / 256, i % 256 });
+        var p = foundParams(&addr, -40, 0x000434);
+        m.foundDevice(&p);
+    }
+    var pad = foundParams("00:00:00:00:10:00", -60, 0x002508);
+    m.foundDevice(&pad);
+    try testing.expectEqual(@as(usize, 1), m.report().len);
+    // Full of keyboards: a stronger one takes the weakest's place; a
+    // weaker one is left out.
+    for (0..m.found.len) |i| {
+        var addr: [17]u8 = undefined;
+        _ = try std.fmt.bufPrint(&addr, "00:00:00:00:20:{x:0>2}", .{i});
+        var p = foundParams(&addr, @intCast(-50 - @as(i32, @intCast(i))), 0x002540);
+        m.foundDevice(&p);
+    }
+    var strong = foundParams("00:00:00:00:30:00", -45, 0x002540);
+    m.foundDevice(&strong);
+    var weak = foundParams("00:00:00:00:30:01", -99, 0x002540);
+    m.foundDevice(&weak);
+    try testing.expect(m.foundAt(Address.parse("00:00:00:00:30:00", .bredr).?) != null);
+    try testing.expect(m.foundAt(Address.parse("00:00:00:00:30:01", .bredr).?) == null);
 }
 
 test "devices found are reported while scanning, paired ones first, the rest strongest first" {
