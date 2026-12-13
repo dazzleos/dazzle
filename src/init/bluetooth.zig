@@ -19,6 +19,11 @@
 //! classic device connecting again by itself (a key pressed) opens its
 //! channels to Dazzle: they are taken here and handed to the kernel.
 //!
+//! A classic device's battery is its own process's to say if it is an
+//! LE one's; a games controller's is its kernel driver's (hid-nintendo,
+//! hid-playstation, hid-sony): a power supply named after its address,
+//! whose level and state the kernel's uevents give (`KernelBattery`).
+//!
 //! It listens on /os/sockets/bluetooth (see `sys.bluetooth` for the
 //! protocol) and answers only the settings app, the setup app and the
 //! shell.
@@ -227,6 +232,60 @@ const Child = struct {
     power: proto.Power = .unknown,
 };
 
+/// A device's battery as its kernel driver has it: a power supply whose
+/// name ends in the device's address ("nintendo_switch_controller_battery_
+/// 98:b6:..."), from its uevents.
+const KernelBattery = struct {
+    address: Address,
+    battery: ?u8 = null,
+    power: proto.Power = .unknown,
+
+    /// A power supply's uevent ("change@/devices/...\x00ACTION=change\x00
+    /// SUBSYSTEM=power_supply\x00POWER_SUPPLY_NAME=..."): the battery it
+    /// says, and whether it went (removed); null if it is not one of a
+    /// device's.
+    fn parse(msg: []const u8) ?struct { battery: KernelBattery, removed: bool } {
+        var it = std.mem.splitScalar(u8, msg, 0);
+        _ = it.next();
+        var power_supply = false;
+        var removed = false;
+        var address: ?Address = null;
+        var kb: KernelBattery = .{ .address = .{} };
+        var level: ?u8 = null;
+        while (it.next()) |field| {
+            const eq = std.mem.indexOfScalar(u8, field, '=') orelse continue;
+            const key = field[0..eq];
+            const value = field[eq + 1 ..];
+            if (std.mem.eql(u8, key, "SUBSYSTEM")) {
+                power_supply = std.mem.eql(u8, value, "power_supply");
+            } else if (std.mem.eql(u8, key, "ACTION")) {
+                removed = std.mem.eql(u8, value, "remove");
+            } else if (std.mem.eql(u8, key, "POWER_SUPPLY_NAME")) {
+                if (value.len >= 17) address = Address.parse(value[value.len - 17 ..], .bredr);
+            } else if (std.mem.eql(u8, key, "POWER_SUPPLY_CAPACITY")) {
+                if (std.fmt.parseInt(u8, value, 10)) |pct| {
+                    kb.battery = @min(pct, 100);
+                } else |_| {}
+            } else if (std.mem.eql(u8, key, "POWER_SUPPLY_CAPACITY_LEVEL")) {
+                level = capacityLevel(value);
+            } else if (std.mem.eql(u8, key, "POWER_SUPPLY_STATUS")) {
+                kb.power = if (std.mem.eql(u8, value, "Charging")) .charging else if (std.mem.eql(u8, value, "Discharging") or std.mem.eql(u8, value, "Not charging")) .discharging else if (std.mem.eql(u8, value, "Full")) .full else .unknown;
+            }
+        }
+        if (!power_supply) return null;
+        kb.address = address orelse return null;
+        if (kb.battery == null) kb.battery = level;
+        return .{ .battery = kb, .removed = removed };
+    }
+
+    /// A level the driver gives in words (hid-nintendo's), as a percent.
+    fn capacityLevel(word: []const u8) ?u8 {
+        const levels = [_]struct { []const u8, u8 }{ .{ "Critical", 5 }, .{ "Low", 20 }, .{ "Normal", 60 }, .{ "High", 85 }, .{ "Full", 100 } };
+        for (levels) |l| if (std.mem.eql(u8, word, l[0])) return l[1];
+        return null;
+    }
+};
+
 /// A classic device's control channel, come before its interrupt channel.
 const Waiting = struct { from: Address, fd: linux.fd_t, since: u64 };
 
@@ -248,6 +307,8 @@ const Manager = struct {
     /// Whether the device being paired was not paired before.
     pairing_new: bool = false,
     children: [max_known]?Child = @splat(null),
+    /// Devices' batteries as their kernel drivers have them.
+    kernel_batteries: [max_known]?KernelBattery = @splat(null),
     listeners: [2]?linux.fd_t = .{ null, null },
     waiting: [4]?Waiting = @splat(null),
 
@@ -703,6 +764,21 @@ const Manager = struct {
         if (c.said_len == c.said.len) c.said_len = 0;
     }
 
+    /// A uevent from the kernel: a device's power supply's (its battery)
+    /// is kept, or dropped as it goes.
+    fn uevent(m: *Manager, msg: []const u8) void {
+        const u = KernelBattery.parse(msg) orelse return;
+        for (&m.kernel_batteries) |*slot| if (slot.*) |b| if (b.address.eql(u.battery.address)) {
+            slot.* = if (u.removed) null else u.battery;
+            return;
+        };
+        if (u.removed) return;
+        for (&m.kernel_batteries) |*slot| if (slot.* == null) {
+            slot.* = u.battery;
+            return;
+        };
+    }
+
     fn reap(m: *Manager) void {
         while (true) {
             var status: i32 = 0;
@@ -805,6 +881,10 @@ const Manager = struct {
                 r.battery[r.len] = c.battery;
                 r.power[r.len] = c.power;
             }
+            if (r.battery[r.len] == null and k.device.connected) for (m.kernel_batteries) |kb| if (kb) |b| if (b.address.eql(k.device.address)) {
+                r.battery[r.len] = b.battery;
+                r.power[r.len] = b.power;
+            };
             r.len += 1;
         }
         // Those found, strongest first (only while scanning).
@@ -833,12 +913,16 @@ fn run() !void {
     const m = try std.heap.page_allocator.create(Manager);
     m.* = .{ .sock = sock, .store = load() };
     m.sock.send(.read_index_list, mgmt.no_index, &.{});
+    // The kernel's uevents, for controllers' batteries.
+    const uevents = openUevents();
     var last: std.ArrayList(u8) = .empty;
     var told: [sys.ipc.Server.max_clients]?u32 = @splat(null);
     while (true) {
-        var fds: [1 + 2 + max_known + sys.ipc.Server.max_clients]linux.pollfd = undefined;
+        var fds: [2 + 2 + max_known + sys.ipc.Server.max_clients]linux.pollfd = undefined;
         var n: usize = 0;
         fds[n] = .{ .fd = m.sock.fd, .events = linux.POLL.IN, .revents = 0 };
+        n += 1;
+        fds[n] = .{ .fd = uevents orelse -1, .events = linux.POLL.IN, .revents = 0 };
         n += 1;
         for (m.listeners) |l| {
             fds[n] = .{ .fd = l orelse -1, .events = linux.POLL.IN, .revents = 0 };
@@ -853,6 +937,12 @@ fn run() !void {
         const now = sys.nowNs();
 
         while (m.sock.next()) |msg| m.handle(msg, now);
+        if (uevents) |fd| while (true) {
+            var buf: [4096]u8 = undefined;
+            const rc = linux.recvfrom(fd, &buf, buf.len, linux.MSG.DONTWAIT, null, null);
+            if (linux.errno(rc) != .SUCCESS) break;
+            m.uevent(buf[0..rc]);
+        };
         m.acceptChannels(now);
         for (&m.children) |*c| if (c.*) |*ch| m.heard(ch);
         m.reap();
@@ -875,6 +965,20 @@ fn run() !void {
         m.tick(now);
         publish(&server, m.report(), &last, &told);
     }
+}
+
+/// A socket the kernel's uevents come on; null if it cannot be had.
+fn openUevents() ?linux.fd_t {
+    const rc = linux.socket(linux.AF.NETLINK, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, linux.NETLINK.KOBJECT_UEVENT);
+    if (linux.errno(rc) != .SUCCESS) return null;
+    const fd: linux.fd_t = @intCast(rc);
+    var addr: linux.sockaddr.nl = .{ .pid = 0, .groups = 1 };
+    if (linux.errno(linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.nl))) != .SUCCESS) {
+        print(sys.log_warning ++ "dazzle: bluetooth: cannot hear the kernel's uevents (controllers' batteries)\n", .{});
+        sys.close(fd);
+        return null;
+    }
+    return fd;
 }
 
 /// The request a call makes, if it is one.
@@ -952,6 +1056,23 @@ test "no more devices are kept than there is room for: the oldest goes" {
     try testing.expectEqual(@as(usize, max_known), s.len);
     try testing.expect(s.find(.{ .bytes = .{ 0, 0, 0, 0, 0, 0 } }) == null);
     try testing.expect(s.find(.{ .bytes = .{ 0, 0, 0, 0, 0, max_known } }) != null);
+}
+
+test "a controller's battery, as its kernel driver says" {
+    var m: Manager = .{ .sock = undefined, .store = .{} };
+    const a = Address.parse("98:B6:E9:01:02:03", .bredr).?;
+    m.store.add(a).device.connected = true;
+    try testing.expect(m.report().battery[0] == null);
+    m.uevent("change@/devices/x/power_supply/nintendo_switch_controller_battery_98:b6:e9:01:02:03\x00ACTION=change\x00SUBSYSTEM=power_supply\x00POWER_SUPPLY_NAME=nintendo_switch_controller_battery_98:b6:e9:01:02:03\x00POWER_SUPPLY_STATUS=Charging\x00POWER_SUPPLY_CAPACITY_LEVEL=High\x00");
+    try testing.expectEqual(@as(?u8, 85), m.report().battery[0]);
+    try testing.expectEqual(proto.Power.charging, m.report().power[0]);
+    // A percent, where the driver gives one.
+    m.uevent("change@/x\x00ACTION=change\x00SUBSYSTEM=power_supply\x00POWER_SUPPLY_NAME=ps-controller-battery-98:b6:e9:01:02:03\x00POWER_SUPPLY_CAPACITY=40\x00POWER_SUPPLY_STATUS=Discharging\x00");
+    try testing.expectEqual(@as(?u8, 40), m.report().battery[0]);
+    // Others' uevents are not batteries.
+    m.uevent("add@/x\x00ACTION=add\x00SUBSYSTEM=input\x00");
+    m.uevent("remove@/x\x00ACTION=remove\x00SUBSYSTEM=power_supply\x00POWER_SUPPLY_NAME=nintendo_switch_controller_battery_98:b6:e9:01:02:03\x00");
+    try testing.expect(m.report().battery[0] == null);
 }
 
 test "pairing is agreed to only with the device being paired, while it is" {
