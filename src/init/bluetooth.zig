@@ -21,15 +21,16 @@
 //!
 //! A classic device's battery is its own process's to say if it is an
 //! LE one's; a games controller's is its kernel driver's (hid-nintendo,
-//! hid-playstation, hid-sony): a power supply under its HID device (whose
-//! HID_UNIQ is its address), whose level and state the kernel's uevents
-//! give (`KernelBattery`).
+//! hid-playstation, hid-sony): a power supply under its HID device, under
+//! its connection, whose level and state the kernel's uevents give
+//! (`KernelBattery`).
 //!
 //! It listens on /os/sockets/bluetooth (see `sys.bluetooth` for the
 //! protocol) and answers only the settings app, the setup app and the
 //! shell.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const linux = std.os.linux;
 const sys = @import("sys");
 const mgmt = @import("btmgmt.zig");
@@ -234,12 +235,15 @@ const Child = struct {
 };
 
 /// A device's battery as its kernel driver has it: a power supply under
-/// its HID device, from its uevents. Which device's is the HID device's
-/// HID_UNIQ (HIDP's: its Bluetooth address); its name may end in an
-/// address too ("nintendo_switch_controller_battery_98:b6:..."), but the
-/// one the controller says it has, which may not be its own (8BitDo's).
+/// its HID device, from its uevents. Which device's is its connection's
+/// (".../hci0/hci0:11/0005:057E:2009.0005/power_supply/...": connection
+/// 11's, whose address the kernel's list of connections gives). Its HID
+/// device's HID_UNIQ, and its name, may say the address the controller
+/// says it has, which may not be its own (8BitDo's).
 const KernelBattery = struct {
     address: Address,
+    /// The connection it is under (`connection`).
+    conn: Connection = .{},
     battery: ?u8 = null,
     power: proto.Power = .unknown,
 
@@ -252,7 +256,6 @@ const KernelBattery = struct {
         _ = it.next();
         var power_supply = false;
         var removed = false;
-        var address: ?Address = null;
         var devpath: []const u8 = "";
         var kb: KernelBattery = .{ .address = .{} };
         var level: ?u8 = null;
@@ -266,8 +269,6 @@ const KernelBattery = struct {
                 devpath = value;
             } else if (std.mem.eql(u8, key, "ACTION")) {
                 removed = std.mem.eql(u8, value, "remove");
-            } else if (std.mem.eql(u8, key, "POWER_SUPPLY_NAME")) {
-                if (value.len >= 17) address = Address.parse(value[value.len - 17 ..], .bredr);
             } else if (std.mem.eql(u8, key, "POWER_SUPPLY_CAPACITY")) {
                 if (std.fmt.parseInt(u8, value, 10)) |pct| {
                     kb.battery = @min(pct, 100);
@@ -279,23 +280,24 @@ const KernelBattery = struct {
             }
         }
         if (!power_supply) return null;
-        kb.address = address orelse .{};
         if (kb.battery == null) kb.battery = level;
         return .{ .battery = kb, .removed = removed, .devpath = devpath };
     }
 
-    /// The HID device a power supply is under ("/devices/.../0005:057E:
-    /// 2009.0005/power_supply/x" is under "/devices/.../0005:057E:
-    /// 2009.0005"), if it is.
-    fn hidDevice(devpath: []const u8) ?[]const u8 {
-        const at = std.mem.lastIndexOf(u8, devpath, "/power_supply/") orelse return null;
-        return devpath[0..at];
-    }
+    /// A Bluetooth connection: an adapter's, by its handle.
+    const Connection = struct { adapter: u16 = 0, handle: u16 = 0 };
 
-    /// A HID device's address, from its uevent file (its HID_UNIQ line).
-    fn hidUniq(uevent: []const u8) ?Address {
-        var lines = std.mem.splitScalar(u8, uevent, '\n');
-        while (lines.next()) |line| if (std.mem.startsWith(u8, line, "HID_UNIQ=")) return Address.parse(line["HID_UNIQ=".len..], .bredr);
+    /// The connection a power supply is under: "/hci0:11/" is adapter
+    /// 0's connection 11.
+    fn connection(devpath: []const u8) ?Connection {
+        var parts = std.mem.splitScalar(u8, devpath, '/');
+        while (parts.next()) |part| {
+            if (!std.mem.startsWith(u8, part, "hci")) continue;
+            const colon = std.mem.indexOfScalar(u8, part, ':') orelse continue;
+            const adapter = std.fmt.parseInt(u16, part[3..colon], 10) catch continue;
+            const handle = std.fmt.parseInt(u16, part[colon + 1 ..], 10) catch continue;
+            return .{ .adapter = adapter, .handle = handle };
+        }
         return null;
     }
 
@@ -787,18 +789,26 @@ const Manager = struct {
 
     /// A uevent from the kernel: a device's power supply's (its battery)
     /// is kept, or dropped as it goes.
-    fn uevent(m: *Manager, msg: []const u8) void {
+    fn uevent(m: *Manager, msg: []const u8, address: *const fn (KernelBattery.Connection) ?Address) void {
         var u = KernelBattery.parse(msg) orelse return;
-        if (KernelBattery.hidDevice(u.devpath)) |hid| if (hidAddress(hid)) |a| {
-            u.battery.address = a;
-        };
-        for (&m.kernel_batteries) |*slot| if (slot.*) |b| if (b.address.eql(u.battery.address)) {
-            slot.* = if (u.removed) null else u.battery;
+        u.battery.conn = KernelBattery.connection(u.devpath) orelse return;
+        for (&m.kernel_batteries) |*slot| if (slot.*) |b| if (std.meta.eql(b.conn, u.battery.conn)) {
+            if (u.removed) {
+                slot.* = null;
+            } else {
+                u.battery.address = b.address;
+                slot.* = u.battery;
+            }
             return;
         };
         if (u.removed) return;
+        u.battery.address = address(u.battery.conn) orelse {
+            print(sys.log_warning ++ "dazzle: bluetooth: a battery on no connection there is ({s})\n", .{u.devpath});
+            return;
+        };
         for (&m.kernel_batteries) |*slot| if (slot.* == null) {
             slot.* = u.battery;
+            if (!builtin.is_test) print("dazzle: bluetooth: {f}: its battery, from its driver\n", .{u.battery.address});
             return;
         };
     }
@@ -965,7 +975,7 @@ fn run() !void {
             var buf: [4096]u8 = undefined;
             const rc = linux.recvfrom(fd, &buf, buf.len, linux.MSG.DONTWAIT, null, null);
             if (linux.errno(rc) != .SUCCESS) break;
-            m.uevent(buf[0..rc]);
+            m.uevent(buf[0..rc], connectionAddress);
         };
         m.acceptChannels(now);
         for (&m.children) |*c| if (c.*) |*ch| m.heard(ch);
@@ -991,22 +1001,30 @@ fn run() !void {
     }
 }
 
-/// The address of the HID device at `devpath` (under /sys), if it says.
-fn hidAddress(devpath: []const u8) ?Address {
-    var path_buf: [512]u8 = undefined;
-    const path = std.fmt.bufPrintSentinel(&path_buf, "/sys{s}/uevent", .{devpath}, 0) catch return null;
-    const fd = sys.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }) catch return null;
-    defer sys.close(fd);
-    var buf: [1024]u8 = undefined;
-    const rc = linux.read(fd, &buf, buf.len);
+/// The address of a connection (an adapter's, by its handle), from the
+/// kernel's list of them.
+fn connectionAddress(c: KernelBattery.Connection) ?Address {
+    const rc = linux.socket(mgmt.af_bluetooth, linux.SOCK.RAW | linux.SOCK.CLOEXEC, mgmt.btproto_hci);
     if (linux.errno(rc) != .SUCCESS) return null;
-    return KernelBattery.hidUniq(buf[0..rc]);
+    const fd: linux.fd_t = @intCast(rc);
+    defer sys.close(fd);
+    // struct hci_conn_list_req, with room for 16 struct hci_conn_info.
+    const Info = extern struct { handle: u16, bdaddr: [6]u8, type: u8, out: u8, state: u16, link_mode: u32 };
+    const Req = extern struct { dev_id: u16, conn_num: u16, info: [16]Info };
+    var req: Req = .{ .dev_id = c.adapter, .conn_num = 16, .info = undefined };
+    const hcigetconnlist = linux.IOCTL.IOR('H', 212, c_int);
+    if (linux.errno(linux.ioctl(fd, hcigetconnlist, @intFromPtr(&req))) != .SUCCESS) return null;
+    for (req.info[0..@min(req.conn_num, req.info.len)]) |info| if (info.handle == c.handle) return Address.fromWire(&info.bdaddr, .bredr);
+    return null;
 }
 
 /// A socket the kernel's uevents come on; null if it cannot be had.
 fn openUevents() ?linux.fd_t {
     const rc = linux.socket(linux.AF.NETLINK, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, linux.NETLINK.KOBJECT_UEVENT);
-    if (linux.errno(rc) != .SUCCESS) return null;
+    if (linux.errno(rc) != .SUCCESS) {
+        print(sys.log_warning ++ "dazzle: bluetooth: cannot hear the kernel's uevents ({s})\n", .{@tagName(linux.errno(rc))});
+        return null;
+    }
     const fd: linux.fd_t = @intCast(rc);
     var addr: linux.sockaddr.nl = .{ .pid = 0, .groups = 1 };
     if (linux.errno(linux.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.nl))) != .SUCCESS) {
@@ -1096,21 +1114,31 @@ test "no more devices are kept than there is room for: the oldest goes" {
 
 test "a controller's battery, as its kernel driver says" {
     var m: Manager = .{ .sock = undefined, .store = .{} };
-    const a = Address.parse("98:B6:E9:01:02:03", .bredr).?;
-    m.store.add(a).device.connected = true;
+    m.store.add(Address.parse("E4:17:D8:01:02:03", .bredr).?).device.connected = true;
     try testing.expect(m.report().battery[0] == null);
-    m.uevent("change@/devices/x/power_supply/nintendo_switch_controller_battery_98:b6:e9:01:02:03\x00ACTION=change\x00SUBSYSTEM=power_supply\x00POWER_SUPPLY_NAME=nintendo_switch_controller_battery_98:b6:e9:01:02:03\x00POWER_SUPPLY_STATUS=Charging\x00POWER_SUPPLY_CAPACITY_LEVEL=High\x00");
+    // Its connection, 11 (whatever address its name and HID device say).
+    const connections = struct {
+        fn f(c: KernelBattery.Connection) ?Address {
+            return if (c.adapter == 0 and c.handle == 11) Address.parse("E4:17:D8:01:02:03", .bredr) else null;
+        }
+    }.f;
+    const path = "/devices/platform/soc/serial0-0/bluetooth/hci0/hci0:11/0005:057E:2009.0005/power_supply/nintendo_switch_controller_battery_0005:057E:2009.0005";
+    m.uevent("add@" ++ path ++ "\x00ACTION=add\x00DEVPATH=" ++ path ++ "\x00SUBSYSTEM=power_supply\x00POWER_SUPPLY_STATUS=Charging\x00POWER_SUPPLY_CAPACITY_LEVEL=High\x00", connections);
     try testing.expectEqual(@as(?u8, 85), m.report().battery[0]);
     try testing.expectEqual(proto.Power.charging, m.report().power[0]);
     // A percent, where the driver gives one.
-    m.uevent("change@/x\x00ACTION=change\x00SUBSYSTEM=power_supply\x00POWER_SUPPLY_NAME=ps-controller-battery-98:b6:e9:01:02:03\x00POWER_SUPPLY_CAPACITY=40\x00POWER_SUPPLY_STATUS=Discharging\x00");
+    m.uevent("change@" ++ path ++ "\x00ACTION=change\x00DEVPATH=" ++ path ++ "\x00SUBSYSTEM=power_supply\x00POWER_SUPPLY_CAPACITY=40\x00POWER_SUPPLY_STATUS=Discharging\x00", connections);
     try testing.expectEqual(@as(?u8, 40), m.report().battery[0]);
-    // Under the HID device whose address it is.
-    try testing.expectEqualStrings("/devices/x/0005:057E:2009.0005", KernelBattery.hidDevice("/devices/x/0005:057E:2009.0005/power_supply/nintendo_switch_controller_battery_98:b6:e9:91:00:00").?);
-    try testing.expect(KernelBattery.hidUniq("HID_ID=0005:0000057E:00002009\nHID_NAME=Pro Controller\nHID_UNIQ=98:b6:e9:01:02:03\n").?.eql(a));
-    // Others' uevents are not batteries.
-    m.uevent("add@/x\x00ACTION=add\x00SUBSYSTEM=input\x00");
-    m.uevent("remove@/x\x00ACTION=remove\x00SUBSYSTEM=power_supply\x00POWER_SUPPLY_NAME=nintendo_switch_controller_battery_98:b6:e9:01:02:03\x00");
+    try testing.expectEqual(proto.Power.discharging, m.report().power[0]);
+    // Others' uevents are not batteries; it goes when its supply does
+    // (its connection gone already).
+    m.uevent("add@/x\x00ACTION=add\x00SUBSYSTEM=input\x00", connections);
+    const gone = struct {
+        fn f(_: KernelBattery.Connection) ?Address {
+            return null;
+        }
+    }.f;
+    m.uevent("remove@" ++ path ++ "\x00ACTION=remove\x00DEVPATH=" ++ path ++ "\x00SUBSYSTEM=power_supply\x00", gone);
     try testing.expect(m.report().battery[0] == null);
 }
 
