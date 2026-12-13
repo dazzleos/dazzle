@@ -8,6 +8,10 @@
 //! key, as a Linux key code. A device with absolute positions is a
 //! touchscreen (`Touch`): its touches go down, move and come up, each at a
 //! place on the screen from 0 to 1 across and down.
+//!
+//! Games controllers are left to the apps that play with them (kete reads
+//! them itself, as games do on other systems), and so are their motion
+//! sensors and touchpads: their sticks and touches are not the screen's.
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -195,6 +199,34 @@ fn probeTouch(fd: linux.fd_t) ?Touch {
     return t;
 }
 
+/// linux/input.h's input properties, by bit.
+const prop_accelerometer = 6;
+
+/// Whether a device is a games controller or part of one, which the shell
+/// leaves to apps: it has a gamepad's A button or a joystick's trigger
+/// (in `keys`, its key bits), or is a motion sensor (`props`, its
+/// properties), or is a controller's touchpad (by its name, as
+/// PlayStation controllers' are: "... Controller Touchpad").
+fn isForApps(props: []const u8, keys: []const u8, name: []const u8) bool {
+    const has = struct {
+        fn f(bits: []const u8, bit: u16) bool {
+            return bit / 8 < bits.len and bits[bit / 8] & (@as(u8, 1) << @intCast(bit % 8)) != 0;
+        }
+    }.f;
+    if (has(keys, evdev.btn_south) or has(keys, evdev.btn_joystick)) return true;
+    if (has(props, prop_accelerometer)) return true;
+    return std.mem.endsWith(u8, name, "Touchpad") and std.mem.indexOf(u8, name, "Controller") != null;
+}
+
+/// Whether the device `fd` is left to apps (`isForApps`).
+fn probeForApps(fd: linux.fd_t, name: []const u8) bool {
+    var props: [4]u8 = @splat(0);
+    _ = linux.ioctl(fd, linux.IOCTL.IOR('E', 0x09, [4]u8), @intFromPtr(&props));
+    var keys: [evdev.btn_joystick / 8 + 8]u8 = @splat(0);
+    _ = linux.ioctl(fd, linux.IOCTL.IOR('E', 0x20 + evdev.ev_key, @TypeOf(keys)), @intFromPtr(&keys));
+    return isForApps(&props, &keys, name);
+}
+
 /// Whether a device is a mouse: it reports relative motion across.
 fn probeMouse(fd: linux.fd_t) bool {
     var rel_bits: [2]u8 = @splat(0);
@@ -221,6 +253,9 @@ pub const Devices = struct {
     touch: [max_devices]?Touch = @splat(null),
     /// Which are mice (they move the pointer by so much: relative motion).
     mouse: [max_devices]bool = @splat(false),
+    /// Which are left to apps (controllers: `isForApps`): what they send
+    /// is not the shell's.
+    for_apps: [max_devices]bool = @splat(false),
     /// Watching /dev/input (inotify) for nodes made (a device plugged in)
     /// or handed to the user (init does that after): `scan` when it says
     /// so, rather than looking every so often.
@@ -280,9 +315,10 @@ pub const Devices = struct {
         d.active[n] = false;
         var name: [64]u8 = @splat(0);
         _ = linux.ioctl(fd, linux.IOCTL.IOR('E', 0x06, [64]u8), @intFromPtr(&name));
-        d.touch[n] = probeTouch(fd);
-        d.mouse[n] = d.touch[n] == null and probeMouse(fd);
-        print("dazzle-shell: input: {s}: {s}{s}\n", .{ path, std.mem.sliceTo(&name, 0), if (d.touch[n] != null) " (touchscreen)" else if (d.mouse[n]) " (mouse)" else "" });
+        d.for_apps[n] = probeForApps(fd, std.mem.sliceTo(&name, 0));
+        d.touch[n] = if (d.for_apps[n]) null else probeTouch(fd);
+        d.mouse[n] = !d.for_apps[n] and d.touch[n] == null and probeMouse(fd);
+        print("dazzle-shell: input: {s}: {s}{s}\n", .{ path, std.mem.sliceTo(&name, 0), if (d.for_apps[n]) " (a controller's: the apps')" else if (d.touch[n] != null) " (touchscreen)" else if (d.mouse[n]) " (mouse)" else "" });
     }
 
     /// Whether a touchscreen is there (the dock is sized for fingers then).
@@ -322,6 +358,7 @@ pub const Devices = struct {
                     slot.* = null;
                     d.mouse[i] = false;
                     d.touch[i] = null;
+                    d.for_apps[i] = false;
                     print("dazzle-shell: input: /dev/input/event{d} removed\n", .{i});
                 };
                 sys.close(fd);
@@ -331,6 +368,8 @@ pub const Devices = struct {
         }
         var touch: ?*Touch = null;
         for (&d.fds, 0..) |slot, i| if (slot == fd) {
+            // Read only so that it does not fill up.
+            if (d.for_apps[i]) return out[0..0];
             if (d.touch[i]) |*t| touch = t;
             if (!d.active[i]) {
                 d.active[i] = true;
@@ -358,6 +397,20 @@ test "event node names" {
     try std.testing.expectEqual(@as(?usize, null), eventNumber("mouse0"));
     try std.testing.expectEqual(@as(?usize, null), eventNumber("event99"));
     try std.testing.expectEqual(@as(?usize, null), eventNumber("by-id"));
+}
+
+test "controllers, and their motion sensors and touchpads, are the apps'" {
+    var keys: [0x150 / 8]u8 = @splat(0);
+    const none: [4]u8 = @splat(0);
+    try std.testing.expect(!isForApps(&none, &keys, "Logitech USB Receiver"));
+    keys[evdev.btn_south / 8] |= @as(u8, 1) << (evdev.btn_south % 8);
+    try std.testing.expect(isForApps(&none, &keys, "Pro Controller"));
+    @memset(&keys, 0);
+    var accel = none;
+    accel[0] = 1 << prop_accelerometer;
+    try std.testing.expect(isForApps(&accel, &keys, "Nintendo Switch Pro Controller IMU"));
+    try std.testing.expect(isForApps(&none, &keys, "Sony Interactive Entertainment DualSense Wireless Controller Touchpad"));
+    try std.testing.expect(!isForApps(&none, &keys, "ELAN Touchpad"));
 }
 
 test "decode" {

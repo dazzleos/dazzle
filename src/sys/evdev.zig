@@ -64,6 +64,9 @@ pub const btn_side = 0x113;
 pub const btn_extra = 0x114;
 pub const btn_task = 0x117;
 pub const btn_touch = 0x14a;
+// A joystick's first button, and a gamepad's A (the bottom one).
+pub const btn_joystick = 0x120;
+pub const btn_south = 0x130;
 
 // Relative axes.
 pub const rel_x = 0x00;
