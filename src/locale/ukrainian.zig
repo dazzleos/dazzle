@@ -3,7 +3,8 @@
 //! arguments ({s}, {d}) stay as they are, in the same order; a plural's
 //! ending ("minute{s}") is none (see `locale.plural`), so counts are said
 //! in forms that do not change with the number ("5 хв", "Доступно
-//! оновлень: 5"). Names of things (Wi-Fi, USB, HDMI, GPIO) stay as they
+//! оновлень: 5"), or by `locale.countWord`, whose form after 2–4 is in
+//! `few` ("2 ядра"). Names of things (Wi-Fi, USB, HDMI, GPIO) stay as they
 //! are. A fluent speaker's review is welcome.
 
 pub const ukrainian = [_][2][]const u8{
@@ -23,7 +24,7 @@ pub const ukrainian = [_][2][]const u8{
     .{ "combo box", "поле зі списком" },
     .{ "dialog", "діалог" },
     .{ "dimmed", "недоступно" },
-    .{ "edit text", "поле введення" },
+    .{ "edit text", "поле редагування" },
     .{ "expanded", "розгорнуто" },
     .{ "heading", "заголовок" },
     .{ "image", "зображення" },
@@ -59,7 +60,7 @@ pub const ukrainian = [_][2][]const u8{
     .{ "Getting the time…", "Отримання часу…" },
     .{ "Could not get the time from the network", "Не вдалося отримати час із мережі" },
     .{ "Without a network, the time cannot be set", "Без мережі час не встановити" },
-    .{ "Plug in an Ethernet cable or a Wi-Fi adapter to connect. You can also set up the network later in Settings.", "Під’єднайте кабель Ethernet або адаптер Wi-Fi. Мережу можна налаштувати й пізніше в налаштуваннях." },
+    .{ "Plug in an Ethernet cable or a Wi-Fi adapter to connect. You can also set up the network later in Settings.", "Під’єднайте кабель Ethernet або адаптер Wi-Fi. Мережу можна налаштувати пізніше в налаштуваннях." },
     .{ "Lowercase letters, numbers and hyphens. You can change it later in Settings.", "Малі літери, цифри й дефіси. Це можна змінити пізніше в налаштуваннях." },
     .{ "Let other computers control this one", "Дозволити іншим комп’ютерам керувати цим" },
     .{ "Code {d}. With it, a computer on the network can move the pointer, type, open and close apps and windows, take screenshots, install updates and restart, at http://{s}:{d}/. Turn this off when you are done.", "Код {d}. З ним комп’ютер у мережі може рухати вказівник, друкувати, відкривати й закривати застосунки та вікна, робити знімки екрана, встановлювати оновлення й перезапускати комп’ютер за адресою http://{s}:{d}/. Вимкніть це, коли закінчите." },
@@ -108,10 +109,10 @@ pub const ukrainian = [_][2][]const u8{
     .{ "Time is up for today", "Час на сьогодні скінчився" },
     .{ "A parent can unlock it with the password", "Батьки можуть розблокувати його паролем" },
     .{ "Password", "Пароль" },
-    .{ "That is not the password", "Це не той пароль" },
+    .{ "That is not the password", "Неправильний пароль" },
     .{ "at {s}", "о {s}" },
     .{ "tomorrow at {s}", "завтра о {s}" },
-    .{ "on {s} at {s}", "{s} о {s}" },
+    .{ "on {s} at {s}", "у {s} о {s}" },
     .{ "Downtime in {d} minute{s}", "Перерва через {d} хв{s}" },
     .{ "{d} minute{s} left today", "Сьогодні залишилося {d} хв{s}" },
     .{ "Setup", "Налаштування" },
@@ -174,14 +175,14 @@ pub const ukrainian = [_][2][]const u8{
     .{ "Start this next", "Запустити цю наступного разу" },
     .{ "{s} ({s} · {s}) did not start properly", "{s} ({s} · {s}) не запустилася як слід" },
     .{ "{s} did not start properly", "{s} не запустилася як слід" },
-    .{ "Its shell could not be run (exit status {d}).", "Її оболонку не вдалося запустити (exit status {d})." },
-    .{ "Its shell crashed ({s}, signal {d}: it read or wrote memory it should not have) before it had run a minute.", "Її оболонка аварійно завершилася ({s}, signal {d}: вона прочитала чи записала пам’ять, якої не мала), не пропрацювавши й хвилини." },
-    .{ "Its shell gave up ({s}, signal {d}: it found something wrong and stopped) before it had run a minute.", "Її оболонка здалася ({s}, signal {d}: вона знайшла помилку й зупинилася), не пропрацювавши й хвилини." },
-    .{ "Its shell was killed ({s}, signal {d}: perhaps the system ran out of memory) before it had run a minute.", "Її оболонку було завершено ({s}, signal {d}: можливо, системі забракло пам’яті), не пропрацювавши й хвилини." },
-    .{ "Its shell was stopped by {s} (signal {d}) before it had run a minute.", "Її оболонку зупинив {s} (signal {d}), не давши пропрацювати й хвилини." },
+    .{ "Its shell could not be run (exit status {d}).", "Її оболонку не вдалося запустити (код повернення {d})." },
+    .{ "Its shell crashed ({s}, signal {d}: it read or wrote memory it should not have) before it had run a minute.", "Її оболонка аварійно завершилася ({s}, сигнал {d}: вона прочитала чи записала пам’ять, якої не мала), не пропрацювавши й хвилини." },
+    .{ "Its shell gave up ({s}, signal {d}: it found something wrong and stopped) before it had run a minute.", "Її оболонка здалася ({s}, сигнал {d}: вона знайшла помилку й зупинилася), не пропрацювавши й хвилини." },
+    .{ "Its shell was killed ({s}, signal {d}: perhaps the system ran out of memory) before it had run a minute.", "Її оболонку було завершено ({s}, сигнал {d}: можливо, системі забракло пам’яті), не пропрацювавши й хвилини." },
+    .{ "Its shell was stopped by {s} (signal {d}) before it had run a minute.", "Її оболонку зупинив {s} (сигнал {d}), не давши пропрацювати й хвилини." },
     .{ "The system did not get as far as running its shell: it hung (and the watchdog restarted it), or the power went.", "Система не дійшла до запуску оболонки: вона зависла (і сторожовий таймер її перезапустив), або зникло живлення." },
     .{ "Nothing was kept of that start: it stopped before the system could keep its log (the kernel did not start, or the card could not be read), or the power went at once.", "Від того запуску нічого не збереглося: система зупинилася раніше, ніж змогла зберегти журнал (ядро не запустилося, або картку не вдалося прочитати), або живлення зникло одразу." },
-    .{ "It ran for {d}.{d} seconds after the kernel started.", "Вона працювала {d}.{d} с після запуску ядра." },
+    .{ "It ran for {d}.{d} seconds after the kernel started.", "Вона пропрацювала {d},{d} секунди після запуску ядра." },
     .{ "What went wrong, as it logged", "Що пішло не так, за її журналом" },
     .{ "and {d} more", "і ще {d}" },
     .{ "The last it logged", "Останнє, що вона записала в журнал" },
@@ -247,8 +248,8 @@ pub const ukrainian = [_][2][]const u8{
     .{ "Show the network status", "Показувати стан мережі" },
     .{ "The operating system", "Операційна система" },
     .{ "The operating system · {s}", "Операційна система · {s}" },
-    .{ "Dazzle {s} is available", "Доступна Dazzle {s}" },
-    .{ "Dazzle {s} is available · {s}", "Доступна Dazzle {s} · {s}" },
+    .{ "Dazzle {s} is available", "Доступний Dazzle {s}" },
+    .{ "Dazzle {s} is available · {s}", "Доступний Dazzle {s} · {s}" },
     .{ "Checking for updates…", "Перевірка оновлень…" },
     .{ "Downloading the update…", "Завантаження оновлення…" },
     .{ "Installing the update…", "Встановлення оновлення…" },
@@ -328,7 +329,7 @@ pub const ukrainian = [_][2][]const u8{
     .{ "Turn off parental controls", "Вимкнути батьківський контроль" },
     .{ "Turn on", "Увімкнути" },
     .{ "Turn off", "Вимкнути" },
-    .{ "Give it", "Дати" },
+    .{ "Give it", "Додати" },
     .{ "Give the password", "Введіть пароль" },
     .{ "Give the same password twice", "Введіть той самий пароль двічі" },
     .{ "Password again", "Пароль ще раз" },
@@ -341,7 +342,7 @@ pub const ukrainian = [_][2][]const u8{
     .{ "{d} hour{s} and {d} minute{s}", "{d} год{s} {d} хв{s}" },
     .{ "At {s}", "О {s}" },
     .{ "Tomorrow at {s}", "Завтра о {s}" },
-    .{ "On {s} at {s}", "{s} о {s}" },
+    .{ "On {s} at {s}", "У {s} о {s}" },
     .{ "Only warnings and errors", "Лише попередження й помилки" },
     .{ "Reading the log…", "Читання журналу…" },
     .{ "The log cannot be read", "Журнал не читається" },
@@ -449,4 +450,10 @@ pub const ukrainian = [_][2][]const u8{
     .{ "No app matches", "Відповідних застосунків немає" },
     .{ "Every app is installed", "Усі застосунки встановлено" },
     .{ "Remove", "Вилучити" },
+};
+
+/// The form a count's word takes after 2, 3 and 4 (see `locale.countWord`),
+/// where `ukrainian` has the form after 5.
+pub const few = [_][2][]const u8{
+    .{ "cores", "ядра" },
 };

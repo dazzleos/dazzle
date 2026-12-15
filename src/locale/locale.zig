@@ -2601,6 +2601,7 @@ const calendars = std.enums.directEnumArray(Family, Calendar, 0, .{
         .months = .{ "січ.", "лют.", "бер.", "квіт.", "трав.", "черв.", "лип.", "серп.", "вер.", "жовт.", "лист.", "груд." },
         .months_long = .{ "січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня", "листопада", "грудня" },
         .weekdays = .{ "неділя", "понеділок", "вівторок", "середа", "четвер", "пʼятниця", "субота" },
+        .weekdays_on = .{ "неділю", "понеділок", "вівторок", "середу", "четвер", "пʼятницю", "суботу" },
         .today = "Сьогодні",
         .yesterday = "Учора",
     },
@@ -2770,23 +2771,24 @@ pub fn weekdayName(d: u3) []const u8 {
 }
 
 /// The day of the week `d` as said after "on" ("on {s} at {s}"): Russian's
-/// "субботу" ("в субботу в 7:00"), otherwise as `weekdayName` has it.
+/// "субботу" ("в субботу в 7:00") and Ukrainian's "суботу" ("у суботу о
+/// 7:00"), otherwise as `weekdayName` has it.
 pub fn weekdayOn(d: u3) []const u8 {
     const c = calendar();
     return (c.weekdays_on orelse c.weekdays)[@min(d, 6)];
 }
 
 /// The word for `n` things, `one` ("core") or `many` ("cores") as
-/// translated. Russian says `one` after 1, 21, 31… ("21 ядро"), its `few`
-/// form of `many` after 2–4, 22–24… ("2 ядра"), and `many` otherwise
-/// ("5 ядер", "11 ядер").
+/// translated. Russian and Ukrainian say `one` after 1, 21, 31… ("21
+/// ядро"), their `few` form of `many` after 2–4, 22–24… ("2 ядра"), and
+/// `many` otherwise ("5 ядер", "11 ядер").
 pub fn countWord(n: u64, comptime one: []const u8, comptime many: []const u8) []const u8 {
     return switch (current) {
         inline else => |l| switch (comptime l.family()) {
-            .russian => if (n % 10 == 1 and n % 100 != 11)
+            inline .russian, .ukrainian => |f| if (n % 10 == 1 and n % 100 != 11)
                 comptime textIn(l, one)
             else if (n % 10 >= 2 and n % 10 <= 4 and (n % 100 < 12 or n % 100 > 14))
-                comptime (lookup(&russian.few, many) orelse textIn(l, many))
+                comptime (lookup(if (f == .russian) &russian.few else &ukrainian.few, many) orelse textIn(l, many))
             else
                 comptime textIn(l, many),
             else => if (n == 1) comptime textIn(l, one) else comptime textIn(l, many),
@@ -3467,6 +3469,11 @@ test "a count's word in Russian, and the day after \"on\"" {
     try std.testing.expectEqualStrings("ядра", countWord(24, "core", "cores"));
     try std.testing.expectEqualStrings("субботу", weekdayOn(6));
     try std.testing.expectEqualStrings("суббота", weekdayName(6));
+    current = .uk_ua;
+    try std.testing.expectEqualStrings("ядро", countWord(21, "core", "cores"));
+    try std.testing.expectEqualStrings("ядра", countWord(3, "core", "cores"));
+    try std.testing.expectEqualStrings("ядер", countWord(12, "core", "cores"));
+    try std.testing.expectEqualStrings("пʼятницю", weekdayOn(5));
     current = .en_gb;
     try std.testing.expectEqualStrings("core", countWord(1, "core", "cores"));
     try std.testing.expectEqualStrings("cores", countWord(4, "core", "cores"));
