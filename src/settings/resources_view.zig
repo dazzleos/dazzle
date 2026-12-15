@@ -47,7 +47,7 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
     var b1: [32]u8 = undefined;
     var b2: [32]u8 = undefined;
     const cores = self.system.cores;
-    const cpu = if (u.cpu_busy) |busy| kete_vc4.textf(cx, "{d:.0}% busy ({d} {s})", .{ busy, cores, if (cores == 1) locale.text("core") else locale.text("cores") }) else locale.text("Measuring…");
+    const cpu = if (u.cpu_busy) |busy| kete_vc4.textf(cx, "{d:.0}% busy ({d} {s})", .{ busy, cores, locale.countWord(cores, "core", "cores") }) else locale.text("Measuring…");
     const mem = kete_vc4.textf(cx, "{s} of {s} in use", .{ info.formatBytes(&b1, u.memUsed()), info.formatBytes(&b2, u.mem_total) });
     return cx.make(kete.Column{ .cross_axis_alignment = .stretch, .children = &.{
         cx.make(kete.Expanded{ .child = cx.make(kete.Snackbar{

@@ -3,7 +3,8 @@
 //! ({s}, {d}) stay as they are, in the same order; a plural's ending
 //! ("minute{s}") is none (see `locale.plural`), so counts are said in
 //! forms that do not change with the number ("5 мин", "Доступно
-//! обновлений: 5"). Names of things (Wi-Fi, USB, HDMI, GPIO) stay as they
+//! обновлений: 5"), or by `locale.countWord`, whose form after 2–4 is in
+//! `few` ("2 ядра"). Names of things (Wi-Fi, USB, HDMI, GPIO) stay as they
 //! are. A fluent speaker's review is welcome.
 
 pub const russian = [_][2][]const u8{
@@ -23,7 +24,7 @@ pub const russian = [_][2][]const u8{
     .{ "combo box", "поле со списком" },
     .{ "dialog", "диалог" },
     .{ "dimmed", "недоступно" },
-    .{ "edit text", "поле ввода" },
+    .{ "edit text", "поле редактирования" },
     .{ "expanded", "развёрнуто" },
     .{ "heading", "заголовок" },
     .{ "image", "изображение" },
@@ -59,7 +60,7 @@ pub const russian = [_][2][]const u8{
     .{ "Getting the time…", "Получение времени…" },
     .{ "Could not get the time from the network", "Не удалось получить время из сети" },
     .{ "Without a network, the time cannot be set", "Без сети время установить нельзя" },
-    .{ "Plug in an Ethernet cable or a Wi-Fi adapter to connect. You can also set up the network later in Settings.", "Подключите кабель Ethernet или адаптер Wi-Fi. Сеть можно настроить и позже в настройках." },
+    .{ "Plug in an Ethernet cable or a Wi-Fi adapter to connect. You can also set up the network later in Settings.", "Подключите кабель Ethernet или адаптер Wi-Fi. Сеть можно настроить позже в настройках." },
     .{ "Lowercase letters, numbers and hyphens. You can change it later in Settings.", "Строчные буквы, цифры и дефисы. Это можно изменить позже в настройках." },
     .{ "Let other computers control this one", "Разрешить другим компьютерам управлять этим" },
     .{ "Code {d}. With it, a computer on the network can move the pointer, type, open and close apps and windows, take screenshots, install updates and restart, at http://{s}:{d}/. Turn this off when you are done.", "Код {d}. С ним компьютер в сети может двигать указатель, печатать, открывать и закрывать приложения и окна, делать снимки экрана, устанавливать обновления и перезапускать компьютер по адресу http://{s}:{d}/. Выключите это, когда закончите." },
@@ -69,8 +70,8 @@ pub const russian = [_][2][]const u8{
     .{ "This computer can be used again {s}", "Этим компьютером можно будет снова пользоваться {s}" },
     .{ "This computer cannot be used again this week", "Этим компьютером нельзя пользоваться до конца недели" },
     .{ "The computer locks {s}", "Компьютер заблокируется {s}" },
-    .{ "Anyone on the network can read the log, at this computer's address.", "Любой в сети может читать журнал по адресу этого компьютера." },
-    .{ "Lets other computers on the network read the log in a browser. Anyone on the network can read it.", "Позволяет другим компьютерам в сети читать журнал в браузере. Читать его может любой в сети." },
+    .{ "Anyone on the network can read the log, at this computer's address.", "Кто угодно в сети может читать журнал по адресу этого компьютера." },
+    .{ "Lets other computers on the network read the log in a browser. Anyone on the network can read it.", "Позволяет другим компьютерам в сети читать журнал в браузере. Читать его может кто угодно в сети." },
     .{ "Mouse", "Мышь" },
     .{ "A micro USB port: for a keyboard, mouse or USB drive (through an adapter or hub)", "Порт micro USB: для клавиатуры, мыши или USB-накопителя (через переходник или концентратор)" },
     .{ "For keyboards, mice, USB drives and network adapters", "Для клавиатур, мышей, USB-накопителей и сетевых адаптеров" },
@@ -108,10 +109,10 @@ pub const russian = [_][2][]const u8{
     .{ "Time is up for today", "Время на сегодня закончилось" },
     .{ "A parent can unlock it with the password", "Родитель может разблокировать его паролем" },
     .{ "Password", "Пароль" },
-    .{ "That is not the password", "Это не тот пароль" },
+    .{ "That is not the password", "Неверный пароль" },
     .{ "at {s}", "в {s}" },
     .{ "tomorrow at {s}", "завтра в {s}" },
-    .{ "on {s} at {s}", "{s} в {s}" },
+    .{ "on {s} at {s}", "в {s} в {s}" },
     .{ "Downtime in {d} minute{s}", "Перерыв через {d} мин{s}" },
     .{ "{d} minute{s} left today", "Сегодня осталось {d} мин{s}" },
     .{ "Setup", "Настройка" },
@@ -174,14 +175,14 @@ pub const russian = [_][2][]const u8{
     .{ "Start this next", "Запустить эту в следующий раз" },
     .{ "{s} ({s} · {s}) did not start properly", "{s} ({s} · {s}) не запустилась как следует" },
     .{ "{s} did not start properly", "{s} не запустилась как следует" },
-    .{ "Its shell could not be run (exit status {d}).", "Её оболочку не удалось запустить (exit status {d})." },
-    .{ "Its shell crashed ({s}, signal {d}: it read or wrote memory it should not have) before it had run a minute.", "Её оболочка упала ({s}, signal {d}: она прочитала или записала память, которую не должна была), не проработав и минуты." },
-    .{ "Its shell gave up ({s}, signal {d}: it found something wrong and stopped) before it had run a minute.", "Её оболочка сдалась ({s}, signal {d}: она нашла ошибку и остановилась), не проработав и минуты." },
-    .{ "Its shell was killed ({s}, signal {d}: perhaps the system ran out of memory) before it had run a minute.", "Её оболочка была завершена ({s}, signal {d}: возможно, системе не хватило памяти), не проработав и минуты." },
-    .{ "Its shell was stopped by {s} (signal {d}) before it had run a minute.", "Её оболочку остановил {s} (signal {d}), не дав проработать и минуты." },
+    .{ "Its shell could not be run (exit status {d}).", "Её оболочку не удалось запустить (код возврата {d})." },
+    .{ "Its shell crashed ({s}, signal {d}: it read or wrote memory it should not have) before it had run a minute.", "Её оболочка упала ({s}, сигнал {d}: она прочитала или записала память, которую не должна была), не проработав и минуты." },
+    .{ "Its shell gave up ({s}, signal {d}: it found something wrong and stopped) before it had run a minute.", "Её оболочка сдалась ({s}, сигнал {d}: она нашла ошибку и остановилась), не проработав и минуты." },
+    .{ "Its shell was killed ({s}, signal {d}: perhaps the system ran out of memory) before it had run a minute.", "Её оболочка была завершена ({s}, сигнал {d}: возможно, системе не хватило памяти), не проработав и минуты." },
+    .{ "Its shell was stopped by {s} (signal {d}) before it had run a minute.", "Её оболочку остановил {s} (сигнал {d}), не дав проработать и минуты." },
     .{ "The system did not get as far as running its shell: it hung (and the watchdog restarted it), or the power went.", "Система не дошла до запуска оболочки: она зависла (и сторожевой таймер её перезапустил), или пропало питание." },
     .{ "Nothing was kept of that start: it stopped before the system could keep its log (the kernel did not start, or the card could not be read), or the power went at once.", "От того запуска ничего не сохранилось: система остановилась раньше, чем смогла сохранить журнал (ядро не запустилось, или карта не читалась), или питание пропало сразу." },
-    .{ "It ran for {d}.{d} seconds after the kernel started.", "Она работала {d}.{d} с после запуска ядра." },
+    .{ "It ran for {d}.{d} seconds after the kernel started.", "Она проработала {d},{d} секунды после запуска ядра." },
     .{ "What went wrong, as it logged", "Что пошло не так, по её журналу" },
     .{ "and {d} more", "и ещё {d}" },
     .{ "The last it logged", "Последнее, что она записала в журнал" },
@@ -247,8 +248,8 @@ pub const russian = [_][2][]const u8{
     .{ "Show the network status", "Показывать состояние сети" },
     .{ "The operating system", "Операционная система" },
     .{ "The operating system · {s}", "Операционная система · {s}" },
-    .{ "Dazzle {s} is available", "Доступна Dazzle {s}" },
-    .{ "Dazzle {s} is available · {s}", "Доступна Dazzle {s} · {s}" },
+    .{ "Dazzle {s} is available", "Доступен Dazzle {s}" },
+    .{ "Dazzle {s} is available · {s}", "Доступен Dazzle {s} · {s}" },
     .{ "Checking for updates…", "Проверка обновлений…" },
     .{ "Downloading the update…", "Загрузка обновления…" },
     .{ "Installing the update…", "Установка обновления…" },
@@ -328,7 +329,7 @@ pub const russian = [_][2][]const u8{
     .{ "Turn off parental controls", "Выключить родительский контроль" },
     .{ "Turn on", "Включить" },
     .{ "Turn off", "Выключить" },
-    .{ "Give it", "Дать" },
+    .{ "Give it", "Добавить" },
     .{ "Give the password", "Введите пароль" },
     .{ "Give the same password twice", "Введите один и тот же пароль дважды" },
     .{ "Password again", "Пароль ещё раз" },
@@ -341,12 +342,12 @@ pub const russian = [_][2][]const u8{
     .{ "{d} hour{s} and {d} minute{s}", "{d} ч{s} {d} мин{s}" },
     .{ "At {s}", "В {s}" },
     .{ "Tomorrow at {s}", "Завтра в {s}" },
-    .{ "On {s} at {s}", "{s} в {s}" },
+    .{ "On {s} at {s}", "В {s} в {s}" },
     .{ "Only warnings and errors", "Только предупреждения и ошибки" },
     .{ "Reading the log…", "Чтение журнала…" },
     .{ "The log cannot be read", "Журнал не читается" },
     .{ "Serve the log over HTTP", "Раздавать журнал по HTTP" },
-    .{ "Anyone on the network can read the log at http://{s}/ (and http://{s}/follow as it is written).", "Любой в сети может читать журнал по адресу http://{s}/ (и по мере записи — http://{s}/follow)." },
+    .{ "Anyone on the network can read the log at http://{s}/ (and http://{s}/follow as it is written).", "Кто угодно в сети может читать журнал по адресу http://{s}/ (и по мере записи — http://{s}/follow)." },
     .{ "Press Meta+I to toggle the resource overlay", "Нажмите Meta+I, чтобы показать или скрыть панель ресурсов" },
     .{ "Subscribe", "Подписаться" },
     .{ "Serial: {s}", "Серийный номер: {s}" },
@@ -449,4 +450,10 @@ pub const russian = [_][2][]const u8{
     .{ "No app matches", "Подходящих приложений нет" },
     .{ "Every app is installed", "Все приложения установлены" },
     .{ "Remove", "Удалить" },
+};
+
+/// The form a count's word takes after 2, 3 and 4 (see `locale.countWord`),
+/// where `russian` has the form after 5.
+pub const few = [_][2][]const u8{
+    .{ "cores", "ядра" },
 };

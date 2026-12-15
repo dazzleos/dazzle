@@ -327,7 +327,7 @@ fn when(buf: []u8, t: i64, now: i64, zone: sys.parental.TimeZone) []const u8 {
     else if (days == 1)
         locale.bufPrint(buf, "Tomorrow at {s}", .{clock})
     else
-        locale.bufPrint(buf, "On {s} at {s}", .{ locale.weekdayName(at.weekday), clock });
+        locale.bufPrint(buf, "On {s} at {s}", .{ locale.weekdayOn(at.weekday), clock });
 }
 
 const testing = std.testing;

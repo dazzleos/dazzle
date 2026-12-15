@@ -143,7 +143,7 @@ pub fn whenText(buf: []u8, t: i64, now: i64, zone: sys.parental.TimeZone) []cons
     else if (days == 1)
         locale.bufPrint(buf, "tomorrow at {s}", .{clock})
     else
-        locale.bufPrint(buf, "on {s} at {s}", .{ locale.weekdayName(at.weekday), clock });
+        locale.bufPrint(buf, "on {s} at {s}", .{ locale.weekdayOn(at.weekday), clock });
 }
 
 /// The warnings as time runs out, in seconds left.

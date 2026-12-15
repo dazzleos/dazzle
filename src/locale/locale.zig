@@ -2458,6 +2458,9 @@ const Calendar = struct {
     months: [12][]const u8,
     months_long: [12][]const u8,
     weekdays: [7][]const u8,
+    /// The days as said after "on" ("в субботу"), where that is not as
+    /// `weekdays` has them.
+    weekdays_on: ?[7][]const u8 = null,
     today: []const u8,
     yesterday: []const u8,
 };
@@ -2590,6 +2593,7 @@ const calendars = std.enums.directEnumArray(Family, Calendar, 0, .{
         .months = .{ "янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек." },
         .months_long = .{ "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря" },
         .weekdays = .{ "воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота" },
+        .weekdays_on = .{ "воскресенье", "понедельник", "вторник", "среду", "четверг", "пятницу", "субботу" },
         .today = "Сегодня",
         .yesterday = "Вчера",
     },
@@ -2763,6 +2767,31 @@ fn calendar() *const Calendar {
 /// A day of the week's name (0: Sunday), in the current language.
 pub fn weekdayName(d: u3) []const u8 {
     return calendar().weekdays[@min(d, 6)];
+}
+
+/// The day of the week `d` as said after "on" ("on {s} at {s}"): Russian's
+/// "субботу" ("в субботу в 7:00"), otherwise as `weekdayName` has it.
+pub fn weekdayOn(d: u3) []const u8 {
+    const c = calendar();
+    return (c.weekdays_on orelse c.weekdays)[@min(d, 6)];
+}
+
+/// The word for `n` things, `one` ("core") or `many` ("cores") as
+/// translated. Russian says `one` after 1, 21, 31… ("21 ядро"), its `few`
+/// form of `many` after 2–4, 22–24… ("2 ядра"), and `many` otherwise
+/// ("5 ядер", "11 ядер").
+pub fn countWord(n: u64, comptime one: []const u8, comptime many: []const u8) []const u8 {
+    return switch (current) {
+        inline else => |l| switch (comptime l.family()) {
+            .russian => if (n % 10 == 1 and n % 100 != 11)
+                comptime textIn(l, one)
+            else if (n % 10 >= 2 and n % 10 <= 4 and (n % 100 < 12 or n % 100 > 14))
+                comptime (lookup(&russian.few, many) orelse textIn(l, many))
+            else
+                comptime textIn(l, many),
+            else => if (n == 1) comptime textIn(l, one) else comptime textIn(l, many),
+        },
+    };
 }
 
 /// The ending a count's word takes: "s" for more than one (or none) in
@@ -3424,4 +3453,22 @@ test "Māori: its words, months and days" {
     try testing.expectEqualStrings("7 Whiringa-ā-nuku 2026", formatLongDate(&buf, 7, 10, 2026));
     try testing.expectEqualStrings("Rāapa, 7 Whiringa-ā-nuku 2026", formatFullDate(&buf, 3, 7, 10, 2026));
     try testing.expectEqualStrings("6:05 pm", formatClock(&buf, 18, 5));
+}
+
+test "a count's word in Russian, and the day after \"on\"" {
+    defer current = .en_gb;
+    current = .ru_ru;
+    try std.testing.expectEqualStrings("ядро", countWord(1, "core", "cores"));
+    try std.testing.expectEqualStrings("ядра", countWord(2, "core", "cores"));
+    try std.testing.expectEqualStrings("ядер", countWord(5, "core", "cores"));
+    try std.testing.expectEqualStrings("ядер", countWord(11, "core", "cores"));
+    try std.testing.expectEqualStrings("ядер", countWord(13, "core", "cores"));
+    try std.testing.expectEqualStrings("ядро", countWord(21, "core", "cores"));
+    try std.testing.expectEqualStrings("ядра", countWord(24, "core", "cores"));
+    try std.testing.expectEqualStrings("субботу", weekdayOn(6));
+    try std.testing.expectEqualStrings("суббота", weekdayName(6));
+    current = .en_gb;
+    try std.testing.expectEqualStrings("core", countWord(1, "core", "cores"));
+    try std.testing.expectEqualStrings("cores", countWord(4, "core", "cores"));
+    try std.testing.expectEqualStrings("Saturday", weekdayOn(6));
 }
