@@ -526,9 +526,10 @@ const Manager = struct {
             },
             .user_confirm_request => if (mgmt.addressOf(p)) |a| {
                 // A keyboard or mouse has nothing to show: just pair (the
-                // one being paired, and no other: nothing nearby pairs
-                // with Dazzle by itself).
-                m.send(if (m.pairingWith(a)) .user_confirm_reply else .user_confirm_negative_reply, &mgmt.addressParams(a));
+                // one being paired, or one connected unpaired that asks
+                // to be, and no other: nothing nearby pairs with Dazzle
+                // by itself).
+                m.send(if (m.pairingWith(a) or m.connectedUnpaired(a)) .user_confirm_reply else .user_confirm_negative_reply, &mgmt.addressParams(a));
             },
             .user_passkey_request => if (mgmt.addressOf(p)) |a| m.send(.user_passkey_negative_reply, &mgmt.addressParams(a)),
             .passkey_notify => if (mgmt.addressOf(p)) |a| if (p.len >= 12 and a.eql(m.pairing.address)) {
@@ -708,6 +709,13 @@ const Manager = struct {
     /// pairing with it agreed to.
     fn pairingWith(m: *const Manager, a: Address) bool {
         return a.eql(m.pairing.address) and (m.pairing.state == .pairing or m.pairing.state == .typing);
+    }
+
+    /// Whether `a` was connected without pairing (a MIDI instrument),
+    /// so it may ask to be paired.
+    fn connectedUnpaired(m: *Manager, a: Address) bool {
+        const k = m.store.find(a) orelse return false;
+        return a.isLe() and k.device.kind == .midi and k.ltk[0] == null and k.ltk[1] == null;
     }
 
     fn pinCode(m: *Manager, a: Address, secure: bool) void {
@@ -1315,6 +1323,19 @@ test "a MIDI instrument is connected unpaired, and kept" {
     const k = m.store.find(a).?;
     try testing.expectEqual(proto.DeviceKind.midi, k.device.kind);
     try testing.expectEqualStrings("SMK25V2", k.device.name());
+}
+
+test "a MIDI instrument connected unpaired may ask to be paired, and nothing else" {
+    var m: Manager = .{ .sock = undefined, .store = .{} };
+    const midi = Address.parse("85:CF:3E:54:C8:3F", .le_public).?;
+    const other = Address.parse("00:00:00:00:00:01", .le_public).?;
+    try testing.expect(!m.connectedUnpaired(midi));
+    m.store.add(midi).device.kind = .midi;
+    m.store.add(other).device.kind = .keyboard;
+    try testing.expect(m.connectedUnpaired(midi));
+    try testing.expect(!m.connectedUnpaired(other));
+    m.store.find(midi).?.ltk[0] = .{ .kind = 0, .central = 0, .size = 16, .ediv = 0, .rand = @splat(0), .value = @splat(0) };
+    try testing.expect(!m.connectedUnpaired(midi));
 }
 
 test "pairing is tried again once, failing as first tries do" {
