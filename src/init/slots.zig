@@ -252,6 +252,9 @@ const removed_settings = [_][]const u8{
     // Passed on to the Touch Display 2's overlay by the firmware: without
     // its touch controller.
     "disable_touchscreen=1",
+    // Full speed all the time: the kernel's cpufreq driver raises and
+    // lowers the clocks with the load now, as on Raspberry Pi OS.
+    "force_turbo=1",
 };
 
 /// config.txt with its os_prefix lines for `slot` (or one added), the
@@ -506,6 +509,8 @@ test "config.txt's os_prefix picks the slot" {
     try std.testing.expectEqualStrings(changed, setOsPrefix(changed, 'b', &again));
     // Taken out.
     try std.testing.expectEqualStrings("os_prefix=slot-b/\nboot_delay=0\ndisplay_auto_detect=1\n", setOsPrefix("os_prefix=slot-a/\ndisable_touchscreen=1\nboot_delay=0\ndisplay_auto_detect=1\n", 'b', &again));
+    var turbo: [128]u8 = undefined;
+    try std.testing.expectEqualStrings("os_prefix=slot-b/\nboot_delay=0\ndisplay_auto_detect=1\n", setOsPrefix("os_prefix=slot-a/\nforce_turbo=1\nboot_delay=0\ndisplay_auto_detect=1\n", 'b', &turbo));
 }
 
 test "a command line's orientations, set or changed" {
