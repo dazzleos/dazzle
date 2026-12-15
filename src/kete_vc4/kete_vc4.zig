@@ -80,6 +80,8 @@ pub const Host = struct {
         /// module's window.zig): for an app that draws smooth gradients
         /// (setup's Finish button), at twice the memory.
         deep_color: bool = false,
+        /// Reads MIDI instruments and controllers (see kete's `MidiHandler`).
+        midi: bool = false,
     };
 
     /// Opens the GPU, and makes a kete app whose windows are opened on the
@@ -127,6 +129,7 @@ pub const Host = struct {
             .display = h.display.display(),
             .on_last_window_closed = options.on_last_window_closed,
             .accessibility = h.reader.sink(),
+            .midi = options.midi,
         });
         h.app.shared.attachRenderer(h.renderer.renderer(), false);
         followThemeOf(h);
