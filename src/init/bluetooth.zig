@@ -47,6 +47,11 @@ const print = sys.print;
 const scan_ns = 60 * std.time.ns_per_s;
 /// How long pairing may take (a number to type, say).
 const pair_ns = 90 * std.time.ns_per_s;
+/// Logs what happened to a device (not while testing).
+fn log(comptime fmt: []const u8, args: anytype) void {
+    if (!builtin.is_test) print(fmt, args);
+}
+
 /// How long a pairing that failed is said to have.
 const failed_ns = 5 * std.time.ns_per_s;
 
@@ -64,7 +69,7 @@ pub fn start() ?linux.pid_t {
         linux.exit(1);
     };
     sys.ignoreBrokenPipes();
-    run() catch |err| print("dazzle: bluetooth: {s}\n", .{@errorName(err)});
+    run() catch |err| print(sys.log_error ++ "dazzle: bluetooth: stopped ({s})\n", .{@errorName(err)});
     linux.exit(1);
 }
 
@@ -504,8 +509,17 @@ const Manager = struct {
                 if (!m.discovering) if (m.scan_until) |until| if (now < until) m.discover();
             },
             .device_found => m.foundDevice(p),
-            .device_connected => if (mgmt.addressOf(p)) |a| m.connected(a, true),
-            .device_disconnected => if (mgmt.addressOf(p)) |a| m.connected(a, false),
+            .device_connected => if (mgmt.addressOf(p)) |a| {
+                if (m.store.find(a) != null) log("dazzle: bluetooth: {f}: connected\n", .{m.label(a)});
+                m.connected(a, true);
+            },
+            .device_disconnected => if (mgmt.addressOf(p)) |a| {
+                if (m.store.find(a) != null) log("dazzle: bluetooth: {f}: disconnected ({s})\n", .{ m.label(a), if (p.len >= 8) mgmt.disconnectReason(p[7]) else "no reason given" });
+                m.connected(a, false);
+            },
+            .connect_failed => if (mgmt.addressOf(p)) |a| {
+                log(sys.log_warning ++ "dazzle: bluetooth: {f}: could not connect ({s})\n", .{ m.label(a), if (p.len >= 8) mgmt.statusText(p[7]) else "failed" });
+            },
             .user_confirm_request => if (mgmt.addressOf(p)) |a| {
                 // A keyboard or mouse has nothing to show: just pair (the
                 // one being paired, and no other: nothing nearby pairs
@@ -520,8 +534,9 @@ const Manager = struct {
                 m.pairing.digits = 6;
             },
             .pin_code_request => if (mgmt.addressOf(p)) |a| m.pinCode(a, p.len >= 8 and p[7] != 0),
-            .auth_failed => if (mgmt.addressOf(p)) |a| if (a.eql(m.pairing.address) and m.pairing.state != .none) {
-                m.pairing.state = .failed;
+            // (Pairing's answer, which follows, says whether it failed.)
+            .auth_failed => if (mgmt.addressOf(p)) |a| {
+                log(sys.log_warning ++ "dazzle: bluetooth: {f}: authentication failed ({s})\n", .{ m.label(a), if (p.len >= 8) mgmt.statusText(p[7]) else "failed" });
             },
             .new_link_key => if (p.len >= 1 + 25) if (mgmt.addressOf(p[1..])) |a| {
                 const k = m.keep(a) orelse return;
@@ -578,14 +593,15 @@ const Manager = struct {
                 if (m.pairing.state != .pairing and m.pairing.state != .typing) return;
                 // 0x13: already paired.
                 if (ans.status == 0 or ans.status == 0x13) {
+                    log("dazzle: bluetooth: {f}: paired\n", .{m.label(m.pairing.address)});
                     m.paired(m.pairing.address);
                 } else if (!m.pairing_retried and (ans.status == mgmt.status_failed or ans.status == mgmt.status_connect_failed or ans.status == mgmt.status_auth_failed)) {
-                    print("dazzle: bluetooth: {f}: pairing failed (0x{x}), trying again\n", .{ m.pairing.address, ans.status });
+                    log(sys.log_warning ++ "dazzle: bluetooth: {f}: could not pair ({s}), trying again\n", .{ m.label(m.pairing.address), mgmt.statusText(ans.status) });
                     m.pairing_retried = true;
                     m.pairing.state = .pairing;
                     m.sendPair(m.pairing.address);
                 } else {
-                    print("dazzle: bluetooth: {f}: pairing failed (0x{x})\n", .{ m.pairing.address, ans.status });
+                    log(sys.log_error ++ "dazzle: bluetooth: {f}: could not pair ({s})\n", .{ m.label(m.pairing.address), mgmt.statusText(ans.status) });
                     m.pairing.state = .failed;
                     if (m.pairing_new) if (m.store.find(m.pairing.address)) |_| m.forgetKept(m.pairing.address);
                 }
@@ -654,6 +670,22 @@ const Manager = struct {
         if (kind != .other) d.kind = kind;
     }
 
+    /// A device, for the log: its address and name, as known.
+    fn label(m: *Manager, a: Address) Label {
+        const name = if (m.store.find(a)) |k| k.device.name() else if (m.foundAt(a)) |d| d.name() else if (a.eql(m.pairing.address)) m.pairing.name() else "";
+        return .{ .address = a, .name = name };
+    }
+
+    const Label = struct {
+        address: Address,
+        name: []const u8,
+
+        pub fn format(l: Label, w: *std.Io.Writer) std.Io.Writer.Error!void {
+            try w.print("{f}", .{l.address});
+            if (l.name.len > 0) try w.print(" \"{s}\"", .{l.name});
+        }
+    };
+
     fn foundAt(m: *Manager, a: Address) ?*proto.Device {
         for (m.found[0..m.found_len]) |*d| if (d.address.eql(a)) return d;
         return null;
@@ -709,6 +741,7 @@ const Manager = struct {
         }
         m.pairing_since = now;
         m.pairing_retried = false;
+        log("dazzle: bluetooth: {f}: pairing\n", .{m.label(a)});
         m.sendPair(a);
     }
 
@@ -947,7 +980,13 @@ const Manager = struct {
             m.scan_until = null;
             m.stopDiscovering();
         };
-        if ((m.pairing.state == .pairing or m.pairing.state == .typing) and now - m.pairing_since > pair_ns) m.cancel();
+        if ((m.pairing.state == .pairing or m.pairing.state == .typing) and now - m.pairing_since > pair_ns) {
+            log(sys.log_error ++ "dazzle: bluetooth: {f}: could not pair (timed out)\n", .{m.label(m.pairing.address)});
+            const p = m.pairing;
+            m.cancel();
+            m.pairing = p;
+            m.pairing.state = .failed;
+        }
         // A failure is said for a few seconds, then forgotten.
         if (m.pairing.state == .failed) {
             const since = m.failed_since orelse now;
@@ -1067,7 +1106,7 @@ fn run() !void {
         server.ready(fds[n..][0..n_server]);
         while (server.next()) |call| {
             if (!proto.isAllowedProgram(call.peer.program())) {
-                print("dazzle: bluetooth: refused {s} (pid {d})\n", .{ call.peer.program(), call.peer.pid });
+                print(sys.log_warning ++ "dazzle: bluetooth: refused {s} (pid {d})\n", .{ call.peer.program(), call.peer.pid });
                 server.fail(call, "denied", "");
                 continue;
             }
@@ -1261,6 +1300,28 @@ test "pairing is tried again once, failing as first tries do" {
     m.pair(a, 0);
     m.answered(.{ .op = .pair_device, .status = 0x0e, .params = &.{} }, 0);
     try testing.expectEqual(.failed, m.pairing.state);
+}
+
+test "a pairing that takes too long fails, and says so in its row" {
+    var m: Manager = .{ .sock = undefined, .store = .{} };
+    const a = Address.parse("00:00:00:00:00:01", .bredr).?;
+    m.pair(a, 0);
+    m.pairing.setName("JBL Go");
+    m.tick(pair_ns + 1);
+    try testing.expectEqual(.failed, m.pairing.state);
+    try testing.expectEqualStrings("JBL Go", m.pairing.name());
+}
+
+test "devices are logged by address and name, and statuses in words" {
+    var m: Manager = .{ .sock = undefined, .store = .{} };
+    const a = Address.parse("9C:51:87:83:9D:EB", .bredr).?;
+    var buf: [64]u8 = undefined;
+    try testing.expectEqualStrings("9C:51:87:83:9D:EB", try std.fmt.bufPrint(&buf, "{f}", .{m.label(a)}));
+    m.store.add(a).device.setName("JBL Go 5");
+    try testing.expectEqualStrings("9C:51:87:83:9D:EB \"JBL Go 5\"", try std.fmt.bufPrint(&buf, "{f}", .{m.label(a)}));
+    try testing.expectEqualStrings("authentication failed", mgmt.statusText(mgmt.status_auth_failed));
+    try testing.expectEqualStrings("unknown status", mgmt.statusText(0x80));
+    try testing.expectEqualStrings("by the device", mgmt.disconnectReason(3));
 }
 
 test "pairing keeps the name of the device found" {

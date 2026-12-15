@@ -90,6 +90,18 @@ pub const status_failed = 0x03;
 pub const status_connect_failed = 0x04;
 pub const status_auth_failed = 0x05;
 
+/// An answer's or event's status, in words (for the log).
+pub fn statusText(status: u8) []const u8 {
+    const words = [_][]const u8{ "done", "unknown command", "not connected", "failed", "could not connect", "authentication failed", "not paired", "no resources", "timed out", "already connected", "busy", "rejected", "not supported", "invalid parameters", "disconnected", "not powered", "cancelled", "invalid adapter", "blocked (RF kill)", "already paired", "permission denied" };
+    return if (status < words.len) words[status] else "unknown status";
+}
+
+/// Why a device disconnected (`device_disconnected`), in words.
+pub fn disconnectReason(reason: u8) []const u8 {
+    const words = [_][]const u8{ "no reason given", "timed out", "by us", "by the device", "authentication failed", "suspending" };
+    return if (reason < words.len) words[reason] else "unknown reason";
+}
+
 /// The actions of `add_device`.
 pub const allow_incoming = 1;
 pub const auto_connect = 2;
