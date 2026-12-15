@@ -177,6 +177,10 @@ pub const Answer = struct {
 
 /// What a device's advertisement (or inquiry result) says: its name, its
 /// class (classic) or appearance (LE), and whether it offers HID over GATT.
+/// The MIDI over Bluetooth LE service (03B80E5A-EDE8-4B33-A751-6CE34EC4C700),
+/// as it is sent (least significant byte first).
+pub const midi_service_uuid = [16]u8{ 0x00, 0xc7, 0xc4, 0x4e, 0xe3, 0x6c, 0x51, 0xa7, 0x33, 0x4b, 0xe8, 0xed, 0x5a, 0x0e, 0xb8, 0x03 };
+
 pub const Eir = struct {
     name: []const u8 = "",
     /// The name is the whole of it (not shortened).
@@ -186,6 +190,8 @@ pub const Eir = struct {
     hid_service: bool = false,
     /// It plays sound (an A2DP sink).
     audio_sink: bool = false,
+    /// It is a MIDI instrument or controller (MIDI over Bluetooth LE).
+    midi_service: bool = false,
 
     pub fn parse(data: []const u8) Eir {
         var e: Eir = .{};
@@ -206,6 +212,13 @@ pub const Eir = struct {
                             0x110b => e.audio_sink = true,
                             else => {},
                         }
+                    }
+                },
+                // 128-bit service UUIDs (some, or all).
+                0x06, 0x07 => {
+                    var k: usize = 0;
+                    while (k + 16 <= v.len) : (k += 16) {
+                        if (std.mem.eql(u8, v[k..][0..16], &midi_service_uuid)) e.midi_service = true;
                     }
                 },
                 0x08 => if (!e.complete_name) {
@@ -230,7 +243,7 @@ pub const Eir = struct {
     }
 
     /// What it is: a keyboard, a mouse, another input device, headphones or
-    /// a speaker, or something else (which is not shown).
+    /// a speaker, a MIDI instrument, or something else (which is not shown).
     pub fn kind(e: Eir) DeviceKind {
         if (e.class) |c| {
             // Peripheral (major class 5): keyboard, pointing device, both,
@@ -257,6 +270,7 @@ pub const Eir = struct {
         }
         if (e.hid_service) return .input;
         if (e.audio_sink) return .audio;
+        if (e.midi_service) return .midi;
         return .other;
     }
 };
@@ -298,6 +312,8 @@ test "an advertisement says what a device is called and what it is" {
     try testing.expectEqual(DeviceKind.audio, Eir.parse(&.{ 0x03, 0x03, 0x0b, 0x11 }).kind());
     // A camera (audio/video, minor class 13) is not shown.
     try testing.expectEqual(DeviceKind.other, Eir.parse(&.{ 0x04, 0x0d, 0x34, 0x04, 0x00 }).kind());
+    // A MIDI keyboard: the MIDI service, among all its 128-bit ones.
+    try testing.expectEqual(DeviceKind.midi, Eir.parse(&([_]u8{ 0x11, 0x07 } ++ midi_service_uuid)).kind());
     // A field longer than what is left is not read.
     try testing.expectEqualStrings("", Eir.parse(&.{ 0x09, 0x09, 'a' }).name);
 }

@@ -6,7 +6,8 @@
 //! them; likewise the camera's nodes (/dev/videoN, /dev/v4l-subdevN,
 //! /dev/mediaN), which the Camera app uses, the ALSA audio nodes
 //! (/dev/snd/controlCN, /dev/snd/pcmCNDNp, /dev/snd/pcmCNDNc,
-//! /dev/snd/timer), which Settings and media playback use, the GPIO's
+//! /dev/snd/timer), which Settings and media playback use, the MIDI
+//! sequencer (/dev/snd/seq), which MIDI programs use, the GPIO's
 //! (/dev/gpiochipN, and /dev/gpiomem, its registers), which Settings uses,
 //! and the I2C buses and serial ports (/dev/i2c-N, /dev/ttyUSBN,
 //! /dev/ttyACMN and the header's UART), which the Data Logger reads. Init
@@ -73,7 +74,7 @@ const max_scanned = 32;
 const user_devices = [_][]const u8{ "input/event", "video", "v4l-subdev", "media", "gpiochip", "gpiomem", "i2c-", "ttyUSB", "ttyACM", "ttyAMA", "ttyS", "snd/controlC" };
 
 /// Device nodes the user gets that are not numbered.
-const single_devices = [_][]const u8{ "gpiomem", "snd/timer" };
+const single_devices = [_][]const u8{ "gpiomem", "snd/timer", "snd/seq" };
 
 /// Whether `devname` is an ALSA PCM node (`snd/pcmC<card>D<dev><p|c>`).
 fn isSndPcm(devname: []const u8) bool {
@@ -143,7 +144,8 @@ test "the camera's and audio uevents" {
     try std.testing.expectEqualStrings("snd/pcmC0D0p", userDevice("add@/x\x00ACTION=add\x00DEVNAME=snd/pcmC0D0p\x00").?);
     try std.testing.expectEqualStrings("snd/pcmC1D0c", userDevice("add@/x\x00ACTION=add\x00DEVNAME=snd/pcmC1D0c\x00").?);
     try std.testing.expectEqualStrings("snd/timer", userDevice("add@/x\x00ACTION=add\x00DEVNAME=snd/timer\x00").?);
-    try std.testing.expect(userDevice("add@/x\x00ACTION=add\x00DEVNAME=snd/seq\x00") == null);
+    try std.testing.expectEqualStrings("snd/seq", userDevice("add@/x\x00ACTION=add\x00DEVNAME=snd/seq\x00").?);
+    try std.testing.expect(userDevice("add@/x\x00ACTION=add\x00DEVNAME=snd/seqfoo\x00") == null);
     // Not "videofoo", nor others.
     try std.testing.expect(userDevice("add@/x\x00ACTION=add\x00DEVNAME=videofoo\x00") == null);
     try std.testing.expect(userDevice("add@/x\x00ACTION=add\x00DEVNAME=mmcblk0\x00") == null);

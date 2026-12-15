@@ -117,6 +117,8 @@ pub const DeviceKind = enum {
     input,
     /// Headphones or a speaker (classic Bluetooth's A2DP).
     audio,
+    /// A MIDI instrument or controller (MIDI over Bluetooth LE).
+    midi,
     other,
 };
 

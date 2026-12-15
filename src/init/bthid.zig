@@ -10,12 +10,14 @@
 //! from it, are written back). That runs in a process of its own for as
 //! long as the device is connected (`runLe`), which also says how full
 //! its battery is, and whether it is charging, as they change (from the
-//! Battery Service, or Logitech's HID++).
+//! Battery Service, or Logitech's HID++). An LE MIDI instrument, which
+//! has no HID service, is passed to btmidi.zig instead.
 
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys");
 const mgmt = @import("btmgmt.zig");
+const btmidi = @import("btmidi.zig");
 
 const Address = sys.bluetooth.Address;
 const print = sys.print;
@@ -70,7 +72,7 @@ pub fn connectL2cap(a: Address, psm: u16, cid: u16, level: u8, timeout_ms: i32) 
 }
 
 /// One packet from `fd`, waiting at most `timeout_ms`.
-fn recv(fd: linux.fd_t, buf: []u8, timeout_ms: i32) ![]u8 {
+pub fn recv(fd: linux.fd_t, buf: []u8, timeout_ms: i32) ![]u8 {
     var pfd = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
     if (linux.poll(&pfd, 1, timeout_ms) == 0) return error.TimedOut;
     const rc = linux.read(fd, buf.ptr, buf.len);
@@ -371,7 +373,7 @@ const att_mtu_req = 0x02;
 const att_mtu_rsp = 0x03;
 const att_find_info_req = 0x04;
 const att_find_info_rsp = 0x05;
-const att_read_type_req = 0x08;
+pub const att_read_type_req = 0x08;
 const att_read_type_rsp = 0x09;
 const att_read_req = 0x0a;
 const att_read_rsp = 0x0b;
@@ -381,24 +383,24 @@ const att_read_group_req = 0x10;
 const att_read_group_rsp = 0x11;
 const att_write_req = 0x12;
 const att_write_rsp = 0x13;
-const att_notify = 0x1b;
-const att_indicate = 0x1d;
+pub const att_notify = 0x1b;
+pub const att_indicate = 0x1d;
 const att_confirm = 0x1e;
 const att_write_cmd = 0x52;
 
 const uuid_primary = 0x2800;
-const uuid_characteristic = 0x2803;
+pub const uuid_characteristic = 0x2803;
 const uuid_hid = 0x1812;
 const uuid_report_map = 0x2a4b;
 const uuid_report = 0x2a4d;
 const uuid_protocol_mode = 0x2a4e;
 const uuid_report_reference = 0x2908;
-const uuid_cccd = 0x2902;
+pub const uuid_cccd = 0x2902;
 const uuid_battery = 0x180f;
 const uuid_battery_level = 0x2a19;
 const uuid_battery_level_status = 0x2bed;
 /// A characteristic's properties: it notifies, or indicates.
-const prop_notify = 0x10;
+pub const prop_notify = 0x10;
 const prop_indicate = 0x20;
 
 /// A 16-bit UUID, written as 2 bytes or (on the Bluetooth base UUID) 16.
@@ -412,7 +414,7 @@ pub fn uuid16(bytes: []const u8) ?u16 {
 
 /// The ATT bearer to a device: requests answered (and, meanwhile, what
 /// the device asks of Dazzle refused).
-const Att = struct {
+pub const Att = struct {
     fd: linux.fd_t,
     mtu: u16 = 23,
     buf: [517]u8 = undefined,
@@ -435,7 +437,7 @@ const Att = struct {
 
     /// What the device asks or tells, when it is not an answer: its MTU
     /// is taken, other requests are refused, indications confirmed.
-    fn answerPeer(a: *Att, pdu: []const u8) void {
+    pub fn answerPeer(a: *Att, pdu: []const u8) void {
         switch (pdu[0]) {
             att_mtu_req => {
                 const rsp = [_]u8{ att_mtu_rsp, @truncate(our_mtu), our_mtu >> 8 };
@@ -451,7 +453,7 @@ const Att = struct {
         }
     }
 
-    fn read(a: *Att, handle: u16, out: []u8) ![]u8 {
+    pub fn read(a: *Att, handle: u16, out: []u8) ![]u8 {
         var req = [_]u8{ att_read_req, 0, 0 };
         std.mem.writeInt(u16, req[1..3], handle, .little);
         var rsp = try a.request(&req, att_read_rsp);
@@ -472,7 +474,7 @@ const Att = struct {
         return out[0..len];
     }
 
-    fn write(a: *Att, handle: u16, value: []const u8) !void {
+    pub fn write(a: *Att, handle: u16, value: []const u8) !void {
         var req: [64]u8 = undefined;
         req[0] = att_write_req;
         std.mem.writeInt(u16, req[1..3], handle, .little);
@@ -480,7 +482,7 @@ const Att = struct {
         _ = try a.request(req[0 .. 3 + value.len], att_write_rsp);
     }
 
-    fn writeCommand(a: *Att, handle: u16, value: []const u8) void {
+    pub fn writeCommand(a: *Att, handle: u16, value: []const u8) void {
         var req: [517]u8 = undefined;
         const n = @min(value.len, a.mtu - 3);
         req[0] = att_write_cmd;
@@ -492,7 +494,7 @@ const Att = struct {
     /// The attributes in [start, end] by type `uuid` (a Read By Type or
     /// Read By Group Type): calls `f(ctx, handle, rest)` for each, where
     /// `rest` is what follows its handle.
-    fn eachOfType(a: *Att, op: u8, start: u16, end: u16, uuid: u16, ctx: anytype, comptime f: fn (@TypeOf(ctx), u16, []const u8) void) !void {
+    pub fn eachOfType(a: *Att, op: u8, start: u16, end: u16, uuid: u16, ctx: anytype, comptime f: fn (@TypeOf(ctx), u16, []const u8) void) !void {
         var from = start;
         while (from <= end) {
             var req = [_]u8{ op, 0, 0, 0, 0, 0, 0 };
@@ -519,7 +521,7 @@ const Att = struct {
     }
 
     /// The descriptors in [start, end] (16-bit UUIDs): `f(ctx, handle, uuid)`.
-    fn eachDescriptor(a: *Att, start: u16, end: u16, ctx: anytype, comptime f: fn (@TypeOf(ctx), u16, u16) void) !void {
+    pub fn eachDescriptor(a: *Att, start: u16, end: u16, ctx: anytype, comptime f: fn (@TypeOf(ctx), u16, u16) void) !void {
         var from = start;
         while (from <= end and from != 0) {
             var req = [_]u8{ att_find_info_req, 0, 0, 0, 0 };
@@ -544,7 +546,7 @@ const Att = struct {
 };
 
 const our_mtu: u16 = 185;
-var last_error: u8 = 0;
+pub var last_error: u8 = 0;
 
 /// A HID service of an LE device, as found.
 const Service = struct {
@@ -589,11 +591,13 @@ fn runLeOrFail(a: Address, name: []const u8, local: Address, out: linux.fd_t) !v
     var services: [2]Service = undefined;
     var n_services: usize = 0;
     var battery_range: ?[2]u16 = null;
-    const Found = struct { list: *[2]Service, len: *usize, battery: *?[2]u16 };
-    try att.eachOfType(att_read_group_req, 1, 0xffff, uuid_primary, Found{ .list = &services, .len = &n_services, .battery = &battery_range }, struct {
+    var midi_range: ?[2]u16 = null;
+    const Found = struct { list: *[2]Service, len: *usize, battery: *?[2]u16, midi: *?[2]u16 };
+    try att.eachOfType(att_read_group_req, 1, 0xffff, uuid_primary, Found{ .list = &services, .len = &n_services, .battery = &battery_range, .midi = &midi_range }, struct {
         fn f(c: Found, handle: u16, rest: []const u8) void {
             if (rest.len < 4) return;
             const end = std.mem.readInt(u16, rest[0..2], .little);
+            if (std.mem.eql(u8, rest[2..], &mgmt.midi_service_uuid)) c.midi.* = .{ handle, end };
             switch (uuid16(rest[2..]) orelse return) {
                 uuid_hid => if (c.len.* < c.list.len) {
                     c.list[c.len.*] = .{ .start = handle, .end = end };
@@ -606,6 +610,8 @@ fn runLeOrFail(a: Address, name: []const u8, local: Address, out: linux.fd_t) !v
             }
         }
     }.f);
+    // A MIDI instrument: made an ALSA sequencer client instead.
+    if (n_services == 0) if (midi_range) |range| return btmidi.run(&att, range[0], range[1], name, out);
     if (n_services == 0) return error.NotHid;
 
     for (services[0..n_services]) |*s| try findReports(&att, s);
