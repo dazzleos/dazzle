@@ -83,6 +83,12 @@ pub const setting_powered: u32 = 1 << 0;
 /// I/O capabilities: Dazzle has a screen and a keyboard (a number to type
 /// on a keyboard being paired is shown).
 pub const io_keyboard_display = 4;
+/// Answers' statuses: it failed (as an LE device's pairing that went
+/// unanswered does); it could not be connected to; it would not be paired
+/// with (or with the key it has).
+pub const status_failed = 0x03;
+pub const status_connect_failed = 0x04;
+pub const status_auth_failed = 0x05;
 
 /// The actions of `add_device`.
 pub const allow_incoming = 1;

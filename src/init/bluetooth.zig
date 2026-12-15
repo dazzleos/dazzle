@@ -372,6 +372,9 @@ const Manager = struct {
     failed_since: ?u64 = null,
     /// Whether the device being paired was not paired before.
     pairing_new: bool = false,
+    /// Whether pairing was tried again, having failed as a first try often
+    /// does (a speaker with our old key, a device slow to answer).
+    pairing_retried: bool = false,
     children: [max_known]?Child = @splat(null),
     /// Devices' batteries as their kernel drivers have them.
     kernel_batteries: [max_known]?KernelBattery = @splat(null),
@@ -576,7 +579,12 @@ const Manager = struct {
                 // 0x13: already paired.
                 if (ans.status == 0 or ans.status == 0x13) {
                     m.paired(m.pairing.address);
-                } else if (m.pairing.state != .none) {
+                } else if (!m.pairing_retried and (ans.status == mgmt.status_failed or ans.status == mgmt.status_connect_failed or ans.status == mgmt.status_auth_failed)) {
+                    print("dazzle: bluetooth: {f}: pairing failed (0x{x}), trying again\n", .{ m.pairing.address, ans.status });
+                    m.pairing_retried = true;
+                    m.pairing.state = .pairing;
+                    m.sendPair(m.pairing.address);
+                } else {
                     print("dazzle: bluetooth: {f}: pairing failed (0x{x})\n", .{ m.pairing.address, ans.status });
                     m.pairing.state = .failed;
                     if (m.pairing_new) if (m.store.find(m.pairing.address)) |_| m.forgetKept(m.pairing.address);
@@ -700,6 +708,11 @@ const Manager = struct {
             m.pairing.kind = d.kind;
         }
         m.pairing_since = now;
+        m.pairing_retried = false;
+        m.sendPair(a);
+    }
+
+    fn sendPair(m: *Manager, a: Address) void {
         var p: [8]u8 = undefined;
         p[0..7].* = mgmt.addressParams(a);
         p[7] = mgmt.io_keyboard_display;
@@ -1233,6 +1246,21 @@ test "a failed pairing is said for a few seconds, then forgotten" {
     try testing.expectEqual(.failed, m.pairing.state);
     m.tick(15 * std.time.ns_per_s);
     try testing.expectEqual(.none, m.pairing.state);
+}
+
+test "pairing is tried again once, failing as first tries do" {
+    var m: Manager = .{ .sock = undefined, .store = .{} };
+    const a = Address.parse("00:00:00:00:00:01", .bredr).?;
+    m.pair(a, 0);
+    const failed: mgmt.Answer = .{ .op = .pair_device, .status = mgmt.status_auth_failed, .params = &.{} };
+    m.answered(failed, 0);
+    try testing.expectEqual(.pairing, m.pairing.state);
+    m.answered(failed, 0);
+    try testing.expectEqual(.failed, m.pairing.state);
+    // Something else wrong: not tried again.
+    m.pair(a, 0);
+    m.answered(.{ .op = .pair_device, .status = 0x0e, .params = &.{} }, 0);
+    try testing.expectEqual(.failed, m.pairing.state);
 }
 
 test "pairing keeps the name of the device found" {
