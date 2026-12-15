@@ -481,7 +481,9 @@ const Manager = struct {
     }
 
     fn discover(m: *Manager) void {
-        if (!m.powered or m.discovering or m.pairing.state == .pairing or m.pairing.state == .typing) return;
+        // Not while pairing or connecting: the kernel connects to an LE
+        // device only once scanning stops.
+        if (!m.powered or m.discovering or m.pairing.state == .pairing or m.pairing.state == .typing or m.pairing.state == .connecting) return;
         m.send(.start_discovery, &.{7});
         m.discovering = true;
     }
