@@ -76,7 +76,12 @@ pub fn recv(fd: linux.fd_t, buf: []u8, timeout_ms: i32) ![]u8 {
     var pfd = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
     if (linux.poll(&pfd, 1, timeout_ms) == 0) return error.TimedOut;
     const rc = linux.read(fd, buf.ptr, buf.len);
-    if (linux.errno(rc) != .SUCCESS) return sys.errorFromErrno(linux.errno(rc));
+    switch (linux.errno(rc)) {
+        .SUCCESS => {},
+        // The link lost (the manager logs why): as if closed.
+        .TIMEDOUT, .CONNRESET, .NOTCONN, .HOSTDOWN => return error.Disconnected,
+        else => |e| return sys.errorFromErrno(e),
+    }
     if (rc == 0) return error.Disconnected;
     return buf[0..rc];
 }
@@ -573,7 +578,10 @@ const Service = struct {
 /// disconnects. Writes "ready" to `out` once they are made. Exits.
 pub fn runLe(a: Address, name: []const u8, local: Address, out: linux.fd_t) noreturn {
     runLeOrFail(a, name, local, out) catch |err| {
-        if (err != error.Disconnected) print(sys.log_warning ++ "dazzle: bluetooth: {f}: {s} (ATT error 0x{x})\n", .{ a, @errorName(err), last_error });
+        if (err == error.AttError)
+            print(sys.log_warning ++ "dazzle: bluetooth: {f}: cannot set it up (ATT error 0x{x})\n", .{ a, last_error })
+        else if (err != error.Disconnected)
+            print(sys.log_warning ++ "dazzle: bluetooth: {f}: cannot set it up ({s})\n", .{ a, @errorName(err) });
         linux.exit(1);
     };
     linux.exit(0);

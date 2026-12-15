@@ -518,7 +518,11 @@ const Manager = struct {
                 m.connected(a, false);
             },
             .connect_failed => if (mgmt.addressOf(p)) |a| {
-                log(sys.log_warning ++ "dazzle: bluetooth: {f}: could not connect ({s})\n", .{ m.label(a), if (p.len >= 8) mgmt.statusText(p[7]) else "failed" });
+                // (Its status is most often just that: not said twice.)
+                if (p.len >= 8 and p[7] != mgmt.status_connect_failed)
+                    log(sys.log_warning ++ "dazzle: bluetooth: {f}: could not connect ({s})\n", .{ m.label(a), mgmt.statusText(p[7]) })
+                else
+                    log(sys.log_warning ++ "dazzle: bluetooth: {f}: could not connect\n", .{m.label(a)});
             },
             .user_confirm_request => if (mgmt.addressOf(p)) |a| {
                 // A keyboard or mouse has nothing to show: just pair (the
