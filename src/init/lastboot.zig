@@ -27,7 +27,8 @@ pub fn logIfCrashed() void {
     var crash_buf: [16 * 1024]u8 = undefined;
     if (readEnd(dir ++ "/dmesg-ramoops-0", &crash_buf)) |crash| {
         print(sys.log_warning ++ "dazzle: the kernel crashed last time:\n", .{});
-        logLast(crash);
+        var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, report(crash), "\n"), '\n');
+        while (lines.next()) |line| print("dazzle: (last time) {s}\n", .{line});
         _ = linux.unlink(dir ++ "/dmesg-ramoops-0");
     }
 }
@@ -46,6 +47,13 @@ fn readEnd(path: [*:0]const u8, buf: []u8) ?[]const u8 {
         len += rc;
     }
     return if (len == 0) null else buf[0..len];
+}
+
+/// A crash record's report: from its first "cut here" (where the kernel
+/// starts saying what went wrong), or its last lines if it has none.
+fn report(crash: []const u8) []const u8 {
+    const start = std.mem.indexOf(u8, crash, "8<--- cut here") orelse std.mem.indexOf(u8, crash, "------------[ cut here ]") orelse return lastLines(crash, lines_logged).buffer;
+    return crash[std.mem.lastIndexOfScalar(u8, crash[0..start], '\n') orelse 0 ..];
 }
 
 /// Whether a start's log ends with it restarting or turning off
@@ -102,4 +110,12 @@ test "a file's end: its last bytes when it is bigger than the buffer, all of it 
     var big: [256]u8 = undefined;
     try std.testing.expectEqualSlices(u8, &data, readEnd(name, &big).?);
     try std.testing.expect(readEnd("/tmp/dazzle-lastboot-none", &big) == null);
+}
+
+test "a crash record's report starts where the kernel says what went wrong" {
+    const crash = "Panic#1 Part1\n<6>[ 1.0] usb 1-1: hub\n<1>[ 2.0] 8<--- cut here ---\n<1>[ 2.0] Unable to handle kernel paging request\n<0>[ 2.1] Kernel panic\n";
+    try std.testing.expect(std.mem.startsWith(u8, std.mem.trimStart(u8, report(crash), "\n"), "<1>[ 2.0] 8<--- cut here"));
+    try std.testing.expect(std.mem.endsWith(u8, report(crash), "Kernel panic\n"));
+    // None: its last lines (here, all of them).
+    try std.testing.expectEqualStrings("a\nb\nc", report("a\nb\nc"));
 }
