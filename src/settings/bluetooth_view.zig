@@ -104,7 +104,7 @@ fn pairingBanner(self: *const Settings, b: Builder, r: *const bt.Report) ?kete.W
     const t = cx.theme();
     const p = r.pairing;
     if (p.state == .none or p.state == .done) return null;
-    const name = if (r.find(p.address)) |d| nameOf(d) else locale.text("Unnamed device");
+    const name = if (p.name_len > 0) p.name() else if (r.find(p.address)) |d| nameOf(d) else locale.text("Unnamed device");
     // The passkey, with its leading zeros (or a PIN, as long as it is).
     var digits_buf: [16]u8 = undefined;
     const n = @min(p.digits, digits_buf.len);

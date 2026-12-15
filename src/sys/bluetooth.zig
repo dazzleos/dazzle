@@ -137,18 +137,26 @@ pub const Device = struct {
     }
 
     pub fn setName(d: *Device, n: []const u8) void {
-        // Whole UTF-8 characters only.
-        var len = @min(n.len, d.name_buf.len);
-        while (len > 0 and len < n.len and n[len] & 0xc0 == 0x80) len -= 1;
-        d.name_len = @intCast(len);
-        @memcpy(d.name_buf[0..len], n[0..len]);
+        d.name_len = copyName(&d.name_buf, n);
     }
 };
+
+/// `n` in `buf`, cut to whole UTF-8 characters if it is too long: its length.
+fn copyName(buf: *[max_name]u8, n: []const u8) u8 {
+    var len = @min(n.len, buf.len);
+    while (len > 0 and len < n.len and n[len] & 0xc0 == 0x80) len -= 1;
+    @memcpy(buf[0..len], n[0..len]);
+    return @intCast(len);
+}
 
 /// Pairing with a device: under way, waiting for a number to be typed on
 /// it, or how it ended.
 pub const Pairing = struct {
     address: Address = .{},
+    /// The device's name (it may be gone from those found by the time
+    /// pairing ends).
+    name_buf: [max_name]u8 = @splat(0),
+    name_len: u8 = 0,
     state: State = .none,
     /// The number to type on the keyboard (then Enter), while `typing`.
     passkey: u32 = 0,
@@ -157,6 +165,14 @@ pub const Pairing = struct {
     /// A PIN (legacy pairing) rather than a six-digit passkey: `passkey`
     /// has `digits` digits.
     digits: u8 = 6,
+
+    pub fn name(p: *const Pairing) []const u8 {
+        return p.name_buf[0..p.name_len];
+    }
+
+    pub fn setName(p: *Pairing, n: []const u8) void {
+        p.name_len = copyName(&p.name_buf, n);
+    }
 
     pub const State = enum {
         none,

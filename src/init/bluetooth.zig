@@ -691,6 +691,7 @@ const Manager = struct {
         m.stopDiscovering();
         m.pairing_new = m.store.find(a) == null;
         m.pairing = .{ .address = a, .state = .pairing };
+        if (m.foundAt(a) orelse if (m.store.find(a)) |k| &k.device else null) |d| m.pairing.setName(d.name());
         m.pairing_since = now;
         var p: [8]u8 = undefined;
         p[0..7].* = mgmt.addressParams(a);
@@ -1207,6 +1208,18 @@ test "a controller's battery, as its kernel driver says" {
     }.f;
     m.uevent("remove@" ++ path ++ "\x00ACTION=remove\x00DEVPATH=" ++ path ++ "\x00SUBSYSTEM=power_supply\x00", gone);
     try testing.expect(m.report().battery[0] == null);
+}
+
+test "pairing keeps the name of the device found" {
+    var m: Manager = .{ .sock = undefined, .store = .{} };
+    const a = Address.parse("00:00:00:00:00:01", .le_public).?;
+    m.found[0] = .{ .address = a, .kind = .midi };
+    m.found[0].setName("SMK25V2");
+    m.found_len = 1;
+    m.pair(a, 0);
+    // Found no more (scanning stopped), it is still named.
+    m.found_len = 0;
+    try testing.expectEqualStrings("SMK25V2", m.pairing.name());
 }
 
 test "pairing is agreed to only with the device being paired, while it is" {
