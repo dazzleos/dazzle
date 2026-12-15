@@ -1,7 +1,9 @@
 //! The Bluetooth page: the devices paired (connected or not; each can be
-//! forgotten), and adding another: those
-//! found while looking, each to pair with, and, as a keyboard pairs, the
-//! number to type on it.
+//! forgotten), and adding another: those found while looking, each to pair
+//! with. A device being paired is in the list from the start, where it
+//! stays once paired: how pairing goes (with, for a keyboard, the number to
+//! type on it) is said in its row, so nothing else moves. If it fails, its
+//! row says so for a few seconds, then goes.
 
 const std = @import("std");
 const kete = @import("kete");
@@ -38,12 +40,18 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
         return b.page(rows.items);
     }
 
-    if (pairingBanner(self, b, r)) |w| rows.append(a, w) catch {};
-
     // Those paired, in a card (a row saying there are none, if none).
     rows.append(a, heading(b, locale.text("Devices"))) catch {};
     var paired: std.ArrayList(kete.Widget) = .empty;
+    const pairing = pairingShown(r);
+    var pairing_listed = false;
     for (r.slice(), r.battery[0..r.len], r.power[0..r.len]) |*d, battery, power| if (d.paired) {
+        // Paired before, and being paired again: how that goes.
+        if (pairing) |p| if (p.address.eql(d.address)) {
+            paired.append(a, pairingRow(self, b, p, d)) catch {};
+            pairing_listed = true;
+            continue;
+        };
         const forget = cx.make(kete.OutlinedButton{
             .label = locale.text("Forget"),
             .on_press = if (self.actions) |acts| .of(act(cx, acts, d.address), Act.forget) else null,
@@ -59,6 +67,8 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
             }) else forget,
         })) catch {};
     };
+    // A new one, after them (where it stays once paired).
+    if (pairing) |p| if (!pairing_listed) paired.append(a, pairingRow(self, b, p, r.find(p.address))) catch {};
     if (paired.items.len == 0) paired.append(a, cx.make(kete.ListItem{
         .headline = locale.text("No devices connected"),
         .leading_icon = .bluetooth,
@@ -78,6 +88,8 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
         }) catch &.{} })) catch {};
         const busy = r.pairing.state == .pairing or r.pairing.state == .typing;
         for (r.slice()) |*d| if (!d.paired) {
+            // Being paired: in the list above.
+            if (pairing) |p| if (p.address.eql(d.address)) continue;
             rows.append(a, cx.make(kete.ListItem{
                 .headline = nameOf(d),
                 .leading_icon = kindIcon(d.kind),
@@ -97,14 +109,22 @@ pub fn build(self: *const Settings, b: Builder, state: *State) kete.Widget {
     return b.page(rows.items);
 }
 
-/// How pairing goes, above the list: under way, the number to type, or
-/// that it failed (once done, the device is in the list).
-fn pairingBanner(self: *const Settings, b: Builder, r: *const bt.Report) ?kete.Widget {
+/// The pairing to show in the list: under way, or failed (until the
+/// manager forgets it).
+fn pairingShown(r: *const bt.Report) ?*const bt.Pairing {
+    return switch (r.pairing.state) {
+        .none, .done => null,
+        else => &r.pairing,
+    };
+}
+
+/// A device's row while it pairs: how it goes, the number to type (for a
+/// keyboard) and Cancel; or that it failed. `d` is the device, if listed.
+fn pairingRow(self: *const Settings, b: Builder, p: *const bt.Pairing, d: ?*const bt.Device) kete.Widget {
     const cx = b.cx;
     const t = cx.theme();
-    const p = r.pairing;
-    if (p.state == .none or p.state == .done) return null;
-    const name = if (p.name_len > 0) p.name() else if (r.find(p.address)) |d| nameOf(d) else locale.text("Unnamed device");
+    const name = if (p.name_len > 0) p.name() else if (d) |x| nameOf(x) else locale.text("Unnamed device");
+    const kind = if (d) |x| (if (x.kind != .other) x.kind else p.kind) else p.kind;
     // The passkey, with its leading zeros (or a PIN, as long as it is).
     var digits_buf: [16]u8 = undefined;
     const n = @min(p.digits, digits_buf.len);
@@ -113,30 +133,29 @@ fn pairingBanner(self: *const Settings, b: Builder, r: *const bt.Report) ?kete.W
         digits_buf[n - 1 - i] = '0' + @as(u8, @intCast(v % 10));
         v /= 10;
     }
-    const digits = digits_buf[0..n];
-    const text = switch (p.state) {
-        .none, .done => unreachable,
-        .pairing, .connecting => locale.bufPrint(cx.arena.alloc(u8, 160) catch return null, "Pairing with {s}…", .{name}),
-        .typing => locale.bufPrint(cx.arena.alloc(u8, 200) catch return null, "Type {s} on the keyboard, then press Enter", .{digits}),
-        .failed => locale.bufPrint(cx.arena.alloc(u8, 160) catch return null, "Could not pair with {s}", .{name}),
-    };
-    const busy = p.state == .pairing or p.state == .typing or p.state == .connecting;
-    var children: std.ArrayList(kete.Widget) = .empty;
-    if (busy) children.append(cx.arena, cx.make(kete.Spinner{ .size = 20 })) catch {};
-    children.append(cx.arena, cx.make(kete.Expanded{ .child = cx.make(kete.Column{ .spacing = 6, .cross_axis_alignment = .stretch, .children = cx.arena.dupe(kete.Widget, &.{
-        b.value(text),
-        // The number, big, to read across the room.
-        if (p.state == .typing) cx.make(kete.Text{ .text = cx.arena.dupe(u8, digits) catch "", .style = .{ .size = 40, .color = t.primary } }) else cx.make(kete.SizedBox.empty),
-    }) catch &.{} }) })) catch {};
-    if (p.state == .pairing or p.state == .typing) children.append(cx.arena, cx.make(kete.TextButton{
+    const digits = cx.arena.dupe(u8, digits_buf[0..n]) catch "";
+    var trailing: std.ArrayList(kete.Widget) = .empty;
+    switch (p.state) {
+        .pairing, .typing, .connecting => trailing.append(cx.arena, cx.make(kete.Spinner{ .size = 20 })) catch {},
+        else => trailing.append(cx.arena, cx.make(kete.Icon{ .icon = .error_outline, .size = 24, .color = t.@"error" })) catch {},
+    }
+    // The number, big, to read across the room.
+    if (p.state == .typing) trailing.append(cx.arena, cx.make(kete.Text{ .text = digits, .style = .{ .size = 28, .color = t.primary }, .wrap = false })) catch {};
+    if (p.state == .pairing or p.state == .typing) trailing.append(cx.arena, cx.make(kete.TextButton{
         .label = locale.text("Cancel"),
         .on_press = if (self.actions) |acts| .of(act(cx, acts, .{}), Act.cancel) else null,
     })) catch {};
-    return cx.make(kete.RoundedBox{ .color = t.surface_container_highest, .child = cx.make(kete.Padding{ .padding = .all(16), .child = cx.make(kete.Row{
-        .spacing = 12,
-        .cross_axis_alignment = .center,
-        .children = children.items,
-    }) }) });
+    return cx.make(kete.ListItem{
+        .headline = name,
+        .supporting_text = switch (p.state) {
+            .pairing => locale.text("Pairing…"),
+            .typing => locale.text("Type the number on the keyboard, then press Enter"),
+            .connecting => locale.text("Connecting…"),
+            else => locale.text("Could not pair"),
+        },
+        .leading_icon = kindIcon(kind),
+        .trailing = cx.make(kete.Row{ .cross_axis_alignment = .center, .spacing = 16, .children = trailing.items }),
+    });
 }
 
 fn heading(b: Builder, text: []const u8) kete.Widget {
@@ -271,11 +290,25 @@ test "the Bluetooth page: those paired, those found to pair with, and the number
     try testing.expect(actions.bluetooth.?.pair.eql(r.devices[1].address));
     actions = .{};
 
-    // It asks for a number: shown, leading zeros and all.
+    // It asks for a number: shown in its row, leading zeros and all, and
+    // it is no longer among those found.
     r.pairing = .{ .address = r.devices[1].address, .state = .typing, .passkey = 42, .digits = 6 };
     Draw(u, d, &r, &actions, &n);
-    try testing.expect(view.findText(u.root.?, "Type 000042 on the keyboard, then press Enter") != null);
+    try testing.expect(view.findText(u.root.?, "Type the number on the keyboard, then press Enter") != null);
     try testing.expect(view.findText(u.root.?, "000042") != null);
+    try testing.expect(view.findText(u.root.?, "Pair") == null);
+    try testing.expect(!view.overflows(u.root.?));
+
+    // It failed: its row says so (with the name it had, though no longer
+    // found).
+    r.pairing.state = .failed;
+    r.pairing.setName("Travel Keyboard");
+    r.scanning = false;
+    r.len = 1;
+    Draw(u, d, &r, &actions, &n);
+    try testing.expect(view.findText(u.root.?, "Travel Keyboard") != null);
+    try testing.expect(view.findText(u.root.?, "Could not pair") != null);
+    r.pairing = .{};
 
     // Forget the mouse.
     view.click(u, view.findText(u.root.?, "Forget").?);

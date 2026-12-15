@@ -47,6 +47,8 @@ const print = sys.print;
 const scan_ns = 60 * std.time.ns_per_s;
 /// How long pairing may take (a number to type, say).
 const pair_ns = 90 * std.time.ns_per_s;
+/// How long a pairing that failed is said to have.
+const failed_ns = 5 * std.time.ns_per_s;
 
 pub fn start() ?linux.pid_t {
     const rc = linux.fork();
@@ -366,6 +368,8 @@ const Manager = struct {
     found_len: usize = 0,
     pairing: proto.Pairing = .{},
     pairing_since: u64 = 0,
+    /// When pairing was seen to have failed (it is said for `failed_ns`).
+    failed_since: ?u64 = null,
     /// Whether the device being paired was not paired before.
     pairing_new: bool = false,
     children: [max_known]?Child = @splat(null),
@@ -691,7 +695,10 @@ const Manager = struct {
         m.stopDiscovering();
         m.pairing_new = m.store.find(a) == null;
         m.pairing = .{ .address = a, .state = .pairing };
-        if (m.foundAt(a) orelse if (m.store.find(a)) |k| &k.device else null) |d| m.pairing.setName(d.name());
+        if (m.foundAt(a) orelse if (m.store.find(a)) |k| &k.device else null) |d| {
+            m.pairing.setName(d.name());
+            m.pairing.kind = d.kind;
+        }
         m.pairing_since = now;
         var p: [8]u8 = undefined;
         p[0..7].* = mgmt.addressParams(a);
@@ -928,6 +935,13 @@ const Manager = struct {
             m.stopDiscovering();
         };
         if ((m.pairing.state == .pairing or m.pairing.state == .typing) and now - m.pairing_since > pair_ns) m.cancel();
+        // A failure is said for a few seconds, then forgotten.
+        if (m.pairing.state == .failed) {
+            const since = m.failed_since orelse now;
+            m.failed_since = since;
+            if (now - since >= failed_ns) m.pairing = .{};
+        }
+        if (m.pairing.state != .failed) m.failed_since = null;
         if (m.dirty) m.dirty = !save(&m.store);
     }
 
@@ -1210,6 +1224,17 @@ test "a controller's battery, as its kernel driver says" {
     try testing.expect(m.report().battery[0] == null);
 }
 
+test "a failed pairing is said for a few seconds, then forgotten" {
+    var m: Manager = .{ .sock = undefined, .store = .{} };
+    m.pairing = .{ .address = Address.parse("00:00:00:00:00:01", .le_public).?, .state = .failed };
+    m.tick(10 * std.time.ns_per_s);
+    try testing.expectEqual(.failed, m.pairing.state);
+    m.tick(14 * std.time.ns_per_s);
+    try testing.expectEqual(.failed, m.pairing.state);
+    m.tick(15 * std.time.ns_per_s);
+    try testing.expectEqual(.none, m.pairing.state);
+}
+
 test "pairing keeps the name of the device found" {
     var m: Manager = .{ .sock = undefined, .store = .{} };
     const a = Address.parse("00:00:00:00:00:01", .le_public).?;
@@ -1220,6 +1245,7 @@ test "pairing keeps the name of the device found" {
     // Found no more (scanning stopped), it is still named.
     m.found_len = 0;
     try testing.expectEqualStrings("SMK25V2", m.pairing.name());
+    try testing.expectEqual(.midi, m.pairing.kind);
 }
 
 test "pairing is agreed to only with the device being paired, while it is" {

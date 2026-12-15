@@ -153,10 +153,11 @@ fn copyName(buf: *[max_name]u8, n: []const u8) u8 {
 /// it, or how it ended.
 pub const Pairing = struct {
     address: Address = .{},
-    /// The device's name (it may be gone from those found by the time
-    /// pairing ends).
+    /// The device's name and kind (it may be gone from those found by the
+    /// time pairing ends).
     name_buf: [max_name]u8 = @splat(0),
     name_len: u8 = 0,
+    kind: DeviceKind = .other,
     state: State = .none,
     /// The number to type on the keyboard (then Enter), while `typing`.
     passkey: u32 = 0,
@@ -182,6 +183,7 @@ pub const Pairing = struct {
         /// Paired; connecting it.
         connecting,
         done,
+        /// It could not be paired (said for a few seconds, then `none`).
         failed,
     };
 };
