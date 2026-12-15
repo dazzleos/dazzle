@@ -32,19 +32,16 @@ pub fn logIfCrashed() void {
     }
 }
 
-/// The end of a file (as much as fits in `buf`), read through to it.
+/// The end of a file (as much as fits in `buf`).
 fn readEnd(path: [*:0]const u8, buf: []u8) ?[]const u8 {
     const fd = sys.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }) catch return null;
     defer sys.close(fd);
-    const half = buf.len / 2;
+    var st: linux.Statx = undefined;
+    _ = sys.check(linux.statx(fd, "", linux.AT.EMPTY_PATH, .{ .SIZE = true }, &st)) catch return null;
+    const start = st.size -| buf.len;
     var len: usize = 0;
-    while (true) {
-        // Full: the older half goes.
-        if (len == buf.len) {
-            @memcpy(buf[0..half], buf[half..]);
-            len = half;
-        }
-        const rc = linux.read(fd, buf[len..].ptr, buf.len - len);
+    while (len < buf.len) {
+        const rc = linux.pread(fd, buf[len..].ptr, buf.len - len, @intCast(start + len));
         if (linux.errno(rc) != .SUCCESS or rc == 0) break;
         len += rc;
     }
@@ -90,4 +87,19 @@ test "the last lines" {
     try std.testing.expectEqualStrings("one", all.next().?);
     try std.testing.expectEqualStrings("two", all.next().?);
     try std.testing.expect(all.next() == null);
+}
+
+test "a file's end: its last bytes when it is bigger than the buffer, all of it when not" {
+    const name = "/tmp/dazzle-lastboot-test";
+    const fd: linux.fd_t = @intCast(try sys.check(linux.open(name, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o600)));
+    defer _ = linux.unlink(name);
+    var data: [100]u8 = undefined;
+    for (&data, 0..) |*b, i| b.* = @intCast(i);
+    _ = try sys.check(linux.write(fd, &data, data.len));
+    sys.close(fd);
+    var small: [30]u8 = undefined;
+    try std.testing.expectEqualSlices(u8, data[70..], readEnd(name, &small).?);
+    var big: [256]u8 = undefined;
+    try std.testing.expectEqualSlices(u8, &data, readEnd(name, &big).?);
+    try std.testing.expect(readEnd("/tmp/dazzle-lastboot-none", &big) == null);
 }
