@@ -274,10 +274,9 @@ pub fn setOsPrefix(config: []const u8, slot: u8, out: []u8) []const u8 {
         if (removed) continue;
         if (!first) w.writeByte('\n') catch {};
         first = false;
-        for (added_settings, &has) |setting, *h| {
-            const key = setting[0 .. std.mem.indexOfScalar(u8, setting, '=').? + 1];
-            if (std.mem.startsWith(u8, line, key)) h.* = true;
-        }
+        for (added_settings, &has) |setting, *h| if (sets(line, setting)) {
+            h.* = true;
+        };
         if (std.mem.startsWith(u8, line, "os_prefix=")) {
             w.print("os_prefix=slot-{c}/", .{slot}) catch {};
             found = true;
@@ -292,6 +291,23 @@ pub fn setOsPrefix(config: []const u8, slot: u8, out: []u8) []const u8 {
         w.print("{s}\n", .{setting}) catch {};
     };
     return w.buffered();
+}
+
+/// Whether config.txt's `line` sets what `setting` does (to whatever): the
+/// same key, or for an overlay (of which there are many), the same overlay.
+fn sets(line: []const u8, setting: []const u8) bool {
+    const eq = std.mem.indexOfScalar(u8, setting, '=').? + 1;
+    if (!std.mem.eql(u8, setting[0..eq], "dtoverlay=")) return std.mem.startsWith(u8, line, setting[0..eq]);
+    const overlay = setting[0 .. std.mem.indexOfScalar(u8, setting, ',') orelse setting.len];
+    return std.mem.startsWith(u8, line, overlay) and (line.len == overlay.len or line[overlay.len] == ',');
+}
+
+test "an overlay is set only by a line for that overlay" {
+    try std.testing.expect(!sets("dtoverlay=vc4-kms-v3d", "dtoverlay=dwc2,dr_mode=host"));
+    try std.testing.expect(!sets("dtoverlay=dwc2-something", "dtoverlay=dwc2,dr_mode=host"));
+    try std.testing.expect(sets("dtoverlay=dwc2", "dtoverlay=dwc2,dr_mode=host"));
+    try std.testing.expect(sets("dtoverlay=dwc2,dr_mode=otg", "dtoverlay=dwc2,dr_mode=host"));
+    try std.testing.expect(sets("boot_delay=2", "boot_delay=0"));
 }
 
 /// A kernel command line for slot `to`: its dazzle.slot=, changed or added.
