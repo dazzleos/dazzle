@@ -374,6 +374,8 @@ pub fn acceptL2cap(listener: linux.fd_t) ?struct { fd: linux.fd_t, from: Address
 // --- HID over GATT: a Bluetooth LE device -----------------------------------
 
 const att_error = 0x01;
+const att_insufficient_authentication = 0x05;
+const att_insufficient_encryption = 0x0f;
 const att_mtu_req = 0x02;
 const att_mtu_rsp = 0x03;
 const att_find_info_req = 0x04;
@@ -422,6 +424,8 @@ pub fn uuid16(bytes: []const u8) ?u16 {
 pub const Att = struct {
     fd: linux.fd_t,
     mtu: u16 = 23,
+    /// Whether the link is encrypted (or is being), not just connected.
+    secured: bool = true,
     buf: [517]u8 = undefined,
 
     /// Sends `req` and waits for the answer `want`; an error answer is
@@ -434,10 +438,28 @@ pub const Att = struct {
             if (pdu[0] == want) return pdu;
             if (pdu[0] == att_error and pdu.len >= 5 and pdu[1] == req[0]) {
                 last_error = pdu[4];
+                // Not without encryption: the link secured (the device
+                // paired, if it is not), then asked again.
+                if (!a.secured and (last_error == att_insufficient_authentication or last_error == att_insufficient_encryption)) {
+                    try a.secure();
+                    sendAll(a.fd, req);
+                    continue;
+                }
                 return error.AttError;
             }
             a.answerPeer(pdu);
         }
+    }
+
+    /// Encrypts the link, pairing first if need be; waits until it is.
+    fn secure(a: *Att) !void {
+        a.secured = true;
+        const sec = [2]u8{ mgmt.security_medium, 0 };
+        _ = try sys.check(linux.setsockopt(a.fd, mgmt.sol_bluetooth, mgmt.bt_security, &sec, sec.len));
+        // The kernel holds back what is sent until then.
+        var pfd = [_]linux.pollfd{.{ .fd = a.fd, .events = linux.POLL.OUT, .revents = 0 }};
+        if (linux.poll(&pfd, 1, 40_000) == 0) return error.TimedOut;
+        if (pfd[0].revents & (linux.POLL.ERR | linux.POLL.HUP) != 0) return error.Disconnected;
     }
 
     /// What the device asks or tells, when it is not an answer: its MTU
@@ -573,11 +595,13 @@ const Service = struct {
     };
 };
 
-/// For a Bluetooth LE device that has connected (it is paired): its HID
-/// services found, made uhid devices, and its reports passed on until it
-/// disconnects. Writes "ready" to `out` once they are made. Exits.
-pub fn runLe(a: Address, name: []const u8, local: Address, out: linux.fd_t) noreturn {
-    runLeOrFail(a, name, local, out) catch |err| {
+/// For a Bluetooth LE device that has connected: its HID services found,
+/// made uhid devices, and its reports passed on until it disconnects.
+/// Writes "ready" to `out` once they are made. Exits. An `unsecured` link
+/// (a MIDI instrument's, which need not be paired) is secured only if
+/// the device asks for it.
+pub fn runLe(a: Address, name: []const u8, local: Address, unsecured: bool, out: linux.fd_t) noreturn {
+    runLeOrFail(a, name, local, unsecured, out) catch |err| {
         if (err == error.AttError)
             print(sys.log_warning ++ "dazzle: bluetooth: {f}: cannot set it up (ATT error 0x{x})\n", .{ a, last_error })
         else if (err != error.Disconnected)
@@ -587,10 +611,10 @@ pub fn runLe(a: Address, name: []const u8, local: Address, out: linux.fd_t) nore
     linux.exit(0);
 }
 
-fn runLeOrFail(a: Address, name: []const u8, local: Address, out: linux.fd_t) !void {
-    const fd = try connectL2cap(a, 0, cid_att, mgmt.security_medium, 15_000);
+fn runLeOrFail(a: Address, name: []const u8, local: Address, unsecured: bool, out: linux.fd_t) !void {
+    const fd = try connectL2cap(a, 0, cid_att, if (unsecured) mgmt.security_low else mgmt.security_medium, 15_000);
     defer sys.close(fd);
-    var att: Att = .{ .fd = fd };
+    var att: Att = .{ .fd = fd, .secured = !unsecured };
     // A bigger MTU: report maps are read in fewer parts.
     if (att.request(&.{ att_mtu_req, @truncate(our_mtu), our_mtu >> 8 }, att_mtu_rsp)) |rsp| {
         if (rsp.len >= 3) att.mtu = @max(23, @min(our_mtu, std.mem.readInt(u16, rsp[1..3], .little)));

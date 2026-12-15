@@ -745,6 +745,14 @@ const Manager = struct {
         }
         m.pairing_since = now;
         m.pairing_retried = false;
+        // A MIDI instrument need not be paired (some will not be, once
+        // paired with something else): connected, and paired only if it
+        // asks.
+        if (a.isLe() and m.pairing.kind == .midi) {
+            log("dazzle: bluetooth: {f}: connecting, unpaired\n", .{m.label(a)});
+            m.paired(a);
+            return;
+        }
         log("dazzle: bluetooth: {f}: pairing\n", .{m.label(a)});
         m.sendPair(a);
     }
@@ -811,6 +819,7 @@ const Manager = struct {
 
     /// A process to set `k` up (see bthid.zig), saying how it goes on a pipe.
     fn spawn(m: *Manager, k: *Known) void {
+        if (builtin.is_test) return;
         if (m.childOf(k.device.address) != null) return;
         const slot = for (&m.children) |*c| {
             if (c.* == null) break c;
@@ -837,7 +846,7 @@ const Manager = struct {
                 _ = linux.close(fd);
             };
             if (kind == .audio and !a.isLe()) bta2dp.run(a, name, fds[1]);
-            if (a.isLe()) bthid.runLe(a, name, m.local, fds[1]);
+            if (a.isLe()) bthid.runLe(a, name, m.local, kind == .midi, fds[1]);
             // A classic device paired before connects by itself; just paired, it is set up.
             if (hid) |*h| {
                 bthid.connectClassic(a, h, name) catch linux.exit(1);
@@ -924,7 +933,11 @@ const Manager = struct {
             for (&m.children) |*c| if (c.*) |*ch| if (ch.pid == @as(linux.pid_t, @intCast(rc))) {
                 m.heard(ch);
                 if (ch.out) |fd| sys.close(fd);
-                if (ch.address.eql(m.pairing.address) and m.pairing.state == .connecting) m.pairing.state = .failed;
+                if (ch.address.eql(m.pairing.address) and m.pairing.state == .connecting) {
+                    m.pairing.state = .failed;
+                    // Connected unpaired, and not even that: not kept.
+                    if (m.pairing_new) if (m.store.find(ch.address)) |k| if (k.link_key == null and k.ltk[0] == null and k.ltk[1] == null) m.forgetKept(ch.address);
+                }
                 if (m.store.find(ch.address)) |k| if (ch.address.isLe() or k.device.kind == .audio) {
                     k.device.connected = false;
                 };
@@ -1289,6 +1302,19 @@ test "a failed pairing is said for a few seconds, then forgotten" {
     try testing.expectEqual(.failed, m.pairing.state);
     m.tick(15 * std.time.ns_per_s);
     try testing.expectEqual(.none, m.pairing.state);
+}
+
+test "a MIDI instrument is connected unpaired, and kept" {
+    var m: Manager = .{ .sock = undefined, .store = .{} };
+    const a = Address.parse("85:CF:3E:54:C8:3F", .le_public).?;
+    m.found[0] = .{ .address = a, .kind = .midi };
+    m.found[0].setName("SMK25V2");
+    m.found_len = 1;
+    m.pair(a, 0);
+    try testing.expectEqual(.connecting, m.pairing.state);
+    const k = m.store.find(a).?;
+    try testing.expectEqual(proto.DeviceKind.midi, k.device.kind);
+    try testing.expectEqualStrings("SMK25V2", k.device.name());
 }
 
 test "pairing is tried again once, failing as first tries do" {
