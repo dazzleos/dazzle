@@ -611,7 +611,11 @@ fn runLeOrFail(a: Address, name: []const u8, local: Address, out: linux.fd_t) !v
         }
     }.f);
     // A MIDI instrument: made an ALSA sequencer client instead.
-    if (n_services == 0) if (midi_range) |range| return btmidi.run(&att, range[0], range[1], name, out);
+    if (n_services == 0) if (midi_range) |range| {
+        const battery: Battery = if (battery_range) |b| findBattery(&att, b[0], b[1]) catch .{} else .{};
+        if (battery.level.value == 0) print("dazzle: bluetooth: {f}: it says nothing of its battery\n", .{a});
+        return btmidi.run(&att, range[0], range[1], name, battery, out);
+    };
     if (n_services == 0) return error.NotHid;
 
     for (services[0..n_services]) |*s| try findReports(&att, s);
@@ -632,12 +636,7 @@ fn runLeOrFail(a: Address, name: []const u8, local: Address, out: linux.fd_t) !v
     // The battery: how full it is now, and whether charging, and told
     // as they change.
     const battery: Battery = if (battery_range) |range| findBattery(&att, range[0], range[1]) catch .{} else .{};
-    for ([_]Battery.Char{ battery.level, battery.status }) |c| {
-        if (c.value == 0) continue;
-        var value: [16]u8 = undefined;
-        if (att.read(c.value, &value)) |v| battery.heard(c.value, v, out) else |_| {}
-        c.subscribe(&att);
-    }
+    battery.start(&att, out);
     // Logitech's (most of its mice and keyboards say whether they are
     // charging only so).
     var hidpp: Hidpp = .{};
@@ -674,7 +673,7 @@ fn runLeOrFail(a: Address, name: []const u8, local: Address, out: linux.fd_t) !v
 /// A device's Battery Service: its level, and its level's status (whether
 /// it is charging: Battery Service 1.1); each where it is read, and where
 /// to ask for it to be sent as it changes (0: not there).
-const Battery = struct {
+pub const Battery = struct {
     level: Char = .{},
     status: Char = .{},
 
@@ -693,7 +692,17 @@ const Battery = struct {
 
     /// `value`, read or sent, of the characteristic at `handle`: said, if
     /// it is the battery's.
-    fn heard(b: Battery, handle: u16, value: []const u8, out: linux.fd_t) void {
+    /// Says how it is now, and asks to be told as it changes.
+    pub fn start(b: Battery, att: *Att, out: linux.fd_t) void {
+        for ([_]Char{ b.level, b.status }) |c| {
+            if (c.value == 0) continue;
+            var value: [16]u8 = undefined;
+            if (att.read(c.value, &value)) |v| b.heard(c.value, v, out) else |_| {}
+            c.subscribe(att);
+        }
+    }
+
+    pub fn heard(b: Battery, handle: u16, value: []const u8, out: linux.fd_t) void {
         if (handle == 0) return;
         if (handle == b.level.value and value.len >= 1) sayBattery(out, value[0]);
         if (handle == b.status.value) if (levelStatusPower(value)) |p| sayPower(out, p);

@@ -19,8 +19,9 @@ const io_uuid = [16]u8{ 0xf3, 0x6b, 0x10, 0x9d, 0x66, 0xf2, 0xa9, 0xa1, 0x12, 0x
 
 /// For a MIDI device's MIDI service (handles `start` to `end`), connected:
 /// its MIDI passed to and from a sequencer client until it disconnects.
-/// Writes "ready" to `out` once the client is made.
-pub fn run(att: *Att, start: u16, end: u16, name: []const u8, out: linux.fd_t) !void {
+/// Writes "ready" to `out` once the client is made, then its `battery`
+/// (if it has a Battery Service) as it changes.
+pub fn run(att: *Att, start: u16, end: u16, name: []const u8, battery: bthid.Battery, out: linux.fd_t) !void {
     const io = try findIo(att, start, end);
     // A central reads it first (it answers with nothing).
     var first: [32]u8 = undefined;
@@ -31,6 +32,7 @@ pub fn run(att: *Att, start: u16, end: u16, name: []const u8, out: linux.fd_t) !
     var seq = try Sequencer.open(name);
     defer seq.close();
     _ = linux.write(out, "ready\n", 6);
+    battery.start(att, out);
 
     var parser: Parser = .{};
     var pfds = [_]linux.pollfd{
@@ -41,8 +43,10 @@ pub fn run(att: *Att, start: u16, end: u16, name: []const u8, out: linux.fd_t) !
         _ = linux.poll(&pfds, pfds.len, -1);
         if (pfds[0].revents != 0) {
             const pdu = try bthid.recv(att.fd, &att.buf, 0);
-            if (pdu.len >= 3 and pdu[0] == bthid.att_notify and std.mem.readInt(u16, pdu[1..3], .little) == io.value)
-                parser.packet(pdu[3..], &seq, Sequencer.send);
+            if (pdu.len >= 3 and (pdu[0] == bthid.att_notify or pdu[0] == bthid.att_indicate)) {
+                const handle = std.mem.readInt(u16, pdu[1..3], .little);
+                if (handle == io.value) parser.packet(pdu[3..], &seq, Sequencer.send) else battery.heard(handle, pdu[3..], out);
+            }
             if (pdu.len > 0) att.answerPeer(pdu);
         }
         if (pfds[1].revents != 0) seq.receive(att, io.value);
