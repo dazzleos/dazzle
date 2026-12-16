@@ -12,6 +12,10 @@
 //!                         only the app with the keyboard is heard
 //!     queue               say it once what is being said is said (an
 //!                         announcement); any app is heard
+//!     current             where the focus is, in full (the window, the
+//!                         page, what has it), each time that changes:
+//!                         not said, but kept, and said when the reader is
+//!                         turned on (the app with the keyboard's)
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -23,9 +27,9 @@ pub const settings_file = sys.system.apps_dir ++ "/.reader";
 /// The longest line it takes.
 pub const max_line = 1024;
 
-pub const Kind = enum { interrupt, queue };
+pub const Kind = enum { interrupt, queue, current };
 
-/// What `interrupt` and `queue` take: the text to say.
+/// What `interrupt`, `queue` and `current` take: the text to say.
 pub const Say = struct { text: []const u8 };
 
 pub const service = "reader";

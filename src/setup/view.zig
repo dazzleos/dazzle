@@ -285,12 +285,15 @@ pub const Setup = struct {
             .constraints = .{ .max_w = 720 },
             .child = cx.make(kete.Padding{ .padding = .all(24), .child = self.finishing(cx, nav) }),
         }) }) }) });
+        // (And again with a dialog open over it: its list.)
+        const dialog = state.choosing_keyboard or state.choosing_zone;
         return cx.make(parts.Keyboard{
-            .page = @intCast(2 * state.page),
+            .page = @intCast(2 * state.page + @intFromBool(dialog)),
             .label = pageTitle(pages[state.page]),
             .description = switch (pages[state.page]) {
                 .time => self.timeSaid(cx, state),
                 .network => self.networkSaid(cx),
+                .hostname => locale.text(name_rules),
                 else => "",
             },
             .child = cx.make(kete.RoundedBox{ .color = cx.theme().surface, .child = self.page(cx, state, nav) }),
@@ -349,7 +352,7 @@ pub const Setup = struct {
             .keyboard => cx.make(kete.Dialog{
                 .open = state.choosing_keyboard,
                 .title = locale.text("All keyboards"),
-                .content = cx.make(kete_vc4.KeyboardPicker{ .keyboard = state.keyboard, .on_changed = .of(state, State.chooseOtherKeyboard) }),
+                .content = cx.make(parts.List{ .child = cx.make(kete_vc4.KeyboardPicker{ .keyboard = state.keyboard, .on_changed = .of(state, State.chooseOtherKeyboard) }) }),
                 .confirm_label = locale.text("Cancel"),
                 .on_confirm = .of(state, State.hideKeyboards),
                 .on_dismiss = .of(state, State.hideKeyboards),
@@ -359,7 +362,7 @@ pub const Setup = struct {
             .time => cx.make(kete.Dialog{
                 .open = state.choosing_zone,
                 .title = locale.text("Time zone"),
-                .content = cx.make(kete_vc4.ZonePicker{ .zone = state.timezone, .now_s = self.wall_s orelse 0, .on_changed = .of(state, State.setTimeZone) }),
+                .content = cx.make(parts.List{ .child = cx.make(kete_vc4.ZonePicker{ .zone = state.timezone, .now_s = self.wall_s orelse 0, .on_changed = .of(state, State.setTimeZone) }) }),
                 .confirm_label = locale.text("Cancel"),
                 .on_confirm = .of(state, State.hideZones),
                 .on_dismiss = .of(state, State.hideZones),
@@ -555,6 +558,9 @@ pub const Setup = struct {
         }) catch &.{} }) });
     }
 
+    /// What a name can have (said by the screen reader as the page comes).
+    const name_rules = "Lowercase letters, numbers and hyphens. You can change it later in Settings.";
+
     fn hostnamePage(_: *const Setup, cx: *kete.BuildContext, state: *State, nav: *Nav) kete.Widget {
         const t = cx.theme();
         // The name, large, in the middle; what it can have under it (or
@@ -571,12 +577,13 @@ pub const Setup = struct {
                 .on_changed = .of(state, State.setName),
                 .on_submit = .of(nav, Nav.next),
             }),
-            if (state.name_invalid) cx.make(kete.Text{
+            // (Said by the screen reader as it shows.)
+            if (state.name_invalid) cx.make(kete.Accessible{ .role = .alert, .child = cx.make(kete.Text{
                 .text = locale.text("Use 1 to 63 lowercase letters, numbers and hyphens, not starting or ending with a hyphen"),
                 .text_align = .center,
                 .style = .{ .size = 18, .color = t.@"error" },
-            }) else cx.make(kete.Text{
-                .text = locale.text("Lowercase letters, numbers and hyphens. You can change it later in Settings."),
+            }) }) else cx.make(kete.Text{
+                .text = locale.text(name_rules),
                 .text_align = .center,
                 .style = .{ .size = 18, .color = t.on_surface_variant },
             }),
@@ -666,10 +673,11 @@ pub const Setup = struct {
         }) catch &.{} }) }) }) });
         var parts_: std.ArrayList(kete.Widget) = .empty;
         parts_.append(a, head) catch {};
-        if (!joined and conn.state == .failed and std.mem.eql(u8, conn.ssid(), n.ssid())) parts_.append(a, cx.make(kete.Padding{ .padding = .{ .left = 72, .right = 20, .bottom = 12 }, .child = cx.make(kete.Text{
+        // (Said by the screen reader as it shows.)
+        if (!joined and conn.state == .failed and std.mem.eql(u8, conn.ssid(), n.ssid())) parts_.append(a, cx.make(kete.Padding{ .padding = .{ .left = 72, .right = 20, .bottom = 12 }, .child = cx.make(kete.Accessible{ .role = .alert, .child = cx.make(kete.Text{
             .text = kete_vc4.textf(cx, "Could not connect to {s}: {s}", .{ printable(cx, conn.ssid()), conn.failure.label() }),
             .style = .{ .size = 18, .color = t.@"error" },
-        }) })) catch {};
+        }) }) })) catch {};
         if (chosen and !joined) parts_.append(a, self.joinForm(cx, state, n)) catch {};
         return cx.make(kete.RoundedBox{
             .color = if (joined) t.primary_container else if (chosen) t.surface_container else null,
@@ -714,7 +722,7 @@ pub const Setup = struct {
         const r = self.report;
         if (r != null and r.?.storage == .failed) {
             return cx.make(kete.Column{ .cross_axis_alignment = .stretch, .fill = false, .spacing = 16, .children = &.{
-                cx.make(kete.Text{ .text = locale.text("The SD card could not be prepared"), .style = .{ .size = 28 } }),
+                cx.make(kete.Accessible{ .role = .alert, .child = cx.make(kete.Text{ .text = locale.text("The SD card could not be prepared"), .style = .{ .size = 28 } }) }),
                 cx.make(kete.Text{
                     .text = kete_vc4.textf(cx, "Dazzle cannot keep files: {s}. Setup will run again when the computer next starts.", .{r.?.failure.label()}),
                     .style = .{ .size = 18, .color = t.on_surface_variant },
@@ -727,7 +735,8 @@ pub const Setup = struct {
         const progress = if (r) |rep| (if (rep.storage == .preparing) cx.fmt("{d}%", .{rep.progress}) else "") else "";
         return cx.make(kete.Column{ .fill = false, .spacing = 20, .children = &.{
             cx.make(kete.Spinner{ .size = 64 }),
-            cx.make(kete.Text{ .text = if (self.installing_language) locale.text("Installing language support") else locale.text("Getting the SD card ready"), .style = .{ .size = 24 } }),
+            // (Said by the screen reader as it shows, and as it changes.)
+            cx.make(kete.Accessible{ .role = .status, .child = cx.make(kete.Text{ .text = if (self.installing_language) locale.text("Installing language support") else locale.text("Getting the SD card ready"), .style = .{ .size = 24 } }) }),
             cx.make(kete.Text{ .text = progress, .style = .{ .size = 18, .color = t.on_surface_variant } }),
         } });
     }
@@ -1297,6 +1306,19 @@ test "by the keyboard: the arrows through a list, Space to choose, Enter to go o
     keyPress(u, .tab);
     Frame.at(u, setup, &t);
     try testing.expectEqual(keyboard, st.keyboard);
+    // Every keyboard, in a dialog: the focus in it (its search), and Down
+    // to the first in its list.
+    st.showKeyboards();
+    for (0..2) |_| Frame.at(u, setup, &t);
+    const picker = findType(u.root.?, kete_vc4.KeyboardPicker).?;
+    try testing.expect(kete.ui.focus.within(u.focused.?, picker));
+    try testing.expect(u.focused.?.widget.is(kete.TextField));
+    keyPress(u, .down);
+    Frame.at(u, setup, &t);
+    try testing.expect(kete.ui.focus.within(u.focused.?, picker));
+    try testing.expect(!u.focused.?.widget.is(kete.TextField));
+    st.hideKeyboards();
+    for (0..2) |_| Frame.at(u, setup, &t);
     // The screen reader's hint was on the first page only.
     try testing.expect(findText(u.root.?, "Super + R") == null);
 }

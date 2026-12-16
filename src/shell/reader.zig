@@ -1,7 +1,8 @@
 //! The screen reader (see `sys.reader`): while it is on, it says what the
 //! apps tell it (what has the focus in the front window, what changes in
 //! it, what they announce), and the window's title when another comes to
-//! the front. It speaks with the speech service (`sys.speech`), in the
+//! the front; and, turned on, where the focus is in the front window. It
+//! speaks with the speech service (`sys.speech`), in the
 //! system's language, and plays what it says itself. Super+R turns it on
 //! and off.
 
@@ -41,6 +42,10 @@ pub const Reader = struct {
     /// when they come back to it; a window come says its own).
     seen: [16]?*const anyopaque = @splat(null),
     top: ?*const anyopaque = null,
+    /// Where the focus is in the front window, as its app last said (to
+    /// be said when the reader is turned on).
+    current_buf: [proto.max_line]u8 = undefined,
+    current_len: usize = 0,
     /// What it last asked to be said (for remote control's /status).
     said_buf: [256]u8 = undefined,
     said_len: usize = 0,
@@ -69,6 +74,7 @@ pub const Reader = struct {
         proto.save(r.on);
         print("dazzle-shell: screen reader {s}\n", .{if (r.on) "on" else "off"});
         r.speak(if (r.on) locale.text("Screen reader on") else locale.text("Screen reader off"), .interrupt);
+        if (r.on and r.current_len > 0) r.speak(r.current_buf[0..r.current_len], .queue);
     }
 
     /// Its files to wait on, in `out`; how many.
@@ -133,7 +139,7 @@ pub const Reader = struct {
         const words = (call.frame.as(proto.Say, fba.allocator()) catch return).text;
         // What the focus does is heard from the app in front (or one whose
         // window is still to be shown: just opened).
-        if (kind == .interrupt and call.peer.pid != 0) {
+        if (kind != .queue and call.peer.pid != 0) {
             const pid = call.peer.pid;
             if (server.topPid() != pid and server.hasWindow(pid)) return;
         }
@@ -142,6 +148,11 @@ pub const Reader = struct {
         const n = @min(words.len, line.len);
         for (words[0..n], line[0..n]) |ch, *o| o.* = if (ch == '\n' or ch == '\r') ' ' else ch;
         const text = std.mem.trim(u8, line[0..n], " ");
+        if (kind == .current) {
+            r.current_len = text.len;
+            @memcpy(r.current_buf[0..text.len], text);
+            return;
+        }
         if (text.len == 0) return;
         r.speak(text, kind);
     }
@@ -160,6 +171,8 @@ pub const Reader = struct {
                 const copy = r.gpa.dupe(u8, text) catch return;
                 r.queue.append(r.gpa, copy) catch r.gpa.free(copy);
             } else r.say(text),
+            // (Kept, not said: see `heard`.)
+            .current => {},
         }
     }
 

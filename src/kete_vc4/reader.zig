@@ -18,6 +18,8 @@ const Tree = a11y.Tree;
 
 pub const Reader = struct {
     client: sys.reader.Client = .{},
+    /// Where the focus is, as last sent (`current`).
+    current: Words = .{},
 
     pub fn sink(r: *Reader) a11y.Sink {
         return .of(r);
@@ -29,8 +31,15 @@ pub const Reader = struct {
 
     pub fn update(r: *Reader, old: ?*const Tree, new: *const Tree) void {
         var words: Words = .{};
-        const kind = changes(old, new, &words) orelse return;
-        r.client.send(kind, words.text());
+        if (changes(old, new, &words)) |kind| r.client.send(kind, words.text());
+        // Where the focus is, kept by the shell for when the reader is
+        // turned on.
+        var whole: Words = .{};
+        _ = changes(null, new, &whole);
+        if (!std.mem.eql(u8, whole.text(), r.current.text())) {
+            r.current = whole;
+            r.client.send(.current, whole.text());
+        }
     }
 
     pub fn remove(_: *Reader, _: *const Tree) void {}
@@ -151,8 +160,9 @@ fn focusWithin(t: *const Tree, id: u32) ?*const Object {
 pub fn describe(o: *const Object, words: *Words) void {
     const info = o.info;
     const editable = isEditable(info.role);
-    // Named by its label, or else what a text says.
-    words.add(if (info.label.len > 0) info.label else if (!editable) info.text orelse "" else "");
+    // Named by its label, or else what a text says (a text field's hint
+    // of what to type in it, without one: "Password").
+    words.add(if (info.label.len > 0) info.label else if (!editable) info.text orelse "" else info.placeholder);
     if (info.roledescription.len > 0) words.add(info.roledescription) else roleWords(info, words);
     states(o, words);
     if (editable) {
@@ -308,6 +318,7 @@ test "what an object is, said" {
     try testing.expectEqualStrings("Name, edit text, Ada", try said(obj(2, .{ .role = .textbox, .label = "Name", .text = "Ada" })));
     try testing.expectEqualStrings("Name, edit text, blank", try said(obj(2, .{ .role = .textbox, .label = "Name", .text = "" })));
     try testing.expectEqualStrings("Password, password, blank", try said(obj(2, .{ .role = .textbox, .label = "Password", .roledescription = "password", .text = "" })));
+    try testing.expectEqualStrings("Password, edit text, blank", try said(obj(2, .{ .role = .textbox, .placeholder = "Password", .text = "" })));
     try testing.expectEqualStrings("Settings, heading, level 1", try said(obj(2, .{ .role = .heading, .label = "Settings", .level = 1 })));
     try testing.expectEqualStrings("Hello", try said(obj(2, .{ .role = .paragraph, .text = "Hello" })));
     try testing.expectEqualStrings("Save, button, dimmed", try said(obj(2, .{ .role = .button, .label = "Save", .disabled = true })));

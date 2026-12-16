@@ -101,8 +101,8 @@ pub const Keyboard = struct {
     }
 };
 
-/// The focus put on the first thing in it that takes it, each time `page`
-/// changes (unless a text field in it has taken it itself), once
+/// The focus put on the first thing in it that takes it (in the dialog
+/// over it, if one is open), each time `page` changes (unless a text field in it has taken it itself), once
 /// something does.
 const FirstFocus = struct {
     page: u32,
@@ -119,9 +119,12 @@ const FirstFocus = struct {
         ch.place(0, 0);
         // (What takes it may come later, faded in.)
         if (st.focused_page != self.page) {
-            const typing = if (n.ui.focused) |f| f.widget.is(kete.TextField) and kete.ui.focus.within(f, n) else false;
-            if (!typing) if (kete.ui.focus.first(ch)) |f| n.ui.focus(f);
-            if (n.ui.focused) |f| if (kete.ui.focus.within(f, n) and kete.ui.focus.takes(f)) {
+            // (In the dialog open over the page, if one is.)
+            const scope = kete.ui.focus.scope(n.ui) orelse ch;
+            const in = if (kete.ui.focus.within(scope, n)) scope else ch;
+            const typing = if (n.ui.focused) |f| f.widget.is(kete.TextField) and kete.ui.focus.within(f, in) else false;
+            if (!typing) if (kete.ui.focus.first(in)) |f| n.ui.focus(f);
+            if (n.ui.focused) |f| if (kete.ui.focus.within(f, in) and kete.ui.focus.takes(f)) {
                 st.focused_page = self.page;
             };
         }
