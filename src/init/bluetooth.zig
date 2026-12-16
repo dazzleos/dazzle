@@ -1513,5 +1513,6 @@ test {
     _ = bthid;
     _ = bta2dp;
     _ = @import("bthfp.zig");
+    _ = @import("btjbl.zig");
     _ = @import("btmidi.zig");
 }

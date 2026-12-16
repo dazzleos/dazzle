@@ -386,7 +386,7 @@ const att_read_req = 0x0a;
 const att_read_rsp = 0x0b;
 const att_read_blob_req = 0x0c;
 const att_read_blob_rsp = 0x0d;
-const att_read_group_req = 0x10;
+pub const att_read_group_req = 0x10;
 const att_read_group_rsp = 0x11;
 const att_write_req = 0x12;
 const att_write_rsp = 0x13;
@@ -395,7 +395,7 @@ pub const att_indicate = 0x1d;
 const att_confirm = 0x1e;
 const att_write_cmd = 0x52;
 
-const uuid_primary = 0x2800;
+pub const uuid_primary = 0x2800;
 pub const uuid_characteristic = 0x2803;
 const uuid_hid = 0x1812;
 const uuid_report_map = 0x2a4b;

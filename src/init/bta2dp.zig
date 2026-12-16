@@ -4,8 +4,9 @@
 //! then waits at `audio.bluetooth_socket` for the sound manager. What
 //! that plays is sent on as it comes, a packet of SBC frames at a time,
 //! at the rate it is played; the stream is suspended while nothing is.
-//! It also opens hands-free to the device (bthfp.zig), for what it says
-//! of its battery. The process ends when the device goes.
+//! It also opens hands-free to the device (bthfp.zig), and a JBL
+//! speaker's own channel (btjbl.zig), for what they say of its battery.
+//! The process ends when the device goes.
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -14,6 +15,7 @@ const audio = @import("audio");
 const mgmt = @import("btmgmt.zig");
 const bthid = @import("bthid.zig");
 const bthfp = @import("bthfp.zig");
+const btjbl = @import("btjbl.zig");
 
 const sbc = audio.sbc;
 const Address = sys.bluetooth.Address;
@@ -298,6 +300,13 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
         hfp.gone = true;
     };
     defer hfp.close();
+    // A JBL speaker's battery, from its own channel.
+    var jbl: btjbl.Jbl = undefined;
+    jbl.open(a, out) catch |err| {
+        if (err != error.NotJbl) print("dazzle: bluetooth: {f}: no JBL channel ({s})\n", .{ a, @errorName(err) });
+        jbl.gone = true;
+    };
+    defer jbl.close();
 
     var enc: sbc.Encoder = .{ .rate = st.config.rate, .mode = st.config.mode, .bitpool = st.config.bitpool };
     var link: Link = .{ .top = st.config.bitpool, .bottom = @max(st.config.bitpool_min, lowest_bitpool) };
@@ -329,6 +338,7 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
             .{ .fd = listener, .events = linux.POLL.IN, .revents = 0 },
             .{ .fd = client orelse -1, .events = 0, .revents = 0 },
             .{ .fd = hfp.fd(), .events = linux.POLL.IN, .revents = 0 },
+            .{ .fd = jbl.fd(), .events = linux.POLL.IN, .revents = 0 },
         };
         const now = sys.nowNs();
         const timeout: i32 = if (!streaming) -1 else if (deadline <= now) 0 else @intCast((deadline - now) / std.time.ns_per_ms + 1);
@@ -340,6 +350,7 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
         } else if (fds[0].revents != 0) return error.Disconnected;
         if (fds[1].revents & (linux.POLL.HUP | linux.POLL.ERR) != 0) return error.Disconnected;
         if (fds[4].revents != 0) hfp.readable();
+        if (fds[5].revents != 0) jbl.readable();
 
         // The sound manager, come (again): told the rate, and told the
         // latency, and the stream started. Come while it was playing, its
