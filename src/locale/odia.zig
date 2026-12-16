@@ -86,6 +86,8 @@ pub const odia = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "ଇଥରନେଟ୍ ସଂଯୁକ୍ତ · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "ଇଥରନେଟ୍ ସଂଯୁକ୍ତ · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi ସଂଯୁକ୍ତ ନାହିଁ" },
+    .{ "Wi-Fi available", "Wi-Fi ଉପଲବ୍ଧ" },
+    .{ "Wi-Fi networks", "Wi-Fi ନେଟୱାର୍କ" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi {s} ସହ ସଂଯୋଗ ହେଉଛି" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi {s} ସହ ସଂଯୁକ୍ତ" },
     .{ "Wi-Fi hotspot {s} on", "Wi-Fi ହଟସ୍ପଟ୍ {s} ଚାଲୁ ଅଛି" },

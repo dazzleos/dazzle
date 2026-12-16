@@ -86,6 +86,8 @@ pub const bengali = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "ইথারনেট সংযুক্ত · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "ইথারনেট সংযুক্ত · {d} Mb/s" },
     .{ "Wi-Fi not connected", "ওয়াই-ফাই সংযুক্ত নয়" },
+    .{ "Wi-Fi available", "ওয়াই-ফাই উপলব্ধ" },
+    .{ "Wi-Fi networks", "ওয়াই-ফাই নেটওয়ার্ক" },
     .{ "Wi-Fi connecting to {s}", "ওয়াই-ফাই {s} এর সাথে সংযুক্ত হচ্ছে" },
     .{ "Wi-Fi connected to {s}", "ওয়াই-ফাই {s} এর সাথে সংযুক্ত" },
     .{ "Wi-Fi hotspot {s} on", "ওয়াই-ফাই হটস্পট {s} চালু" },

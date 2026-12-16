@@ -86,6 +86,8 @@ pub const tongan = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Kuo fehokotaki ʻa e Ethernet · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "Kuo fehokotaki ʻa e Ethernet · {d} Mb/s" },
     .{ "Wi-Fi not connected", "ʻOku ʻikai fehokotaki ʻa e Wi-Fi" },
+    .{ "Wi-Fi available", "ʻOku ala maʻu ʻa e Wi-Fi" },
+    .{ "Wi-Fi networks", "Ngaahi netiueka Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "ʻOku fehokotaki ʻa e Wi-Fi ki he {s}" },
     .{ "Wi-Fi connected to {s}", "Kuo fehokotaki ʻa e Wi-Fi ki he {s}" },
     .{ "Wi-Fi hotspot {s} on", "Kuo ulo ʻa e Wi-Fi hotspot {s}" },

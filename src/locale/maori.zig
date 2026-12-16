@@ -86,6 +86,8 @@ pub const maori = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Kua tūhono te Ethernet · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "Kua tūhono te Ethernet · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Kāore i tūhono te Wi-Fi" },
+    .{ "Wi-Fi available", "Kei te wātea te Wi-Fi" },
+    .{ "Wi-Fi networks", "Ngā whatunga Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "E tūhono ana te Wi-Fi ki {s}" },
     .{ "Wi-Fi connected to {s}", "Kua tūhono te Wi-Fi ki {s}" },
     .{ "Wi-Fi hotspot {s} on", "Kua kā te pūrere Wi-Fi {s}" },

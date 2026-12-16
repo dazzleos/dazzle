@@ -88,6 +88,8 @@ pub const arabic = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "إيثرنت متصل · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "إيثرنت متصل · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi غير متصل" },
+    .{ "Wi-Fi available", "Wi-Fi متاح" },
+    .{ "Wi-Fi networks", "شبكات Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi يتصل بـ {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi متصل بـ {s}" },
     .{ "Wi-Fi hotspot {s} on", "نقطة اتصال Wi-Fi {s} تعمل" },

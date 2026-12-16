@@ -86,6 +86,8 @@ pub const marathi = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "इथरनेट कनेक्ट केलेले · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "इथरनेट कनेक्ट केलेले · {d} Mb/s" },
     .{ "Wi-Fi not connected", "वाय-फाय कनेक्ट केलेले नाही" },
+    .{ "Wi-Fi available", "वाय-फाय उपलब्ध" },
+    .{ "Wi-Fi networks", "वाय-फाय नेटवर्क" },
     .{ "Wi-Fi connecting to {s}", "वाय-फाय {s} शी कनेक्ट होत आहे" },
     .{ "Wi-Fi connected to {s}", "वाय-फाय {s} शी कनेक्ट केलेले" },
     .{ "Wi-Fi hotspot {s} on", "वाय-फाय हॉटस्पॉट {s} चालू" },

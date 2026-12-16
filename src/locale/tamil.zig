@@ -86,6 +86,8 @@ pub const tamil = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "ஈதர்நெட் இணைக்கப்பட்டது · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "ஈதர்நெட் இணைக்கப்பட்டது · {d} Mb/s" },
     .{ "Wi-Fi not connected", "வைஃபை இணைக்கப்படவில்லை" },
+    .{ "Wi-Fi available", "வைஃபை கிடைக்கிறது" },
+    .{ "Wi-Fi networks", "வைஃபை நெட்வொர்க்குகள்" },
     .{ "Wi-Fi connecting to {s}", "வைஃபை {s} உடன் இணைக்கப்படுகிறது" },
     .{ "Wi-Fi connected to {s}", "வைஃபை {s} உடன் இணைக்கப்பட்டது" },
     .{ "Wi-Fi hotspot {s} on", "வைஃபை ஹாட்ஸ்பாட் {s} இயக்கத்தில்" },

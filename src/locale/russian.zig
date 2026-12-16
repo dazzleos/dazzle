@@ -87,6 +87,8 @@ pub const russian = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Ethernet подключён · {d} Гбит/с" },
     .{ "Ethernet connected · {d} Mb/s", "Ethernet подключён · {d} Мбит/с" },
     .{ "Wi-Fi not connected", "Wi-Fi не подключён" },
+    .{ "Wi-Fi available", "Wi-Fi доступен" },
+    .{ "Wi-Fi networks", "Сети Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi подключается к {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi подключён к {s}" },
     .{ "Wi-Fi hotspot {s} on", "Точка доступа Wi-Fi {s} включена" },

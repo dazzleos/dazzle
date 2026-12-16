@@ -86,6 +86,8 @@ pub const punjabi = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "ਈਥਰਨੈੱਟ ਕਨੈਕਟ ਹੈ · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "ਈਥਰਨੈੱਟ ਕਨੈਕਟ ਹੈ · {d} Mb/s" },
     .{ "Wi-Fi not connected", "ਵਾਈ-ਫਾਈ ਕਨੈਕਟ ਨਹੀਂ ਹੈ" },
+    .{ "Wi-Fi available", "ਵਾਈ-ਫਾਈ ਉਪਲਬਧ" },
+    .{ "Wi-Fi networks", "ਵਾਈ-ਫਾਈ ਨੈੱਟਵਰਕ" },
     .{ "Wi-Fi connecting to {s}", "ਵਾਈ-ਫਾਈ {s} ਨਾਲ ਕਨੈਕਟ ਹੋ ਰਿਹਾ ਹੈ" },
     .{ "Wi-Fi connected to {s}", "ਵਾਈ-ਫਾਈ {s} ਨਾਲ ਕਨੈਕਟ ਹੈ" },
     .{ "Wi-Fi hotspot {s} on", "ਵਾਈ-ਫਾਈ ਹੌਟਸਪੌਟ {s} ਚਾਲੂ ਹੈ" },

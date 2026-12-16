@@ -288,6 +288,11 @@ pub const Setup = struct {
         return cx.make(parts.Keyboard{
             .page = @intCast(2 * state.page),
             .label = pageTitle(pages[state.page]),
+            .description = switch (pages[state.page]) {
+                .time => self.timeSaid(cx, state),
+                .network => self.networkSaid(cx),
+                else => "",
+            },
             .child = cx.make(kete.RoundedBox{ .color = cx.theme().surface, .child = self.page(cx, state, nav) }),
         });
     }
@@ -511,6 +516,31 @@ pub const Setup = struct {
         return body;
     }
 
+    /// What the screen reader says of the network page, after its name.
+    fn networkSaid(self: *const Setup, cx: *kete.BuildContext) []const u8 {
+        const report = self.network orelse return locale.text("No network adapter");
+        const buf = cx.arena.alloc(u8, 256) catch return "";
+        return networkWords(report, buf);
+    }
+
+    /// What the screen reader says of the time page, after its name: the
+    /// time and date there, or why there is none yet.
+    fn timeSaid(self: *const Setup, cx: *kete.BuildContext, state: *State) []const u8 {
+        const now = self.wall_s orelse return if (!self.networkConnected())
+            locale.text("Without a network, the time cannot be set")
+        else if (self.time_failed)
+            locale.text("Could not get the time from the network")
+        else
+            locale.text("Getting the time…");
+        const local = state.timezone.local(now);
+        var clock_buf: [32]u8 = undefined;
+        var date_buf: [64]u8 = undefined;
+        return cx.fmt("{s}, {s}", .{
+            locale.formatClock(&clock_buf, local.hour, local.minute),
+            locale.formatFullDate(&date_buf, local.weekday, local.day, local.month, local.year),
+        });
+    }
+
     // The time's status icons (given by name below, which the icon
     // scanner does not see).
     comptime {
@@ -593,7 +623,7 @@ pub const Setup = struct {
             }) catch &.{} }) })) catch {};
             // Up to six networks show; more, scrolled to.
             rows.append(a, cx.make(kete.ConstrainedBox{ .constraints = .{ .max_h = 6 * 76 + 120 }, .child = cx.make(kete.ScrollView{
-                .child = cx.make(parts.List{ .child = cx.make(kete.Column{ .cross_axis_alignment = .stretch, .fill = false, .spacing = 4, .children = list.items }) }),
+                .child = cx.make(kete.Accessible{ .role = .listbox, .label = locale.text("Wi-Fi networks"), .child = cx.make(parts.List{ .child = cx.make(kete.Column{ .cross_axis_alignment = .stretch, .fill = false, .spacing = 4, .children = list.items }) }) }),
             }) })) catch {};
         }
         return cx.make(kete.Column{ .cross_axis_alignment = .stretch, .fill = false, .spacing = 12, .children = rows.items });
@@ -629,7 +659,7 @@ pub const Setup = struct {
                 trailing.append(a, cx.make(kete.Spinner{ .size = 24 })) catch {};
             if (self.actions) |acts| trailing.append(a, cx.make(kete.TextButton{ .label = locale.text("Disconnect"), .on_press = .of(act(cx, acts, state, ""), Act.disconnect) })) catch {};
         }
-        const head = cx.make(kete.Accessible{ .role = .button, .label = printable(cx, n.ssid()), .selected = joined or chosen, .child = cx.make(kete.Pressable{ .on_press = choose(cx, state, n.ssid()), .child = cx.make(kete.Padding{ .padding = .symmetric(20, 14), .child = cx.make(kete.Row{ .spacing = 20, .cross_axis_alignment = .center, .children = a.dupe(kete.Widget, &.{
+        const head = cx.make(kete.Accessible{ .role = .option, .label = printable(cx, n.ssid()), .selected = joined, .child = cx.make(kete.Pressable{ .on_press = choose(cx, state, n.ssid()), .child = cx.make(kete.Padding{ .padding = .symmetric(20, 14), .child = cx.make(kete.Row{ .spacing = 20, .cross_axis_alignment = .center, .children = a.dupe(kete.Widget, &.{
             cx.make(Signal{ .bars = n.bars(), .locked = n.security != .open, .size = 32 }),
             cx.make(kete.Expanded{ .child = cx.make(kete.Text{ .text = printable(cx, n.ssid()), .wrap = false, .ellipsis = true, .style = .{ .size = 24, .color = fg } }) }),
             cx.make(kete.Row{ .fill = false, .spacing = 12, .cross_axis_alignment = .center, .children = trailing.items }),
@@ -841,6 +871,31 @@ const Nav = struct {
         if (n.actions) |a| a.without_storage = true;
     }
 };
+
+/// How the network is, in words, into `buf`: how Ethernet is (if there
+/// is an adapter for it), and whether there are Wi-Fi networks to join
+/// (or no adapter for it).
+fn networkWords(report: *const net.Report, buf: []u8) []const u8 {
+    const ethernet = report.ethernetAdapters().len > 0;
+    const wifi = report.wifiAdapters().len > 0;
+    if (!ethernet and !wifi) return locale.text("No network adapter");
+    const wireless = if (!wifi)
+        locale.text("No Wi-Fi adapter")
+    else if (report.slice().len > 0)
+        locale.text("Wi-Fi available")
+    else if (report.scanning)
+        locale.text("Scanning for networks…")
+    else
+        locale.text("No networks found");
+    if (!ethernet) return wireless;
+    const wired = if (report.ethernetConnected())
+        locale.text("Ethernet connected")
+    else if (report.ethernetCarrier())
+        locale.text("Ethernet connecting")
+    else
+        locale.text("Ethernet not connected");
+    return std.fmt.bufPrint(buf, "{s}, {s}", .{ wired, wireless }) catch wired;
+}
 
 /// One of the keyboards offered, to choose.
 const KeyboardChoice = struct {
@@ -1244,4 +1299,43 @@ test "by the keyboard: the arrows through a list, Space to choose, Enter to go o
     try testing.expectEqual(keyboard, st.keyboard);
     // The screen reader's hint was on the first page only.
     try testing.expect(findText(u.root.?, "Super + R") == null);
+}
+
+test "the network page, said: Ethernet, and Wi-Fi" {
+    var buf: [256]u8 = undefined;
+    var r: net.Report = .{};
+    try testing.expectEqualStrings("No network adapter", networkWords(&r, &buf));
+    r.ethernet_len = 1;
+    try testing.expectEqualStrings("Ethernet not connected, No Wi-Fi adapter", networkWords(&r, &buf));
+    var wlan: net.Adapter = .{ .up = true };
+    wlan.setName("wlan0");
+    r.addAdapter(wlan);
+    r.scanning = true;
+    try testing.expectEqualStrings("Ethernet not connected, Scanning for networks…", networkWords(&r, &buf));
+    var home: net.Network = .{ .signal_mbm = -5200, .freq_mhz = 2437, .security = .wpa2 };
+    home.setSsid("Home");
+    r.add(home);
+    try testing.expectEqualStrings("Ethernet not connected, Wi-Fi available", networkWords(&r, &buf));
+    r.ethernet_len = 0;
+    try testing.expectEqualStrings("Wi-Fi available", networkWords(&r, &buf));
+}
+
+test "what the screen reader is given: the first word" {
+    const f = try font.Font.init(@embedFile("FiraSans-Regular.ttf"));
+    const u = try kete.ui.WindowUi.create(testing.allocator, testing.io, &f);
+    defer u.destroy();
+    var actions: Actions = .{};
+    const setup = Setup{ .suggestion = "awesome-elephant", .actions = &actions };
+    u.frame(1920, 1080, 1 * std.time.ns_per_ms, setup);
+    u.frame(1920, 1080, 10_000 * std.time.ns_per_ms, setup);
+    u.frame(1920, 1080, 10_001 * std.time.ns_per_ms, setup);
+    var next_id: u32 = 2;
+    const t = try kete.ui.accessibility.build(testing.allocator, u.root.?, &.{}, "Setup", .{ 1920, 1080 }, u.focused, 1, &next_id);
+    defer {
+        t.deinit();
+        testing.allocator.destroy(t);
+    }
+    const o = t.objects[t.focused.?];
+    try testing.expectEqual(kete.ui.accessibility.RoleKind.button, o.info.role);
+    try testing.expectEqualStrings("Hello, English", o.info.label);
 }

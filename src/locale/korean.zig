@@ -85,6 +85,8 @@ pub const korean = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "이더넷 연결됨 · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "이더넷 연결됨 · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi 연결 안 됨" },
+    .{ "Wi-Fi available", "Wi-Fi 사용 가능" },
+    .{ "Wi-Fi networks", "Wi-Fi 네트워크" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi {s}에 연결 중" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi {s}에 연결됨" },
     .{ "Wi-Fi hotspot {s} on", "Wi-Fi 핫스팟 {s} 켜짐" },

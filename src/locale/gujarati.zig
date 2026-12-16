@@ -86,6 +86,8 @@ pub const gujarati = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "ઇથરનેટ કનેક્ટ છે · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "ઇથરનેટ કનેક્ટ છે · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi કનેક્ટ નથી" },
+    .{ "Wi-Fi available", "Wi-Fi ઉપલબ્ધ" },
+    .{ "Wi-Fi networks", "Wi-Fi નેટવર્ક" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi {s} સાથે કનેક્ટ થઈ રહ્યું છે" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi {s} સાથે કનેક્ટ છે" },
     .{ "Wi-Fi hotspot {s} on", "Wi-Fi હૉટસ્પૉટ {s} ચાલુ છે" },

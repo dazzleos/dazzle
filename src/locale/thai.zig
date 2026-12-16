@@ -88,6 +88,8 @@ pub const thai = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "อีเทอร์เน็ต​เชื่อมต่อ​แล้ว · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "อีเทอร์เน็ต​เชื่อมต่อ​แล้ว · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi ไม่ได้​เชื่อมต่อ" },
+    .{ "Wi-Fi available", "มี Wi-Fi" },
+    .{ "Wi-Fi networks", "เครือข่าย Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi กำลัง​เชื่อมต่อ​กับ {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi เชื่อมต่อ​กับ {s} แล้ว" },
     .{ "Wi-Fi hotspot {s} on", "ฮอตสปอต Wi-Fi {s} เปิด​อยู่" },

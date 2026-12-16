@@ -86,6 +86,8 @@ pub const telugu = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "ఈథర్‌నెట్ కనెక్ట్ అయింది · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "ఈథర్‌నెట్ కనెక్ట్ అయింది · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi కనెక్ట్ కాలేదు" },
+    .{ "Wi-Fi available", "Wi-Fi అందుబాటులో ఉంది" },
+    .{ "Wi-Fi networks", "Wi-Fi నెట్‌వర్క్‌లు" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi {s}కి కనెక్ట్ అవుతోంది" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi {s}కి కనెక్ట్ అయింది" },
     .{ "Wi-Fi hotspot {s} on", "Wi-Fi హాట్‌స్పాట్ {s} ఆన్‌లో ఉంది" },

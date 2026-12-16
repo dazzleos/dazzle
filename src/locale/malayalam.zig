@@ -86,6 +86,8 @@ pub const malayalam = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "ഇതർനെറ്റ് കണക്റ്റ് ചെയ്തു · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "ഇതർനെറ്റ് കണക്റ്റ് ചെയ്തു · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi കണക്റ്റ് ചെയ്തിട്ടില്ല" },
+    .{ "Wi-Fi available", "Wi-Fi ലഭ്യമാണ്" },
+    .{ "Wi-Fi networks", "Wi-Fi നെറ്റ്‌വർക്കുകൾ" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi {s}-ലേക്ക് കണക്റ്റ് ചെയ്യുന്നു" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi {s}-ലേക്ക് കണക്റ്റ് ചെയ്തു" },
     .{ "Wi-Fi hotspot {s} on", "Wi-Fi ഹോട്ട്‌സ്‌പോട്ട് {s} ഓണാണ്" },

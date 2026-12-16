@@ -87,6 +87,8 @@ pub const france = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Ethernet connecté · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "Ethernet connecté · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi non connecté" },
+    .{ "Wi-Fi available", "Wi-Fi disponible" },
+    .{ "Wi-Fi networks", "Réseaux Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi : connexion à {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi connecté à {s}" },
     .{ "Wi-Fi hotspot {s} on", "Point d’accès Wi-Fi {s} activé" },

@@ -87,6 +87,8 @@ pub const japan = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "イーサネット接続済み · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "イーサネット接続済み · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi 未接続" },
+    .{ "Wi-Fi available", "Wi-Fi 利用可能" },
+    .{ "Wi-Fi networks", "Wi-Fi ネットワーク" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi: {s} に接続中" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi: {s} に接続済み" },
     .{ "Wi-Fi hotspot {s} on", "Wi-Fi ホットスポット {s} オン" },

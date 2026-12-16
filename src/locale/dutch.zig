@@ -85,6 +85,8 @@ pub const dutch = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Ethernet verbonden · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "Ethernet verbonden · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wifi niet verbonden" },
+    .{ "Wi-Fi available", "Wifi beschikbaar" },
+    .{ "Wi-Fi networks", "Wifi-netwerken" },
     .{ "Wi-Fi connecting to {s}", "Wifi maakt verbinding met {s}" },
     .{ "Wi-Fi connected to {s}", "Wifi verbonden met {s}" },
     .{ "Wi-Fi hotspot {s} on", "Wifi-hotspot {s} aan" },

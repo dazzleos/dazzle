@@ -96,6 +96,8 @@ pub const latin_america = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Ethernet conectada · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "Ethernet conectada · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi sin conexión" },
+    .{ "Wi-Fi available", "Wi-Fi disponible" },
+    .{ "Wi-Fi networks", "Redes Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi conectándose a {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi conectado a {s}" },
     .{ "Wi-Fi hotspot {s} on", "Punto de acceso Wi-Fi {s} activado" },

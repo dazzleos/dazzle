@@ -86,6 +86,8 @@ pub const persian = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "اترنت وصل است · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "اترنت وصل است · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi وصل نیست" },
+    .{ "Wi-Fi available", "Wi-Fi در دسترس است" },
+    .{ "Wi-Fi networks", "شبکه‌های Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi در حال اتصال به {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi به {s} وصل است" },
     .{ "Wi-Fi hotspot {s} on", "نقطهٔ اتصال Wi-Fi {s} روشن است" },

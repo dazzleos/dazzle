@@ -86,6 +86,8 @@ pub const hindi = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "ईथरनेट कनेक्ट है · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "ईथरनेट कनेक्ट है · {d} Mb/s" },
     .{ "Wi-Fi not connected", "वाई-फ़ाई कनेक्ट नहीं है" },
+    .{ "Wi-Fi available", "वाई-फ़ाई उपलब्ध" },
+    .{ "Wi-Fi networks", "वाई-फ़ाई नेटवर्क" },
     .{ "Wi-Fi connecting to {s}", "वाई-फ़ाई {s} से कनेक्ट हो रहा है" },
     .{ "Wi-Fi connected to {s}", "वाई-फ़ाई {s} से कनेक्ट है" },
     .{ "Wi-Fi hotspot {s} on", "वाई-फ़ाई हॉटस्पॉट {s} चालू है" },

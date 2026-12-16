@@ -87,6 +87,8 @@ pub const simplified = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "以太网已连接 · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "以太网已连接 · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi 未连接" },
+    .{ "Wi-Fi available", "Wi-Fi 可用" },
+    .{ "Wi-Fi networks", "Wi-Fi 网络" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi 正在连接到 {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi 已连接到 {s}" },
     .{ "Wi-Fi hotspot {s} on", "Wi-Fi 热点 {s} 已开启" },

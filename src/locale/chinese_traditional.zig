@@ -87,6 +87,8 @@ pub const taiwan = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "乙太網路已連線 · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "乙太網路已連線 · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi 未連線" },
+    .{ "Wi-Fi available", "Wi-Fi 可用" },
+    .{ "Wi-Fi networks", "Wi-Fi 網路" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi 正在連線到 {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi 已連線到 {s}" },
     .{ "Wi-Fi hotspot {s} on", "Wi-Fi 熱點 {s} 已開啟" },

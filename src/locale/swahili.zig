@@ -85,6 +85,8 @@ pub const swahili = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Ethernet imeunganishwa · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "Ethernet imeunganishwa · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi haijaunganishwa" },
+    .{ "Wi-Fi available", "Wi-Fi inapatikana" },
+    .{ "Wi-Fi networks", "Mitandao ya Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi inaunganisha na {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi imeunganishwa na {s}" },
     .{ "Wi-Fi hotspot {s} on", "Mtandao-hewa wa Wi-Fi {s} umewashwa" },

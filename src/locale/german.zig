@@ -88,6 +88,8 @@ pub const germany = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Ethernet verbunden · {d} Gbit/s" },
     .{ "Ethernet connected · {d} Mb/s", "Ethernet verbunden · {d} Mbit/s" },
     .{ "Wi-Fi not connected", "WLAN nicht verbunden" },
+    .{ "Wi-Fi available", "WLAN verfügbar" },
+    .{ "Wi-Fi networks", "WLAN-Netzwerke" },
     .{ "Wi-Fi connecting to {s}", "WLAN verbindet mit {s}" },
     .{ "Wi-Fi connected to {s}", "WLAN verbunden mit {s}" },
     .{ "Wi-Fi hotspot {s} on", "WLAN-Hotspot {s} an" },

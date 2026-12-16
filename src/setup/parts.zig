@@ -88,14 +88,16 @@ pub const Keyboard = struct {
     /// Which page it is (or which part of one).
     page: u32,
     label: []const u8 = "",
+    /// What else is said after its name (the time page's time).
+    description: []const u8 = "",
     child: kete.Widget,
 
     pub fn build(self: *const Keyboard, cx: *kete.BuildContext) kete.Widget {
-        return cx.make(kete.Accessible{
-            .role = if (self.label.len > 0) .region else null,
-            .label = self.label,
-            .child = cx.make(FirstFocus{ .page = self.page, .child = self.child }),
-        });
+        const page = cx.make(FirstFocus{ .page = self.page, .child = self.child });
+        // (Without a name, nothing: an `Accessible` without a role would
+        // give what is in it its empty name.)
+        if (self.label.len == 0) return page;
+        return cx.make(kete.Accessible{ .role = .region, .label = self.label, .description = self.description, .child = page });
     }
 };
 

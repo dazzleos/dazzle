@@ -104,8 +104,8 @@ fn focusOf(t: *const Tree) ?*const Object {
 }
 
 /// The parts with names of their own that focus `f` is in and the focus
-/// in `old` was not, the outermost first: their names (and a dialog's
-/// role).
+/// in `old` was not, the outermost first: their names, what they say of
+/// themselves (a page's time), and a dialog's or list's role.
 fn entered(old: ?*const Tree, new: *const Tree, f: *const Object, words: *Words) void {
     var parts: [16]*const Object = undefined;
     var n: usize = 0;
@@ -122,7 +122,11 @@ fn entered(old: ?*const Tree, new: *const Tree, f: *const Object, words: *Words)
     while (n > 0) {
         n -= 1;
         words.add(parts[n].info.label);
-        if (parts[n].info.role == .dialog or parts[n].info.role == .alertdialog) roleWords(parts[n].info, words);
+        words.add(parts[n].info.description);
+        switch (parts[n].info.role) {
+            .dialog, .alertdialog, .list, .listbox => roleWords(parts[n].info, words),
+            else => {},
+        }
     }
 }
 
@@ -407,9 +411,14 @@ test "the focus come into a part with a name: its name first" {
     const a2 = t2.arena.allocator();
     t2.objects = try a2.dupe(Object, t.objects);
     t2.objects[1].info.label = "Time";
+    t2.objects[1].info.description = "10:42, Wednesday 16 December 2026";
     t2.focused = 2;
     for (t2.objects, 0..) |x, i| try t2.by_id.put(a2, x.id, @intCast(i));
     w = .{};
     _ = changes(t, t2, &w);
-    try testing.expectEqualStrings("Time, US, radio button, checked", w.text());
+    try testing.expectEqualStrings("Time, 10:42, Wednesday 16 December 2026, US, radio button, checked", w.text());
+    // The time changed, the focus not moved: nothing said.
+    t2.objects[1].info.description = "10:43, Wednesday 16 December 2026";
+    w = .{};
+    try testing.expect(changes(t2, t2, &w) == null);
 }

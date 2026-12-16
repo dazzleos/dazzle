@@ -86,6 +86,8 @@ pub const italian = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Ethernet connessa · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "Ethernet connessa · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi non connesso" },
+    .{ "Wi-Fi available", "Wi-Fi disponibile" },
+    .{ "Wi-Fi networks", "Reti Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi in connessione a {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi connesso a {s}" },
     .{ "Wi-Fi hotspot {s} on", "Hotspot Wi-Fi {s} attivo" },

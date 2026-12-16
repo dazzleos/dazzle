@@ -85,6 +85,8 @@ pub const nepali = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "इथरनेट जडान भयो · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "इथरनेट जडान भयो · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi जडान छैन" },
+    .{ "Wi-Fi available", "Wi-Fi उपलब्ध छ" },
+    .{ "Wi-Fi networks", "Wi-Fi नेटवर्कहरू" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi {s} मा जडान हुँदैछ" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi {s} मा जडान भयो" },
     .{ "Wi-Fi hotspot {s} on", "Wi-Fi हटस्पट {s} खुला छ" },

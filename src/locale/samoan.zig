@@ -85,6 +85,8 @@ pub const samoan = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Ua fesootaʻi le Ethernet · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "Ua fesootaʻi le Ethernet · {d} Mb/s" },
     .{ "Wi-Fi not connected", "E le o fesootaʻi le Wi-Fi" },
+    .{ "Wi-Fi available", "O loʻo avanoa le Wi-Fi" },
+    .{ "Wi-Fi networks", "Fesoʻotaʻiga Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "O loʻo fesootaʻi le Wi-Fi i {s}" },
     .{ "Wi-Fi connected to {s}", "Ua fesootaʻi le Wi-Fi i {s}" },
     .{ "Wi-Fi hotspot {s} on", "Ua ki le Wi-Fi hotspot {s}" },

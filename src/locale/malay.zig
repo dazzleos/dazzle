@@ -85,6 +85,8 @@ pub const malay = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Ethernet bersambung · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "Ethernet bersambung · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi tidak bersambung" },
+    .{ "Wi-Fi available", "Wi-Fi tersedia" },
+    .{ "Wi-Fi networks", "Rangkaian Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi sedang bersambung ke {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi bersambung ke {s}" },
     .{ "Wi-Fi hotspot {s} on", "Tempat liputan Wi-Fi {s} hidup" },

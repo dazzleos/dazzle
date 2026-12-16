@@ -85,6 +85,8 @@ pub const polish = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Ethernet połączony · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "Ethernet połączony · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi niepołączone" },
+    .{ "Wi-Fi available", "Wi-Fi dostępne" },
+    .{ "Wi-Fi networks", "Sieci Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi łączy się z {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi połączone z {s}" },
     .{ "Wi-Fi hotspot {s} on", "Hotspot Wi-Fi {s} włączony" },

@@ -6,7 +6,7 @@
 //! the one screen, all of them smaller on a smaller screen. The words fade
 //! in, the most spoken first. Then an outline fades in and out around each
 //! in turn, to show they can be picked (there is no language yet to say so
-//! in).
+//! in), until the keyboard moves the focus to one.
 //!
 //! Picked, the other words fade away, and the word moves up to where every
 //! page's title is, turning (fading) into this page's: "Language".
@@ -275,7 +275,10 @@ pub const Page = struct {
         var hint_word: ?usize = null;
         var hint_alpha: f32 = 0;
         const hint_from = fade_in_after + fade_in_step * @as(u64, shown) + hint_after;
-        if (st.chosen == null and st.returning == null and since >= hint_from) {
+        // (Not once the keyboard has moved the focus to a word: its ring
+        // shows which.)
+        const keyboard = cx.ui.focus_visible and cx.ui.focused != null;
+        if (st.chosen == null and st.returning == null and since >= hint_from and !keyboard) {
             const into = since - hint_from;
             hint_word = @intCast((into / hint_turn_ns) % @as(u64, shown));
             const phase = ratio(into % hint_turn_ns, hint_turn_ns);

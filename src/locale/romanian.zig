@@ -85,6 +85,8 @@ pub const romanian = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Ethernet conectat · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "Ethernet conectat · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi neconectat" },
+    .{ "Wi-Fi available", "Wi-Fi disponibil" },
+    .{ "Wi-Fi networks", "Rețele Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi se conectează la {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi conectat la {s}" },
     .{ "Wi-Fi hotspot {s} on", "Hotspot Wi-Fi {s} pornit" },

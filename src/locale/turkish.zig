@@ -85,6 +85,8 @@ pub const turkish = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Ethernet bağlı · {d} Gb/sn" },
     .{ "Ethernet connected · {d} Mb/s", "Ethernet bağlı · {d} Mb/sn" },
     .{ "Wi-Fi not connected", "Wi-Fi bağlı değil" },
+    .{ "Wi-Fi available", "Wi-Fi kullanılabilir" },
+    .{ "Wi-Fi networks", "Wi-Fi ağları" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi {s} ağına bağlanıyor" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi {s} ağına bağlı" },
     .{ "Wi-Fi hotspot {s} on", "Wi-Fi erişim noktası {s} açık" },

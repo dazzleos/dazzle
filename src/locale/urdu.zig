@@ -86,6 +86,8 @@ pub const urdu = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "ایتھرنیٹ منسلک ہے · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "ایتھرنیٹ منسلک ہے · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi منسلک نہیں" },
+    .{ "Wi-Fi available", "Wi-Fi دستیاب ہے" },
+    .{ "Wi-Fi networks", "Wi-Fi نیٹ ورکس" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi {s} سے منسلک ہو رہا ہے" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi {s} سے منسلک ہے" },
     .{ "Wi-Fi hotspot {s} on", "Wi-Fi ہاٹ اسپاٹ {s} آن ہے" },

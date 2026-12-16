@@ -86,6 +86,8 @@ pub const kannada = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "ಈಥರ್ನೆಟ್ ಸಂಪರ್ಕಗೊಂಡಿದೆ · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "ಈಥರ್ನೆಟ್ ಸಂಪರ್ಕಗೊಂಡಿದೆ · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi ಸಂಪರ್ಕಗೊಂಡಿಲ್ಲ" },
+    .{ "Wi-Fi available", "Wi-Fi ಲಭ್ಯವಿದೆ" },
+    .{ "Wi-Fi networks", "Wi-Fi ನೆಟ್‌ವರ್ಕ್‌ಗಳು" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi {s} ಗೆ ಸಂಪರ್ಕಗೊಳ್ಳುತ್ತಿದೆ" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi {s} ಗೆ ಸಂಪರ್ಕಗೊಂಡಿದೆ" },
     .{ "Wi-Fi hotspot {s} on", "Wi-Fi ಹಾಟ್‌ಸ್ಪಾಟ್ {s} ಆನ್ ಆಗಿದೆ" },

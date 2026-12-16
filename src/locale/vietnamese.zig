@@ -85,6 +85,8 @@ pub const vietnamese = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Ethernet đã kết nối · {d} Gb/s" },
     .{ "Ethernet connected · {d} Mb/s", "Ethernet đã kết nối · {d} Mb/s" },
     .{ "Wi-Fi not connected", "Wi-Fi chưa kết nối" },
+    .{ "Wi-Fi available", "Có Wi-Fi" },
+    .{ "Wi-Fi networks", "Mạng Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi đang kết nối với {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi đã kết nối với {s}" },
     .{ "Wi-Fi hotspot {s} on", "Điểm phát Wi-Fi {s} đang bật" },

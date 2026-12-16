@@ -87,6 +87,8 @@ pub const ukrainian = [_][2][]const u8{
     .{ "Ethernet connected · {d} Gb/s", "Ethernet під’єднано · {d} Гбіт/с" },
     .{ "Ethernet connected · {d} Mb/s", "Ethernet під’єднано · {d} Мбіт/с" },
     .{ "Wi-Fi not connected", "Wi-Fi не під’єднано" },
+    .{ "Wi-Fi available", "Wi-Fi доступний" },
+    .{ "Wi-Fi networks", "Мережі Wi-Fi" },
     .{ "Wi-Fi connecting to {s}", "Wi-Fi під’єднується до {s}" },
     .{ "Wi-Fi connected to {s}", "Wi-Fi під’єднано до {s}" },
     .{ "Wi-Fi hotspot {s} on", "Точку доступу Wi-Fi {s} увімкнено" },
