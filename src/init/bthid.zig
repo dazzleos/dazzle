@@ -956,7 +956,7 @@ const uhid_set_report_reply = 14;
 const uhid_event_size = 4380;
 const bus_bluetooth = 5;
 
-fn createUhid(a: Address, name: []const u8, local: Address, map: []const u8) !linux.fd_t {
+pub fn createUhid(a: Address, name: []const u8, local: Address, map: []const u8) !linux.fd_t {
     const fd = try sys.open("/dev/uhid", .{ .ACCMODE = .RDWR, .CLOEXEC = true, .NONBLOCK = true });
     errdefer sys.close(fd);
     var ev: [uhid_event_size]u8 = @splat(0);
@@ -974,7 +974,7 @@ fn createUhid(a: Address, name: []const u8, local: Address, map: []const u8) !li
 
 /// A report from the device, to its uhid device (after its ID, if it has
 /// one: the report map numbers them).
-fn inputReport(uhid: linux.fd_t, id: u8, data: []const u8) void {
+pub fn inputReport(uhid: linux.fd_t, id: u8, data: []const u8) void {
     var ev: [uhid_event_size]u8 = @splat(0);
     std.mem.writeInt(u32, ev[0..4], uhid_input2, .little);
     var n: usize = 0;

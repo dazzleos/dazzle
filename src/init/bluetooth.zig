@@ -855,7 +855,7 @@ const Manager = struct {
             while (fd < 256) : (fd += 1) if (fd != fds[1] and fd != sys.kmsgFd()) {
                 _ = linux.close(fd);
             };
-            if (kind == .audio and !a.isLe()) bta2dp.run(a, name, fds[1]);
+            if (kind == .audio and !a.isLe()) bta2dp.run(a, name, m.local, fds[1]);
             if (a.isLe()) bthid.runLe(a, name, m.local, kind == .midi, fds[1]);
             // A classic device paired before connects by itself; just paired, it is set up.
             if (hid) |*h| {
@@ -1514,5 +1514,6 @@ test {
     _ = bta2dp;
     _ = @import("bthfp.zig");
     _ = @import("btjbl.zig");
+    _ = @import("btavrcp.zig");
     _ = @import("btmidi.zig");
 }

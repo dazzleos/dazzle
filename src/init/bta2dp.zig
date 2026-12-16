@@ -5,8 +5,9 @@
 //! that plays is sent on as it comes, a packet of SBC frames at a time,
 //! at the rate it is played; the stream is suspended while nothing is.
 //! It also opens hands-free to the device (bthfp.zig), and a JBL
-//! speaker's own channel (btjbl.zig), for what they say of its battery.
-//! The process ends when the device goes.
+//! speaker's own channel (btjbl.zig), for what they say of its battery,
+//! and AVRCP (btavrcp.zig), for its buttons. The process ends when the
+//! device goes.
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -16,6 +17,7 @@ const mgmt = @import("btmgmt.zig");
 const bthid = @import("bthid.zig");
 const bthfp = @import("bthfp.zig");
 const btjbl = @import("btjbl.zig");
+const btavrcp = @import("btavrcp.zig");
 
 const sbc = audio.sbc;
 const Address = sys.bluetooth.Address;
@@ -267,15 +269,15 @@ const bt_sndmtu = 12;
 /// RTP's header and A2DP's (the frames in the packet).
 const header_len = 12 + 1;
 
-pub fn run(a: Address, name: []const u8, out: linux.fd_t) noreturn {
-    runOrFail(a, name, out) catch |err| {
+pub fn run(a: Address, name: []const u8, local: Address, out: linux.fd_t) noreturn {
+    runOrFail(a, name, local, out) catch |err| {
         if (err != error.Disconnected) print(sys.log_warning ++ "dazzle: bluetooth: {f}: cannot play to it ({s})\n", .{ a, @errorName(err) });
         linux.exit(1);
     };
     linux.exit(0);
 }
 
-fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
+fn runOrFail(a: Address, name: []const u8, local: Address, out: linux.fd_t) !void {
     // A device that has just connected by itself is let start first.
     _ = linux.nanosleep(&.{ .sec = 1, .nsec = 0 }, null);
     const sig_fd = try bthid.connectL2cap(a, psm_avdtp, 0, mgmt.security_medium, 10_000);
@@ -307,6 +309,13 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
         jbl.gone = true;
     };
     defer jbl.close();
+    // Its buttons, as media keys.
+    var avrcp: btavrcp.Avrcp = undefined;
+    avrcp.open(a, name, local) catch |err| {
+        print("dazzle: bluetooth: {f}: no AVRCP ({s})\n", .{ a, @errorName(err) });
+        avrcp.gone = true;
+    };
+    defer avrcp.close();
 
     var enc: sbc.Encoder = .{ .rate = st.config.rate, .mode = st.config.mode, .bitpool = st.config.bitpool };
     var link: Link = .{ .top = st.config.bitpool, .bottom = @max(st.config.bitpool_min, lowest_bitpool) };
@@ -339,6 +348,7 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
             .{ .fd = client orelse -1, .events = 0, .revents = 0 },
             .{ .fd = hfp.fd(), .events = linux.POLL.IN, .revents = 0 },
             .{ .fd = jbl.fd(), .events = linux.POLL.IN, .revents = 0 },
+            .{ .fd = avrcp.socket(), .events = linux.POLL.IN, .revents = 0 },
         };
         const now = sys.nowNs();
         const timeout: i32 = if (!streaming) -1 else if (deadline <= now) 0 else @intCast((deadline - now) / std.time.ns_per_ms + 1);
@@ -351,6 +361,7 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
         if (fds[1].revents & (linux.POLL.HUP | linux.POLL.ERR) != 0) return error.Disconnected;
         if (fds[4].revents != 0) hfp.readable();
         if (fds[5].revents != 0) jbl.readable();
+        if (fds[6].revents != 0) avrcp.readable();
 
         // The sound manager, come (again): told the rate, and told the
         // latency, and the stream started. Come while it was playing, its
