@@ -143,6 +143,8 @@ pub fn listDevices() Devices {
 
         var label_buf: [48]u8 = undefined;
         const classified = classifyCard(card_id, driver, raw_name, longname, &label_buf);
+        // HDMI to a screen without speakers (or no screen): nothing to play to.
+        if (classified.kind == .hdmi and !screenPlays(card)) continue;
         list.items[list.len] = Device.init(card, pcm_dev, card_id, classified.label, classified.kind);
         list.len += 1;
     }
@@ -151,6 +153,38 @@ pub fn listDevices() Devices {
         list.len += 1;
     };
     return list;
+}
+
+/// Whether the screen on HDMI card `card` plays sound, as its EDID says
+/// (the kernel's ELD): true if that cannot be read.
+fn screenPlays(card: u8) bool {
+    var buf: [2048]u8 = undefined;
+    for ([_][]const u8{ "eld#0", "eld#0.0" }) |name| {
+        var path_buf: [48]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&path_buf, "/proc/asound/card{d}/{s}", .{ card, name }, 0) catch continue;
+        const fd = sys.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }) catch continue;
+        defer sys.close(fd);
+        const rc = linux.read(fd, &buf, buf.len);
+        if (linux.errno(rc) != .SUCCESS) return true;
+        return eldPlays(buf[0..rc]);
+    }
+    return true;
+}
+
+/// Whether an ELD (as /proc/asound shows it) is of a screen that plays
+/// sound: one there, with audio formats (`sad_count`) to play.
+fn eldPlays(text: []const u8) bool {
+    var present = false;
+    var lines = std.mem.tokenizeScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        var words = std.mem.tokenizeAny(u8, line, " \t");
+        const key = words.next() orelse continue;
+        const value = words.next() orelse continue;
+        if (std.mem.eql(u8, key, "monitor_present") and std.mem.eql(u8, value, "0")) return false;
+        if (std.mem.eql(u8, key, "monitor_name") or std.mem.eql(u8, key, "monitor_present")) present = true;
+        if (std.mem.eql(u8, key, "sad_count") and std.mem.eql(u8, value, "0")) return false;
+    }
+    return present;
 }
 
 /// The Bluetooth headphones or speaker connected, if any.
@@ -746,4 +780,13 @@ test "the settings link hears the settings as they change, and asks for others" 
     }
     try testing.expectEqual(@as(u8, 60), heard.?.volume);
     try testing.expect(asked.?.eql(&wanted));
+}
+
+test "a screen plays sound if its ELD has audio formats" {
+    // The Dell S2330MX: DVI-like, no speakers.
+    try testing.expect(!eldPlays("monitor_name\t\tDELL S2330MX\nconnection_type\t\tHDMI\nsad_count\t\t0\n"));
+    try testing.expect(eldPlays("monitor_present\t\t1\nmonitor_name\t\tTV\nsad_count\t\t1\nsad0_coding_type\t[0x1] LPCM\n"));
+    try testing.expect(!eldPlays("monitor_present\t\t0\n"));
+    // No screen at all.
+    try testing.expect(!eldPlays(""));
 }
