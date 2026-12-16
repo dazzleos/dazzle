@@ -80,13 +80,93 @@ const NextThenBack = struct {
     }
 };
 
-/// As `kete.Pressable`, and told when it takes the keyboard's focus: one
-/// of a list's choices, chosen as the focus comes to it (so the arrows
-/// move through a list, choosing).
+/// A page, for the keyboard: when `page` changes, the focus goes to the
+/// first thing in it that takes it (the choice made, as it comes first,
+/// or the way on), and the screen reader says the page's name (`label`),
+/// then what has the focus.
+pub const Keyboard = struct {
+    /// Which page it is (or which part of one).
+    page: u32,
+    label: []const u8 = "",
+    child: kete.Widget,
+
+    pub fn build(self: *const Keyboard, cx: *kete.BuildContext) kete.Widget {
+        return cx.make(kete.Accessible{
+            .role = if (self.label.len > 0) .region else null,
+            .label = self.label,
+            .child = cx.make(FirstFocus{ .page = self.page, .child = self.child }),
+        });
+    }
+};
+
+/// The focus put on the first thing in it that takes it, each time `page`
+/// changes (unless a text field in it has taken it itself), once
+/// something does.
+const FirstFocus = struct {
+    page: u32,
+    child: kete.Widget,
+
+    pub const State = struct {
+        focused_page: ?u32 = null,
+    };
+
+    pub fn layout(self: *const FirstFocus, n: *kete.WidgetNode, c: kete.Constraints) kete.Size {
+        const st = n.state(State);
+        const ch = n.child(0);
+        const s = ch.layout(c);
+        ch.place(0, 0);
+        // (What takes it may come later, faded in.)
+        if (st.focused_page != self.page) {
+            const typing = if (n.ui.focused) |f| f.widget.is(kete.TextField) and kete.ui.focus.within(f, n) else false;
+            if (!typing) if (kete.ui.focus.first(ch)) |f| n.ui.focus(f);
+            if (n.ui.focused) |f| if (kete.ui.focus.within(f, n) and kete.ui.focus.takes(f)) {
+                st.focused_page = self.page;
+            };
+        }
+        return s;
+    }
+};
+
+/// A list, for the keyboard: the arrows move the focus through what in it
+/// takes it (Up and Down; Left and Right too, if it lies `across`),
+/// stopping at its ends; Tab leaves it. Space or Enter chooses.
+pub const List = struct {
+    across: bool = false,
+    child: kete.Widget,
+
+    pub fn event(self: *const List, n: *kete.WidgetNode, e: kete.Event) bool {
+        const k = switch (e) {
+            .key => |k| k,
+            else => return false,
+        };
+        if (k.shift or k.ctrl) return false;
+        const rtl = n.rightToLeft();
+        const step: i32 = switch (k.key) {
+            .up => -1,
+            .down => 1,
+            .left => if (!self.across) return false else if (rtl) 1 else -1,
+            .right => if (!self.across) return false else if (rtl) -1 else 1,
+            else => return false,
+        };
+        if (!k.pressed) return true;
+        var items: std.ArrayList(*kete.WidgetNode) = .empty;
+        defer items.deinit(n.ui.gpa);
+        kete.ui.focus.collect(n, &items, n.ui.gpa);
+        if (items.items.len == 0) return false;
+        const now = if (n.ui.focused) |f| std.mem.indexOfScalar(*kete.WidgetNode, items.items, f) else null;
+        const at: usize = if (now) |i|
+            @intCast(std.math.clamp(@as(i32, @intCast(i)) + step, 0, @as(i32, @intCast(items.items.len - 1))))
+        else if (step > 0) 0 else items.items.len - 1;
+        kete.ui.focus.show(n.ui, items.items[at]);
+        return true;
+    }
+};
+
+/// As `kete.Pressable`, but Enter does `on_enter`, if given: a list's
+/// choice, which Space chooses, and Enter chooses and goes on with.
 pub const Press = struct {
     on_press: ?kete.Callback = null,
-    on_focus: ?kete.Callback = null,
-    interaction: ?*kete.PointerInteraction = null,
+    on_enter: ?kete.Callback = null,
     child: ?kete.Widget = null,
 
     pub fn focusable(self: *const Press, _: *kete.WidgetNode) bool {
@@ -102,77 +182,15 @@ pub const Press = struct {
     }
 
     pub fn event(self: *const Press, n: *kete.WidgetNode, e: kete.Event) bool {
-        if (e == .focus) {
-            if (self.on_focus) |f| {
+        if (e == .key) if (self.on_enter) |f| if (e.key.key == .enter or e.key.key == .keypad_enter) {
+            if (e.key.pressed) {
                 f.call();
                 n.ui.needs_frame = true;
             }
-            return false;
-        }
-        const as: kete.Pressable = .{ .on_press = self.on_press, .interaction = self.interaction };
+            return true;
+        };
+        const as: kete.Pressable = .{ .on_press = self.on_press };
         return as.event(n, e);
-    }
-};
-
-/// A page, for the keyboard: Up and Down move the focus through it (as
-/// Tab and Shift and Tab do), and when `page` changes, the focus goes to
-/// the first thing in it that takes it (the choice made, as it comes
-/// first, or the way on). The screen reader says the page's name as the
-/// focus comes into it (`label`), then what has the focus.
-pub const Keyboard = struct {
-    /// Which page it is (or which part of one).
-    page: u32,
-    label: []const u8 = "",
-    child: kete.Widget,
-
-    pub fn build(self: *const Keyboard, cx: *kete.BuildContext) kete.Widget {
-        const keys = cx.arena.create(Arrows) catch return self.child;
-        keys.* = .{ .ui = cx.ui };
-        return cx.make(kete.KeyHandler{ .on_key = .of(keys, Arrows.key), .child = cx.make(kete.Accessible{
-            .role = if (self.label.len > 0) .region else null,
-            .label = self.label,
-            .child = cx.make(FirstFocus{ .page = self.page, .child = self.child }),
-        }) });
-    }
-};
-
-const Arrows = struct {
-    ui: *kete.ui.WindowUi,
-
-    fn key(a: *Arrows, k: kete.Event.Key) bool {
-        if (k.key != .up and k.key != .down) return false;
-        if (k.shift or k.ctrl) return false;
-        if (k.pressed) _ = kete.ui.focus.move(a.ui, k.key == .down);
-        return true;
-    }
-};
-
-/// The focus put on the first thing in it that takes it, once each time
-/// `page` changes (unless something in it has it already: a text field
-/// that took it itself), once something does.
-const FirstFocus = struct {
-    page: u32,
-    child: kete.Widget,
-
-    pub const State = struct {
-        focused_page: ?u32 = null,
-    };
-
-    pub fn layout(self: *const FirstFocus, n: *kete.WidgetNode, c: kete.Constraints) kete.Size {
-        const st = n.state(State);
-        const ch = n.child(0);
-        const s = ch.layout(c);
-        ch.place(0, 0);
-        // (Once there is something to focus: what takes it may come later,
-        // faded in.)
-        if (st.focused_page != self.page) {
-            const has = if (n.ui.focused) |f| kete.ui.focus.within(f, n) and kete.ui.focus.takes(f) else false;
-            if (!has) if (kete.ui.focus.first(ch)) |f| n.ui.focus(f);
-            if (n.ui.focused) |f| if (kete.ui.focus.within(f, n)) {
-                st.focused_page = self.page;
-            };
-        }
-        return s;
     }
 };
 
@@ -267,8 +285,8 @@ pub const Choice = struct {
     selected: bool = false,
     filled: bool = false,
     on_press: ?kete.Callback = null,
-    /// One of a few (a page's keyboards), chosen as the keyboard's focus
-    /// comes to it: a radio button, to the screen reader.
+    /// One of a few (a page's keyboards): a radio button, to the screen
+    /// reader.
     one_of: bool = false,
 
     pub const State = struct {
@@ -299,9 +317,8 @@ pub const Choice = struct {
             .label = self.label,
             .checked = if (self.one_of) kete.Accessible.Tristate.of(self.selected) else null,
             .disabled = self.on_press == null,
-            .child = cx.make(Press{
+            .child = cx.make(kete.Pressable{
             .on_press = self.on_press,
-            .on_focus = if (self.one_of and !self.selected) self.on_press else null,
             .interaction = &state.interaction,
             .child = cx.make(kete.RoundedBox{
                 .color = if (fill) blend(t.primary_container, t.on_primary_container, layer) else if (layer > 0) t.primary.withAlpha(layer) else null,

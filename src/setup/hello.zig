@@ -20,8 +20,8 @@
 //! In the bottom left corner, how to turn the screen reader on: Super and
 //! R (the key's name in English, as it is printed on few keyboards in
 //! any other way: there is no language yet). With it on, each word is
-//! said, with its language's name in English ("Hola, Spanish"); Up and
-//! Down go from one to the next, the most spoken first.
+//! said, with its language's name in English ("Hola, Spanish"); the
+//! arrows go from one to the next, the most spoken first.
 //!
 //! Everything moves by the time since it started (or since a word was
 //! picked or Back pressed), so the page is made again each frame while
@@ -344,7 +344,7 @@ pub const Page = struct {
                 const sel = a.create(Select) catch continue;
                 sel.* = .{ .page = self, .index = i, .language = l };
                 const chosen = i == st.selected;
-                rows.append(a, cx.make(kete.Accessible{ .role = .option, .label = l.name(), .selected = chosen, .child = cx.make(parts.Press{ .on_press = .of(sel, Select.select), .on_focus = .of(sel, Select.select), .child = cx.make(kete.RoundedBox{
+                rows.append(a, cx.make(kete.Accessible{ .role = .option, .label = l.name(), .selected = chosen, .child = cx.make(parts.Press{ .on_press = .of(sel, Select.select), .on_enter = .of(sel, Select.selectAndGoOn), .child = cx.make(kete.RoundedBox{
                     .color = if (chosen) t.primary_container else null,
                     .radius = .all(28),
                     .child = cx.make(kete.SizedBox{
@@ -361,7 +361,7 @@ pub const Page = struct {
                 .padding = .{ .top = parts.title_top + parts.title_height, .bottom = parts.margin + parts.height + parts.above_buttons },
                 .child = cx.make(kete.Align{ .child = cx.make(kete.ScaleDown{ .child = cx.make(kete.Opacity{
                     .opacity = list_alpha,
-                    .child = cx.make(kete.Accessible{ .role = .listbox, .child = cx.make(kete.Column{ .fill = false, .spacing = 4, .cross_axis_alignment = .center, .children = rows.items }) }),
+                    .child = cx.make(kete.Accessible{ .role = .listbox, .child = cx.make(parts.List{ .child = cx.make(kete.Column{ .fill = false, .spacing = 4, .cross_axis_alignment = .center, .children = rows.items }) }) }),
                 }) }) }),
             })) catch {};
             const back = a.create(Back) catch return cx.make(kete.Overlay{ .children = layers.items });
@@ -376,7 +376,9 @@ pub const Page = struct {
         }
         layers.append(a, readerHint(cx)) catch {};
         if (busy) cx.requestFrame();
-        return cx.make(kete.RoundedBox{ .color = t.surface, .child = cx.make(kete.Overlay{ .children = layers.items }) });
+        // The words, a list for the keyboard (in order, the most spoken first).
+        const all = cx.make(kete.Overlay{ .children = layers.items });
+        return cx.make(kete.RoundedBox{ .color = t.surface, .child = if (st.chosen == null) cx.make(parts.List{ .across = true, .child = all }) else all });
     }
 };
 
@@ -437,6 +439,12 @@ const Select = struct {
     fn select(x: *Select) void {
         x.page.state.selected = x.index;
         if (x.page.on_select) |f| f.call(x.language);
+    }
+
+    /// Chosen with Enter: on with it, to the next page.
+    fn selectAndGoOn(x: *Select) void {
+        x.select();
+        if (x.page.on_next) |f| f.call();
     }
 };
 

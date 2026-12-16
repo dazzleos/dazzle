@@ -416,7 +416,7 @@ pub const Setup = struct {
                 // than a key 64 pixels across)...
                 cx.make(kete.Expanded{ .flex = 4, .child = cx.make(kete.Align{ .alignment = .bottom_center, .child = cx.make(kete.ScaleDown{
                     .child = cx.make(kete.Column{ .fill = false, .cross_axis_alignment = .center, .spacing = 28, .children = a.dupe(kete.Widget, &.{
-                        cx.make(kete.Row{ .fill = false, .spacing = 12, .cross_axis_alignment = .center, .children = choices.items }),
+                        cx.make(parts.List{ .across = true, .child = cx.make(kete.Row{ .fill = false, .spacing = 12, .cross_axis_alignment = .center, .children = choices.items }) }),
                         cx.make(kete_vc4.KeyboardPicture{ .keyboard = state.keyboard, .unit = 64, .light = light }),
                     }) catch &.{} }),
                 }) }) }),
@@ -593,7 +593,7 @@ pub const Setup = struct {
             }) catch &.{} }) })) catch {};
             // Up to six networks show; more, scrolled to.
             rows.append(a, cx.make(kete.ConstrainedBox{ .constraints = .{ .max_h = 6 * 76 + 120 }, .child = cx.make(kete.ScrollView{
-                .child = cx.make(kete.Column{ .cross_axis_alignment = .stretch, .fill = false, .spacing = 4, .children = list.items }),
+                .child = cx.make(parts.List{ .child = cx.make(kete.Column{ .cross_axis_alignment = .stretch, .fill = false, .spacing = 4, .children = list.items }) }),
             }) })) catch {};
         }
         return cx.make(kete.Column{ .cross_axis_alignment = .stretch, .fill = false, .spacing = 12, .children = rows.items });
@@ -1168,42 +1168,80 @@ fn keyPress(u: *kete.ui.WindowUi, key: kete.ui.KeyboardKey) void {
     u.key(.{ .key = key, .pressed = false });
 }
 
-test "by the keyboard: the words in turn, a language chosen as it is come to, then Next" {
+test "by the keyboard: the arrows through a list, Space to choose, Enter to go on, each page's first focused" {
     const f = try font.Font.init(@embedFile("FiraSans-Regular.ttf"));
     const u = try kete.ui.WindowUi.create(testing.allocator, testing.io, &f);
     defer u.destroy();
     var actions: Actions = .{};
     const setup = Setup{ .suggestion = "awesome-elephant", .actions = &actions };
     const ms = std.time.ns_per_ms;
+    var t: u64 = 10_000;
+    const Frame = struct {
+        fn at(uu: *kete.ui.WindowUi, s: Setup, now: *u64) void {
+            now.* += 1;
+            uu.frame(1920, 1080, now.* * std.time.ns_per_ms, s);
+        }
+    };
     // The words faded in: English's has the focus.
     u.frame(1920, 1080, 1 * ms, setup);
-    u.frame(1920, 1080, 10_000 * ms, setup);
-    u.frame(1920, 1080, 10_001 * ms, setup);
+    for (0..2) |_| Frame.at(u, setup, &t);
     try testing.expect(findText(u.focused.?, "Hello") != null);
-    // Down: the next most spoken.
+    // Up, at the first: stays. Down: the next most spoken.
+    keyPress(u, .up);
+    Frame.at(u, setup, &t);
+    try testing.expect(findText(u.focused.?, "Hello") != null);
     keyPress(u, .down);
-    u.frame(1920, 1080, 10_002 * ms, setup);
+    Frame.at(u, setup, &t);
     try testing.expect(findText(u.focused.?, hello.words[1].text) != null);
-    // Picked: its first language has the focus, and is chosen.
-    keyPress(u, .enter);
-    for (0..3) |i| u.frame(1920, 1080, (10_003 + i) * ms, setup);
+    // Space: picked, its first language focused and chosen.
+    keyPress(u, .space);
+    for (0..3) |_| Frame.at(u, setup, &t);
     const st = u.root.?.state(Setup.State);
     try testing.expectEqual(@as(?usize, 1), st.hello.chosen);
-    try testing.expect(findText(u.focused.?, hello.words[1].languages[0].name()) != null);
-    // Down: the next language, chosen as the focus comes to it.
+    const first = hello.words[1].languages[0];
+    try testing.expect(findText(u.focused.?, first.name()) != null);
+    // Down: the next language has the focus, not chosen until Space.
     keyPress(u, .down);
-    u.frame(1920, 1080, 10_010 * ms, setup);
-    try testing.expectEqual(hello.words[1].languages[1], st.language);
-    try testing.expectEqual(@as(usize, 1), st.hello.selected);
-    // Down again: Next (before Back).
-    keyPress(u, .down);
-    u.frame(1920, 1080, 10_011 * ms, setup);
-    try testing.expect(findType(u.focused.?, kete.Icon) != null);
+    Frame.at(u, setup, &t);
+    const second = hello.words[1].languages[1];
+    try testing.expect(findText(u.focused.?, second.name()) != null);
+    try testing.expectEqual(first, st.language);
+    keyPress(u, .space);
+    Frame.at(u, setup, &t);
+    try testing.expectEqual(second, st.language);
+    // Enter on a language: chosen, and on to the next page (and back).
+    keyPress(u, .up);
+    Frame.at(u, setup, &t);
+    keyPress(u, .enter);
+    for (0..2) |_| Frame.at(u, setup, &t);
+    try testing.expectEqual(Page.keyboard, pages[st.page]);
+    try testing.expectEqual(first, st.language);
+    st.page = 0;
+    for (0..2) |_| Frame.at(u, setup, &t);
+    // Down at the list's end: stays.
+    for (0..hello.words[1].languages.len) |_| keyPress(u, .down);
+    Frame.at(u, setup, &t);
+    try testing.expect(findText(u.focused.?, hello.words[1].languages[hello.words[1].languages.len - 1].name()) != null);
+    // Tab: Next (before Back), which goes on.
+    keyPress(u, .tab);
+    Frame.at(u, setup, &t);
     var at: ?*kete.WidgetNode = u.focused;
     const button = while (at) |x| : (at = x.parent) {
         if (x.widget.as(parts.BigButton)) |b| break b;
     } else null;
     try testing.expectEqual(parts.BigButton.Look.filled, button.?.look);
-    // The screen reader's hint is there.
-    try testing.expect(findText(u.root.?, "Super + R") != null);
+    const chosen = st.language;
+    keyPress(u, .enter);
+    for (0..2) |_| Frame.at(u, setup, &t);
+    // The keyboard page: its first keyboard has the focus; Tab to the
+    // next changes nothing.
+    try testing.expectEqual(Page.keyboard, pages[st.page]);
+    try testing.expectEqual(chosen, st.language);
+    const keyboard = st.keyboard;
+    try testing.expect(findType(u.focused.?, kete.Text) != null);
+    keyPress(u, .tab);
+    Frame.at(u, setup, &t);
+    try testing.expectEqual(keyboard, st.keyboard);
+    // The screen reader's hint was on the first page only.
+    try testing.expect(findText(u.root.?, "Super + R") == null);
 }

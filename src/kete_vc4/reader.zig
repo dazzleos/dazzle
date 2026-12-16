@@ -54,11 +54,17 @@ pub fn changes(old: ?*const Tree, new: *const Tree, words: *Words) ?sys.reader.K
     };
     const f = focusOf(new) orelse return null;
     const was = if (focusOf(prev)) |p| (if (p.id == f.id) p else null) else null;
+    // Come into a part with a name (another page, its focus where the
+    // last's was): it, and what has the focus, again.
+    entered(prev, new, f, words);
     const w = was orelse {
-        entered(prev, new, f, words);
         describe(f, words);
         return .interrupt;
     };
+    if (words.len > 0) {
+        describe(f, words);
+        return .interrupt;
+    }
     // The same, changed: its name (all of it again), its state or value,
     // or its text (typed: what was typed, or deleted), or where its caret
     // is (the letter there).
@@ -108,7 +114,7 @@ fn entered(old: ?*const Tree, new: *const Tree, f: *const Object, words: *Words)
         if (i == 0) break;
         const o = &new.objects[i];
         if (!isPart(o.info.role) or o.info.label.len == 0) continue;
-        if (old) |t| if (focusWithin(t, o.id)) continue;
+        if (old) |t| if (focusWithin(t, o.id)) |was| if (std.mem.eql(u8, was.info.label, o.info.label)) continue;
         if (n == parts.len) break;
         parts[n] = o;
         n += 1;
@@ -128,13 +134,13 @@ fn isPart(role: a11y.RoleKind) bool {
     };
 }
 
-/// Whether `t`'s focus is in its object `id`.
-fn focusWithin(t: *const Tree, id: u32) bool {
+/// `t`'s object `id`, if its focus is in it.
+fn focusWithin(t: *const Tree, id: u32) ?*const Object {
     var at = t.focused;
     while (at) |i| : (at = t.objects[i].parent) {
-        if (t.objects[i].id == id) return true;
+        if (t.objects[i].id == id) return &t.objects[i];
     }
-    return false;
+    return null;
 }
 
 /// "Name, its role, its state, its value": what an object is.
@@ -387,8 +393,23 @@ test "the focus come into a part with a name: its name first" {
     var w: Words = .{};
     _ = changes(before, t, &w);
     try testing.expectEqualStrings("Keyboard, US, radio button, checked", w.text());
-    // Moved within it: only what has the focus.
+    // Nothing changed: nothing said.
     w = .{};
-    try testing.expect(!focusWithin(before, 2));
-    try testing.expect(focusWithin(t, 2));
+    try testing.expect(changes(t, t, &w) == null);
+    // Another page in its place (the focus where it was): its name, and
+    // what has the focus.
+    const t2 = try gpa.create(Tree);
+    defer {
+        t2.deinit();
+        gpa.destroy(t2);
+    }
+    t2.* = .{ .arena = .init(gpa) };
+    const a2 = t2.arena.allocator();
+    t2.objects = try a2.dupe(Object, t.objects);
+    t2.objects[1].info.label = "Time";
+    t2.focused = 2;
+    for (t2.objects, 0..) |x, i| try t2.by_id.put(a2, x.id, @intCast(i));
+    w = .{};
+    _ = changes(t, t2, &w);
+    try testing.expectEqualStrings("Time, US, radio button, checked", w.text());
 }
