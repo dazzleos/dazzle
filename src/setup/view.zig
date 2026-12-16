@@ -273,26 +273,40 @@ pub const Setup = struct {
         state.actions = self.actions;
         // The first page is the whole window.
         if (!state.finishing and pages[state.page] == .hello) {
-            return cx.make(hello.Page{ .state = &state.hello, .on_select = .of(nav, Nav.selectLanguage), .on_next = .of(nav, Nav.next) });
+            // Before a word is picked, and after (its languages to choose).
+            const picked = state.hello.chosen != null;
+            return cx.make(parts.Keyboard{
+                .page = if (picked) 1 else 0,
+                .label = if (picked) locale.text("Language") else "",
+                .child = cx.make(hello.Page{ .state = &state.hello, .on_select = .of(nav, Nav.selectLanguage), .on_next = .of(nav, Nav.next) }),
+            });
         }
-        if (state.finishing) return cx.make(kete.RoundedBox{ .color = cx.theme().surface, .child = cx.make(kete.Align{ .child = cx.make(kete.ConstrainedBox{
+        if (state.finishing) return cx.make(parts.Keyboard{ .page = 2 * pages.len, .child = cx.make(kete.RoundedBox{ .color = cx.theme().surface, .child = cx.make(kete.Align{ .child = cx.make(kete.ConstrainedBox{
             .constraints = .{ .max_w = 720 },
             .child = cx.make(kete.Padding{ .padding = .all(24), .child = self.finishing(cx, nav) }),
-        }) }) });
-        return cx.make(kete.RoundedBox{ .color = cx.theme().surface, .child = self.page(cx, state, nav) });
+        }) }) }) });
+        return cx.make(parts.Keyboard{
+            .page = @intCast(2 * state.page),
+            .label = pageTitle(pages[state.page]),
+            .child = cx.make(kete.RoundedBox{ .color = cx.theme().surface, .child = self.page(cx, state, nav) }),
+        });
+    }
+
+    fn pageTitle(which: Page) []const u8 {
+        return switch (which) {
+            .hello => locale.text("Language"),
+            .keyboard => locale.text("Keyboard"),
+            .hostname => locale.text("Device Name"),
+            .network => locale.text("Network"),
+            .time => locale.text("Time"),
+        };
     }
 
     /// A page: its title, what it asks in the middle (at most 720 pixels
     /// wide), and the buttons along the bottom.
     fn page(self: *const Setup, cx: *kete.BuildContext, state: *State, nav: *Nav) kete.Widget {
         const which = pages[state.page];
-        const title = switch (which) {
-            .hello => unreachable, // the whole window (see `build`)
-            .keyboard => locale.text("Keyboard"),
-            .hostname => locale.text("Device Name"),
-            .network => locale.text("Network"),
-            .time => locale.text("Time"),
-        };
+        const title = pageTitle(which);
         const body = switch (which) {
             .hello => unreachable,
             .keyboard => keyboardPage(cx, state),
@@ -386,6 +400,7 @@ pub const Setup = struct {
             pick.* = .{ .state = state, .keyboard = k };
             choices.append(a, cx.make(parts.Choice{
                 .label = k.name(),
+                .one_of = true,
                 .selected = k == state.keyboard,
                 .on_press = .of(pick, KeyboardChoice.choose),
             })) catch {};
@@ -614,11 +629,11 @@ pub const Setup = struct {
                 trailing.append(a, cx.make(kete.Spinner{ .size = 24 })) catch {};
             if (self.actions) |acts| trailing.append(a, cx.make(kete.TextButton{ .label = locale.text("Disconnect"), .on_press = .of(act(cx, acts, state, ""), Act.disconnect) })) catch {};
         }
-        const head = cx.make(kete.Pressable{ .on_press = choose(cx, state, n.ssid()), .child = cx.make(kete.Padding{ .padding = .symmetric(20, 14), .child = cx.make(kete.Row{ .spacing = 20, .cross_axis_alignment = .center, .children = a.dupe(kete.Widget, &.{
+        const head = cx.make(kete.Accessible{ .role = .button, .label = printable(cx, n.ssid()), .selected = joined or chosen, .child = cx.make(kete.Pressable{ .on_press = choose(cx, state, n.ssid()), .child = cx.make(kete.Padding{ .padding = .symmetric(20, 14), .child = cx.make(kete.Row{ .spacing = 20, .cross_axis_alignment = .center, .children = a.dupe(kete.Widget, &.{
             cx.make(Signal{ .bars = n.bars(), .locked = n.security != .open, .size = 32 }),
             cx.make(kete.Expanded{ .child = cx.make(kete.Text{ .text = printable(cx, n.ssid()), .wrap = false, .ellipsis = true, .style = .{ .size = 24, .color = fg } }) }),
             cx.make(kete.Row{ .fill = false, .spacing = 12, .cross_axis_alignment = .center, .children = trailing.items }),
-        }) catch &.{} }) }) });
+        }) catch &.{} }) }) }) });
         var parts_: std.ArrayList(kete.Widget) = .empty;
         parts_.append(a, head) catch {};
         if (!joined and conn.state == .failed and std.mem.eql(u8, conn.ssid(), n.ssid())) parts_.append(a, cx.make(kete.Padding{ .padding = .{ .left = 72, .right = 20, .bottom = 12 }, .child = cx.make(kete.Text{
@@ -1146,4 +1161,49 @@ test "the first page: hello in every language; one picked, its languages, and ba
     u.frame(1920, 1080, 30 * s, setup);
     try testing.expectEqual(Page.keyboard, pages[st.page]);
     try testing.expectEqual(locale.Language.es_cl, st.language);
+}
+
+fn keyPress(u: *kete.ui.WindowUi, key: kete.ui.KeyboardKey) void {
+    u.key(.{ .key = key, .pressed = true });
+    u.key(.{ .key = key, .pressed = false });
+}
+
+test "by the keyboard: the words in turn, a language chosen as it is come to, then Next" {
+    const f = try font.Font.init(@embedFile("FiraSans-Regular.ttf"));
+    const u = try kete.ui.WindowUi.create(testing.allocator, testing.io, &f);
+    defer u.destroy();
+    var actions: Actions = .{};
+    const setup = Setup{ .suggestion = "awesome-elephant", .actions = &actions };
+    const ms = std.time.ns_per_ms;
+    // The words faded in: English's has the focus.
+    u.frame(1920, 1080, 1 * ms, setup);
+    u.frame(1920, 1080, 10_000 * ms, setup);
+    u.frame(1920, 1080, 10_001 * ms, setup);
+    try testing.expect(findText(u.focused.?, "Hello") != null);
+    // Down: the next most spoken.
+    keyPress(u, .down);
+    u.frame(1920, 1080, 10_002 * ms, setup);
+    try testing.expect(findText(u.focused.?, hello.words[1].text) != null);
+    // Picked: its first language has the focus, and is chosen.
+    keyPress(u, .enter);
+    for (0..3) |i| u.frame(1920, 1080, (10_003 + i) * ms, setup);
+    const st = u.root.?.state(Setup.State);
+    try testing.expectEqual(@as(?usize, 1), st.hello.chosen);
+    try testing.expect(findText(u.focused.?, hello.words[1].languages[0].name()) != null);
+    // Down: the next language, chosen as the focus comes to it.
+    keyPress(u, .down);
+    u.frame(1920, 1080, 10_010 * ms, setup);
+    try testing.expectEqual(hello.words[1].languages[1], st.language);
+    try testing.expectEqual(@as(usize, 1), st.hello.selected);
+    // Down again: Next (before Back).
+    keyPress(u, .down);
+    u.frame(1920, 1080, 10_011 * ms, setup);
+    try testing.expect(findType(u.focused.?, kete.Icon) != null);
+    var at: ?*kete.WidgetNode = u.focused;
+    const button = while (at) |x| : (at = x.parent) {
+        if (x.widget.as(parts.BigButton)) |b| break b;
+    } else null;
+    try testing.expectEqual(parts.BigButton.Look.filled, button.?.look);
+    // The screen reader's hint is there.
+    try testing.expect(findText(u.root.?, "Super + R") != null);
 }

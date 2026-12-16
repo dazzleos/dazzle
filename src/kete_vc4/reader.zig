@@ -3,7 +3,9 @@
 //! to the shell, which says them while the reader is on. The focus moved,
 //! what has it is said ("Wi-Fi, check box, not checked"); what changes in
 //! it, the change ("checked", "30%", the letters typed); and what the app
-//! announces, once what is being said is said.
+//! announces, once what is being said is said. The focus come into a
+//! part with a name of its own (a page, a dialog, a list), its name is
+//! said first.
 
 const std = @import("std");
 const kete = @import("kete");
@@ -44,12 +46,16 @@ pub const Reader = struct {
 pub fn changes(old: ?*const Tree, new: *const Tree, words: *Words) ?sys.reader.Kind {
     const prev = old orelse {
         words.add(new.objects[0].info.label);
-        if (focusOf(new)) |f| describe(f, words);
+        if (focusOf(new)) |f| {
+            entered(null, new, f, words);
+            describe(f, words);
+        }
         return if (words.len > 0) .interrupt else null;
     };
     const f = focusOf(new) orelse return null;
     const was = if (focusOf(prev)) |p| (if (p.id == f.id) p else null) else null;
     const w = was orelse {
+        entered(prev, new, f, words);
         describe(f, words);
         return .interrupt;
     };
@@ -89,6 +95,46 @@ fn focusOf(t: *const Tree) ?*const Object {
     const i = t.focused orelse return null;
     if (i == 0) return null;
     return &t.objects[i];
+}
+
+/// The parts with names of their own that focus `f` is in and the focus
+/// in `old` was not, the outermost first: their names (and a dialog's
+/// role).
+fn entered(old: ?*const Tree, new: *const Tree, f: *const Object, words: *Words) void {
+    var parts: [16]*const Object = undefined;
+    var n: usize = 0;
+    var at = f.parent;
+    while (at) |i| : (at = new.objects[i].parent) {
+        if (i == 0) break;
+        const o = &new.objects[i];
+        if (!isPart(o.info.role) or o.info.label.len == 0) continue;
+        if (old) |t| if (focusWithin(t, o.id)) continue;
+        if (n == parts.len) break;
+        parts[n] = o;
+        n += 1;
+    }
+    while (n > 0) {
+        n -= 1;
+        words.add(parts[n].info.label);
+        if (parts[n].info.role == .dialog or parts[n].info.role == .alertdialog) roleWords(parts[n].info, words);
+    }
+}
+
+/// Whether a role is of a part of a window, said as the focus comes in.
+fn isPart(role: a11y.RoleKind) bool {
+    return switch (role) {
+        .region, .group, .dialog, .alertdialog, .form, .listbox, .radiogroup, .tablist, .list => true,
+        else => false,
+    };
+}
+
+/// Whether `t`'s focus is in its object `id`.
+fn focusWithin(t: *const Tree, id: u32) bool {
+    var at = t.focused;
+    while (at) |i| : (at = t.objects[i].parent) {
+        if (t.objects[i].id == id) return true;
+    }
+    return false;
 }
 
 /// "Name, its role, its state, its value": what an object is.
@@ -318,4 +364,31 @@ test "what changes, said" {
     w = .{};
     _ = changes(box, checked, &w);
     try testing.expectEqualStrings("checked", w.text());
+}
+
+test "the focus come into a part with a name: its name first" {
+    const gpa = testing.allocator;
+    const t = try gpa.create(Tree);
+    defer {
+        t.deinit();
+        gpa.destroy(t);
+    }
+    t.* = .{ .arena = .init(gpa) };
+    const a = t.arena.allocator();
+    t.objects = try a.dupe(Object, &.{
+        .{ .id = 1, .info = .{ .role = .generic, .label = "Setup" }, .bounds = .{ .x = 0, .y = 0, .w = 100, .h = 100 }, .parent = null, .children = try a.dupe(u32, &.{1}), .node = null },
+        .{ .id = 2, .info = .{ .role = .region, .label = "Keyboard" }, .bounds = .{ .x = 0, .y = 0, .w = 100, .h = 100 }, .parent = 0, .children = try a.dupe(u32, &.{2}), .node = null },
+        .{ .id = 3, .info = .{ .role = .radio, .label = "US", .checked = .true }, .bounds = .{ .x = 0, .y = 0, .w = 10, .h = 10 }, .parent = 1, .children = &.{}, .node = null },
+    });
+    t.focused = 2;
+    for (t.objects, 0..) |x, i| try t.by_id.put(a, x.id, @intCast(i));
+    const before = try treeOf(gpa, obj(9, .{ .role = .button, .label = "Next" }));
+    defer free(gpa, before);
+    var w: Words = .{};
+    _ = changes(before, t, &w);
+    try testing.expectEqualStrings("Keyboard, US, radio button, checked", w.text());
+    // Moved within it: only what has the focus.
+    w = .{};
+    try testing.expect(!focusWithin(before, 2));
+    try testing.expect(focusWithin(t, 2));
 }

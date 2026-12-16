@@ -42,16 +42,139 @@ pub const Title = struct {
     }
 };
 
-/// Back and Next (or Finish, on the last page), along the bottom.
+/// Back and Next (or Finish, on the last page), along the bottom: Next
+/// before Back for the keyboard (Tab and the arrows come to it first).
 pub fn buttons(cx: *kete.BuildContext, on_back: ?kete.Callback, next_label: []const u8, on_next: ?kete.Callback, last: bool) kete.Widget {
-    return cx.make(kete.Row{ .spacing = 24, .main_axis_alignment = .center, .children = cx.arena.dupe(kete.Widget, &.{
-        cx.make(BigButton{ .label = locale.text("Back"), .icon = .arrow_back, .on_press = on_back }),
+    return cx.make(kete.Align{ .alignment = .bottom_center, .height_factor = 1, .child = cx.make(NextThenBack{ .children = cx.arena.dupe(kete.Widget, &.{
         if (last)
             cx.make(BigButton{ .label = next_label, .look = .dazzle, .icon = .check, .on_press = on_next })
         else
             cx.make(BigButton{ .label = next_label, .look = .filled, .trailing_icon = .arrow_forward, .on_press = on_next }),
-    }) catch &.{} });
+        cx.make(BigButton{ .label = locale.text("Back"), .icon = .arrow_back, .on_press = on_back }),
+    }) catch &.{} }) });
 }
+
+/// Next and Back (its children, in that order), laid out Back then Next
+/// (mirrored, right to left).
+const NextThenBack = struct {
+    children: []const kete.Widget,
+
+    const spacing = 24;
+
+    pub fn layout(_: *const NextThenBack, n: *kete.WidgetNode, c: kete.Constraints) kete.Size {
+        if (n.childCount() < 2) return c.constrain(.{});
+        const loose = c.loosen();
+        const next = n.child(0).layout(loose);
+        const back = n.child(1).layout(loose);
+        const h = @max(next.h, back.h);
+        n.child(1).place(0, (h - back.h) / 2);
+        n.child(0).place(back.w + spacing, (h - next.h) / 2);
+        return c.constrain(.{ .w = back.w + spacing + next.w, .h = h });
+    }
+
+    pub fn minSize(_: *const NextThenBack, n: *kete.WidgetNode, c: kete.Constraints) kete.Size {
+        if (n.childCount() < 2) return c.constrain(.{});
+        const next = n.child(0).minSize(c.loosen());
+        const back = n.child(1).minSize(c.loosen());
+        return c.constrain(.{ .w = back.w + spacing + next.w, .h = @max(next.h, back.h) });
+    }
+};
+
+/// As `kete.Pressable`, and told when it takes the keyboard's focus: one
+/// of a list's choices, chosen as the focus comes to it (so the arrows
+/// move through a list, choosing).
+pub const Press = struct {
+    on_press: ?kete.Callback = null,
+    on_focus: ?kete.Callback = null,
+    interaction: ?*kete.PointerInteraction = null,
+    child: ?kete.Widget = null,
+
+    pub fn focusable(self: *const Press, _: *kete.WidgetNode) bool {
+        return self.on_press != null;
+    }
+
+    pub fn paintOver(_: *const Press, n: *kete.WidgetNode, p: *kete.Painter) void {
+        kete.ui.focus.ring(n, p, null, false);
+    }
+
+    pub fn cursor(self: *const Press, _: *kete.WidgetNode, _: kete.Point) ?kete.PointerCursor {
+        return if (self.on_press != null) .pointer else null;
+    }
+
+    pub fn event(self: *const Press, n: *kete.WidgetNode, e: kete.Event) bool {
+        if (e == .focus) {
+            if (self.on_focus) |f| {
+                f.call();
+                n.ui.needs_frame = true;
+            }
+            return false;
+        }
+        const as: kete.Pressable = .{ .on_press = self.on_press, .interaction = self.interaction };
+        return as.event(n, e);
+    }
+};
+
+/// A page, for the keyboard: Up and Down move the focus through it (as
+/// Tab and Shift and Tab do), and when `page` changes, the focus goes to
+/// the first thing in it that takes it (the choice made, as it comes
+/// first, or the way on). The screen reader says the page's name as the
+/// focus comes into it (`label`), then what has the focus.
+pub const Keyboard = struct {
+    /// Which page it is (or which part of one).
+    page: u32,
+    label: []const u8 = "",
+    child: kete.Widget,
+
+    pub fn build(self: *const Keyboard, cx: *kete.BuildContext) kete.Widget {
+        const keys = cx.arena.create(Arrows) catch return self.child;
+        keys.* = .{ .ui = cx.ui };
+        return cx.make(kete.KeyHandler{ .on_key = .of(keys, Arrows.key), .child = cx.make(kete.Accessible{
+            .role = if (self.label.len > 0) .region else null,
+            .label = self.label,
+            .child = cx.make(FirstFocus{ .page = self.page, .child = self.child }),
+        }) });
+    }
+};
+
+const Arrows = struct {
+    ui: *kete.ui.WindowUi,
+
+    fn key(a: *Arrows, k: kete.Event.Key) bool {
+        if (k.key != .up and k.key != .down) return false;
+        if (k.shift or k.ctrl) return false;
+        if (k.pressed) _ = kete.ui.focus.move(a.ui, k.key == .down);
+        return true;
+    }
+};
+
+/// The focus put on the first thing in it that takes it, once each time
+/// `page` changes (unless something in it has it already: a text field
+/// that took it itself), once something does.
+const FirstFocus = struct {
+    page: u32,
+    child: kete.Widget,
+
+    pub const State = struct {
+        focused_page: ?u32 = null,
+    };
+
+    pub fn layout(self: *const FirstFocus, n: *kete.WidgetNode, c: kete.Constraints) kete.Size {
+        const st = n.state(State);
+        const ch = n.child(0);
+        const s = ch.layout(c);
+        ch.place(0, 0);
+        // (Once there is something to focus: what takes it may come later,
+        // faded in.)
+        if (st.focused_page != self.page) {
+            const has = if (n.ui.focused) |f| kete.ui.focus.within(f, n) and kete.ui.focus.takes(f) else false;
+            if (!has) if (kete.ui.focus.first(ch)) |f| n.ui.focus(f);
+            if (n.ui.focused) |f| if (kete.ui.focus.within(f, n)) {
+                st.focused_page = self.page;
+            };
+        }
+        return s;
+    }
+};
 
 pub const BigButton = struct {
     label: []const u8 = "",
@@ -121,11 +244,11 @@ pub const BigButton = struct {
                 content,
             }) catch &.{} }),
         };
-        return cx.make(kete.Pressable{
+        return cx.make(kete.Accessible{ .role = .button, .label = self.label, .disabled = self.on_press == null, .child = cx.make(kete.Pressable{
             .on_press = self.on_press,
             .interaction = &state.interaction,
             .child = cx.make(kete.SizedBox{ .width = size[0], .height = size[1], .child = face }),
-        });
+        }) });
     }
 };
 
@@ -144,6 +267,9 @@ pub const Choice = struct {
     selected: bool = false,
     filled: bool = false,
     on_press: ?kete.Callback = null,
+    /// One of a few (a page's keyboards), chosen as the keyboard's focus
+    /// comes to it: a radio button, to the screen reader.
+    one_of: bool = false,
 
     pub const State = struct {
         interaction: kete.PointerInteraction = .{},
@@ -168,8 +294,14 @@ pub const Choice = struct {
             parts[n] = cx.make(kete.Icon{ .icon = ic, .size = 24, .color = fg });
             n += 1;
         }
-        return cx.make(kete.Pressable{
+        return cx.make(kete.Accessible{
+            .role = if (self.one_of) .radio else .button,
+            .label = self.label,
+            .checked = if (self.one_of) kete.Accessible.Tristate.of(self.selected) else null,
+            .disabled = self.on_press == null,
+            .child = cx.make(Press{
             .on_press = self.on_press,
+            .on_focus = if (self.one_of and !self.selected) self.on_press else null,
             .interaction = &state.interaction,
             .child = cx.make(kete.RoundedBox{
                 .color = if (fill) blend(t.primary_container, t.on_primary_container, layer) else if (layer > 0) t.primary.withAlpha(layer) else null,
@@ -186,7 +318,7 @@ pub const Choice = struct {
                     }) }),
                 }) }),
             }),
-        });
+        }) });
     }
 };
 

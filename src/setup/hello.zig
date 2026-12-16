@@ -17,6 +17,12 @@
 //! it). Choosing another changes it; Next goes on with it, and Back to
 //! the words. The buttons are where every page's are.
 //!
+//! In the bottom left corner, how to turn the screen reader on: Super and
+//! R (the key's name in English, as it is printed on few keyboards in
+//! any other way: there is no language yet). With it on, each word is
+//! said, with its language's name in English ("Hola, Spanish"); Up and
+//! Down go from one to the next, the most spoken first.
+//!
 //! Everything moves by the time since it started (or since a word was
 //! picked or Back pressed), so the page is made again each frame while
 //! anything moves: faded with `kete.Opacity`, placed with `kete.Place`
@@ -320,7 +326,7 @@ pub const Page = struct {
             if (st.chosen == null) {
                 const press = a.create(Press) catch continue;
                 press.* = .{ .page = self, .word = i, .now = now };
-                body = cx.make(kete.Pressable{ .on_press = .of(press, Press.press), .child = body });
+                body = cx.make(kete.Accessible{ .role = .button, .label = spoken(cx, i), .child = cx.make(kete.Pressable{ .on_press = .of(press, Press.press), .child = body }) });
             }
             layers.append(a, cx.make(kete.Place{ .at = at, .offset = offset, .child = body })) catch {};
             if (title > 0) layers.append(a, cx.make(kete.Place{ .at = at, .offset = offset, .child = cx.make(kete.Opacity{
@@ -338,7 +344,7 @@ pub const Page = struct {
                 const sel = a.create(Select) catch continue;
                 sel.* = .{ .page = self, .index = i, .language = l };
                 const chosen = i == st.selected;
-                rows.append(a, cx.make(kete.Pressable{ .on_press = .of(sel, Select.select), .child = cx.make(kete.RoundedBox{
+                rows.append(a, cx.make(kete.Accessible{ .role = .option, .label = l.name(), .selected = chosen, .child = cx.make(parts.Press{ .on_press = .of(sel, Select.select), .on_focus = .of(sel, Select.select), .child = cx.make(kete.RoundedBox{
                     .color = if (chosen) t.primary_container else null,
                     .radius = .all(28),
                     .child = cx.make(kete.SizedBox{
@@ -349,13 +355,13 @@ pub const Page = struct {
                             .style = .{ .size = 26, .color = if (chosen) t.on_primary_container else t.on_surface },
                         }) }),
                     }),
-                }) })) catch {};
+                }) }) })) catch {};
             }
             layers.append(a, cx.make(kete.Padding{
                 .padding = .{ .top = parts.title_top + parts.title_height, .bottom = parts.margin + parts.height + parts.above_buttons },
                 .child = cx.make(kete.Align{ .child = cx.make(kete.ScaleDown{ .child = cx.make(kete.Opacity{
                     .opacity = list_alpha,
-                    .child = cx.make(kete.Column{ .fill = false, .spacing = 4, .cross_axis_alignment = .center, .children = rows.items }),
+                    .child = cx.make(kete.Accessible{ .role = .listbox, .child = cx.make(kete.Column{ .fill = false, .spacing = 4, .cross_axis_alignment = .center, .children = rows.items }) }),
                 }) }) }),
             })) catch {};
             const back = a.create(Back) catch return cx.make(kete.Overlay{ .children = layers.items });
@@ -368,10 +374,33 @@ pub const Page = struct {
                 }),
             }) })) catch {};
         }
+        layers.append(a, readerHint(cx)) catch {};
         if (busy) cx.requestFrame();
         return cx.make(kete.RoundedBox{ .color = t.surface, .child = cx.make(kete.Overlay{ .children = layers.items }) });
     }
 };
+
+/// What the screen reader says of word `i`: it, and its first language's
+/// name in English (without its country): "Hola, Spanish".
+fn spoken(cx: *kete.BuildContext, i: usize) []const u8 {
+    const english = words[i].languages[0].englishName();
+    const name = english[0 .. std.mem.indexOf(u8, english, " (") orelse english.len];
+    return cx.fmt("{s}, {s}", .{ words[i].text, name });
+}
+
+/// How to turn the screen reader on, in the bottom left corner, level
+/// with the buttons: a voice, and Super + R.
+fn readerHint(cx: *kete.BuildContext) kete.Widget {
+    const t = cx.theme();
+    const color = t.on_surface_variant;
+    return cx.make(kete.Padding{ .padding = .{ .left = parts.margin, .bottom = parts.margin }, .child = cx.make(kete.Align{
+        .alignment = .bottom_left,
+        .child = cx.make(kete.SizedBox{ .height = parts.height, .child = cx.make(kete.Row{ .fill = false, .spacing = 12, .cross_axis_alignment = .center, .children = cx.arena.dupe(kete.Widget, &.{
+            cx.make(kete.Icon{ .icon = .record_voice_over, .size = 28, .color = color }),
+            cx.make(kete.Text{ .text = "Super + R", .wrap = false, .style = .{ .size = 22, .color = color } }),
+        }) catch &.{} }) }),
+    }) });
+}
 
 fn fontWidth(context: *const anyopaque, size: f32, text: []const u8) f32 {
     const font: *const kete.font.Font = @ptrCast(@alignCast(context));
