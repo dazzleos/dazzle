@@ -145,7 +145,7 @@ const Bluetooth = struct {
 
     const period_frames = 480;
     /// What may wait in the socket: about 40 ms (the kernel counts more
-    /// than the bytes themselves).
+    /// than the bytes themselves), or half that for low latency.
     const buffer_bytes = 8192;
 
     fn open(latency: stream.Latency) ?Bluetooth {
@@ -158,7 +158,7 @@ const Bluetooth = struct {
             sys.close(fd);
             return null;
         }
-        const size: i32 = buffer_bytes;
+        const size: i32 = if (latency == .low) buffer_bytes / 2 else buffer_bytes;
         _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.SNDBUF, std.mem.asBytes(&size), @sizeOf(i32));
         _ = linux.shutdown(fd, linux.SHUT.RD);
         const rate = std.mem.readInt(u32, &r, .little);

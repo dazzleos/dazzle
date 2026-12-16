@@ -46,6 +46,7 @@ const MessageType = enum(u2) { command = 0, general_reject = 1, accept = 2, reje
 /// Service categories in capabilities.
 const media_transport = 1;
 const media_codec = 7;
+const delay_reporting = 8;
 const codec_sbc = 0;
 
 /// An SBC configuration (or, from a device, what it takes): the codec
@@ -111,6 +112,15 @@ fn parseSeps(params: []const u8, out: []Sep) []Sep {
     return out[0..n];
 }
 
+/// Whether capabilities have a service category.
+fn hasCategory(params: []const u8, category: u8) bool {
+    var i: usize = 0;
+    while (i + 2 <= params.len) : (i += 2 + params[i + 1]) {
+        if (params[i] == category) return true;
+    }
+    return false;
+}
+
 /// The SBC codec information in capabilities, if there is.
 fn sbcCaps(params: []const u8) ?[4]u8 {
     var i: usize = 0;
@@ -133,6 +143,9 @@ const Signalling = struct {
     paused: bool = false,
     /// The device closed or aborted the stream.
     closed: bool = false,
+    /// How late the device says it plays, in tenths of a millisecond (0:
+    /// it has not said).
+    delay: u16 = 0,
 
     fn send(s: *Signalling, label: u4, kind: MessageType, signal: Signal, params: []const u8) void {
         var buf: [64]u8 = undefined;
@@ -188,7 +201,15 @@ const Signalling = struct {
                 s.closed = true;
                 s.send(label, .accept, signal, &.{});
             },
-            .delay_report => s.send(label, .accept, signal, &.{}),
+            .delay_report => {
+                // How late it plays what it is sent, in tenths of a millisecond.
+                if (msg.len >= 5) {
+                    const delay = std.mem.readInt(u16, msg[3..5], .big);
+                    if (delay != s.delay) print("dazzle: bluetooth: it plays {d} ms after it is sent sound\n", .{delay / 10});
+                    s.delay = delay;
+                }
+                s.send(label, .accept, signal, &.{});
+            },
             else => s.send(label, .general_reject, signal, &.{}),
         }
     }
@@ -218,10 +239,16 @@ fn setUp(s: *Signalling, a: Address) !Stream {
     const seps = parseSeps(try s.command(.discover, &.{}, &buf), &seps_buf);
     for (seps) |sep| {
         if (!sep.audio or !sep.sink or sep.in_use) continue;
-        const caps = sbcCaps(s.command(.get_capabilities, &.{@as(u8, sep.seid) << 2}, &buf) catch continue) orelse continue;
+        // All its capabilities (AVDTP 1.3), or those before them.
+        const all = s.command(.get_all_capabilities, &.{@as(u8, sep.seid) << 2}, &buf) catch
+            s.command(.get_capabilities, &.{@as(u8, sep.seid) << 2}, &buf) catch continue;
+        const caps = sbcCaps(all) orelse continue;
+        const reports = hasCategory(all, delay_reporting);
         const config = SbcConfig.choose(caps) orelse continue;
         const cfg = [_]u8{ @as(u8, sep.seid) << 2, local_seid << 2, media_transport, 0, media_codec, 6, 0, codec_sbc } ++ config.bytes();
-        _ = try s.command(.set_configuration, &cfg, &buf);
+        // It says how late it plays, if it can.
+        const with_delay = cfg ++ [_]u8{ delay_reporting, 0 };
+        _ = try s.command(.set_configuration, if (reports) &with_delay else &cfg, &buf);
         _ = try s.command(.open, &.{@as(u8, sep.seid) << 2}, &buf);
         // The transport channel: a second channel on AVDTP's PSM.
         const t = try bthid.connectL2cap(a, psm_avdtp, 0, mgmt.security_medium, 10_000);
@@ -603,4 +630,11 @@ test "for low latency, fewer packets wait before one is dropped" {
     try testing.expectEqual(@as(u8, 49), l.bitpool(53, 2, 1000 * std.time.ns_per_ms));
     l.setLatency(.smooth);
     try testing.expectEqual(@as(u8, 49), l.bitpool(49, 2, 2000 * std.time.ns_per_ms));
+}
+
+test "a device's capabilities: whether it can say how late it plays" {
+    const caps = [_]u8{ media_transport, 0, media_codec, 6, 0, codec_sbc, 0xff, 0xff, 2, 53, delay_reporting, 0 };
+    try testing.expect(hasCategory(&caps, delay_reporting));
+    try testing.expect(!hasCategory(caps[0..10], delay_reporting));
+    try testing.expectEqual([4]u8{ 0xff, 0xff, 2, 53 }, sbcCaps(&caps).?);
 }
