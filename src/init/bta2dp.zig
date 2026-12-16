@@ -314,16 +314,23 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
         if (fds[1].revents & (linux.POLL.HUP | linux.POLL.ERR) != 0) return error.Disconnected;
         if (fds[4].revents != 0) hfp.readable();
 
-        // The sound manager, come (again): told the rate, and the stream started.
+        // The sound manager, come (again): told the rate, and told the
+        // latency, and the stream started. Come while it was playing, its
+        // new connection takes the old one's place (the latency changed).
+        var handed_over = false;
         if (fds[2].revents != 0) {
             const rc = linux.accept4(listener, null, null, linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK);
             if (linux.errno(rc) == .SUCCESS) {
-                if (client) |c| sys.close(c);
+                if (client) |c| {
+                    sys.close(c);
+                    handed_over = true;
+                }
                 const c: linux.fd_t = @intCast(rc);
                 client = c;
                 var r: [4]u8 = undefined;
                 std.mem.writeInt(u32, &r, rate, .little);
                 _ = linux.sendto(c, &r, 4, linux.MSG.NOSIGNAL, null, 0);
+                link.setLatency(readLatency(c));
                 pcm = .{};
                 if (!started) {
                     _ = s.command(.start, &.{@as(u8, st.remote_seid) << 2}, &buf) catch |err| {
@@ -339,7 +346,7 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
             }
         }
         // It has let go: the stream suspended.
-        if (client != null and fds[3].revents & (linux.POLL.HUP | linux.POLL.ERR) != 0) {
+        if (client != null and !handed_over and fds[3].revents & (linux.POLL.HUP | linux.POLL.ERR) != 0) {
             sys.close(client.?);
             client = null;
             if (started) {
@@ -388,7 +395,7 @@ fn runOrFail(a: Address, name: []const u8, out: linux.fd_t) !void {
         // Far behind over the air: dropped, so the device catches up
         // rather than falling further behind (as is one the channel has
         // no room for).
-        const rc = if (waiting > Link.drop_at) @as(usize, @bitCast(@as(isize, -@as(isize, @intFromEnum(linux.E.AGAIN))))) else linux.sendto(st.transport, &packet, len, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
+        const rc = if (waiting > link.drop_at) @as(usize, @bitCast(@as(isize, -@as(isize, @intFromEnum(linux.E.AGAIN))))) else linux.sendto(st.transport, &packet, len, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
         packets += 1;
         if (waiting == 0 and linux.errno(rc) == .SUCCESS) {
             var after: i32 = 0;
@@ -428,10 +435,26 @@ const Link = struct {
     lowest: u8 = 255,
     most_waiting: usize = 0,
 
-    /// Waiting packets past which it is lowered (about 40 ms), and one is
-    /// dropped (about 200 ms).
-    const lower_at = 3;
-    const drop_at = 15;
+    /// Waiting packets (each about 13 ms of sound) past which it is
+    /// lowered, and one is dropped: what waits is heard that much later.
+    lower_at: usize = 3,
+    drop_at: usize = 15,
+
+    /// For smooth sound (music), up to about 200 ms may wait for a busy
+    /// radio; for low latency (an instrument played), about 50 ms, and
+    /// the sound breaks up a moment rather than being heard late.
+    fn setLatency(l: *Link, latency: audio.stream.Latency) void {
+        switch (latency) {
+            .smooth => {
+                l.lower_at = 3;
+                l.drop_at = 15;
+            },
+            .low => {
+                l.lower_at = 1;
+                l.drop_at = 3;
+            },
+        }
+    }
 
     fn measured(l: *Link, size: i32) void {
         if (size > 0) l.packet_size = size;
@@ -446,7 +469,7 @@ const Link = struct {
     /// The bitpool for the next packet, from the one before and the packets waiting.
     fn bitpool(l: *Link, current: u8, n_waiting: usize, now: u64) u8 {
         var b = current;
-        if (n_waiting > lower_at) {
+        if (n_waiting > l.lower_at) {
             l.clear_since = null;
             if (now -| l.last_change >= 200 * std.time.ns_per_ms) {
                 b = @max(l.bottom, current -| 4);
@@ -464,6 +487,17 @@ const Link = struct {
         return b;
     }
 };
+
+/// The latency the sound manager says, first on its connection (smooth,
+/// if it says nothing).
+fn readLatency(fd: linux.fd_t) audio.stream.Latency {
+    var pfd = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
+    if (linux.poll(&pfd, 1, 500) != 1) return .smooth;
+    var b: [1]u8 = undefined;
+    const rc = linux.read(fd, &b, 1);
+    if (linux.errno(rc) != .SUCCESS or rc != 1) return .smooth;
+    return std.enums.fromInt(audio.stream.Latency, b[0]) orelse .smooth;
+}
 
 /// What the sound manager has sent, a frame's samples at a time.
 const Pcm = struct {
@@ -558,4 +592,15 @@ test "the bitpool follows the link: down while packets wait, up again while none
     l.measured(2000);
     try testing.expectEqual(@as(usize, 3), l.waiting(7000));
     try testing.expectEqual(@as(usize, 0), l.waiting(-5));
+}
+
+test "for low latency, fewer packets wait before one is dropped" {
+    var l: Link = .{ .top = 53, .bottom = 24 };
+    try testing.expectEqual(@as(usize, 15), l.drop_at);
+    l.setLatency(.low);
+    try testing.expectEqual(@as(usize, 3), l.drop_at);
+    // Two waiting: lowered for low latency, not for smooth sound.
+    try testing.expectEqual(@as(u8, 49), l.bitpool(53, 2, 1000 * std.time.ns_per_ms));
+    l.setLatency(.smooth);
+    try testing.expectEqual(@as(u8, 49), l.bitpool(49, 2, 2000 * std.time.ns_per_ms));
 }

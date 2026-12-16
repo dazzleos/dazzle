@@ -5,7 +5,8 @@
 //! card's rate.
 //!
 //! An app calls the manager's "play" (service "sound", at
-//! /os/sockets/sound, over sys.ipc) with its rate (`Play`). The answer
+//! /os/sockets/sound, over sys.ipc) with its rate, and how soon its sound
+//! must be heard (`Play`). The answer
 //! (`Playing`) is a socket of the stream's own, which takes its sound:
 //! stereo frames, 16 bit little endian, at that rate. It is heard soon
 //! after (the card's buffer is a few hundredths of a second); an app
@@ -20,10 +21,22 @@ const sys = @import("sys");
 pub const socket_path = "/os/sockets/sound";
 pub const service = "sound";
 
+/// How soon a stream's sound must be heard, which the manager plays to
+/// the output as: Bluetooth headphones and speakers, especially, can be
+/// heard late or with breaks, as the radio is busy.
+pub const Latency = enum {
+    /// Smoothly, even if a moment late: music, speech, a video's sound.
+    smooth,
+    /// At once, even if it breaks up now and then: an instrument played,
+    /// a game's sounds.
+    low,
+};
+
 /// "play"'s arguments.
 pub const Play = struct {
     /// Frames a second.
     rate: u32,
+    latency: Latency = .smooth,
 
     pub fn valid(p: Play) bool {
         return p.rate >= 4000 and p.rate <= 192_000;
@@ -50,28 +63,34 @@ pub const Stream = struct {
     fd: linux.fd_t,
     /// Its frames' rate.
     rate: u32,
+    latency: Latency = .smooth,
     /// The bytes of a frame sent in part (the rest still to send).
     partial: [4]u8 = undefined,
     partial_len: u8 = 0,
 
-    /// A stream at `rate` (frames a second), or null if the manager cannot
-    /// be reached.
+    /// A stream at `rate` (frames a second), heard smoothly, or null if the
+    /// manager cannot be reached.
     pub fn open(rate: u32) ?Stream {
-        return openAt(socket_path, rate);
+        return openAt(socket_path, .{ .rate = rate });
     }
 
-    pub fn openAt(path: []const u8, rate: u32) ?Stream {
+    /// A stream as `play` asks, or null if the manager cannot be reached.
+    pub fn openWith(play: Play) ?Stream {
+        return openAt(socket_path, play);
+    }
+
+    pub fn openAt(path: []const u8, play: Play) ?Stream {
         var c = sys.ipc.Client.connect(std.heap.page_allocator, path, service) catch return null;
         defer c.deinit();
         var scratch: [256]u8 = undefined;
         var fba: std.heap.FixedBufferAllocator = .init(&scratch);
-        const result = c.callWait(Playing, "play", Play{ .rate = rate }, fba.allocator(), timeout_ms) catch return null;
+        const result = c.callWait(Playing, "play", play, fba.allocator(), timeout_ms) catch return null;
         const playing = switch (result) {
             .ok => |p| p,
             .err => return null,
         };
         if (playing.socket.fd < 0) return null;
-        return .{ .fd = playing.socket.fd, .rate = rate };
+        return .{ .fd = playing.socket.fd, .rate = play.rate, .latency = play.latency };
     }
 
     pub fn close(s: *Stream) void {
@@ -110,7 +129,7 @@ pub const Stream = struct {
     pub fn drop(s: *Stream) void {
         const rate = s.rate;
         s.close();
-        s.* = open(rate) orelse .{ .fd = -1, .rate = rate };
+        s.* = openWith(.{ .rate = rate, .latency = s.latency }) orelse .{ .fd = -1, .rate = rate, .latency = s.latency };
     }
 
     fn send(s: *Stream, bytes: []const u8) usize {
@@ -144,7 +163,7 @@ test "a stream asked for, and the socket it is answered with" {
     }
     const Opener = struct {
         fn run(at: []const u8, out: *?Stream) void {
-            out.* = Stream.openAt(at, 22050);
+            out.* = Stream.openAt(at, .{ .rate = 22050, .latency = .low });
         }
     };
     var opened: ?Stream = null;
@@ -161,6 +180,7 @@ test "a stream asked for, and the socket it is answered with" {
             const play = try call.frame.as(Play, fba.allocator());
             try std.testing.expectEqualStrings("play", call.frame.name);
             try std.testing.expectEqual(@as(u32, 22050), play.rate);
+            try std.testing.expectEqual(Latency.low, play.latency);
             var pair: [2]linux.fd_t = undefined;
             _ = try sys.check(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &pair));
             server.reply(call, Playing{ .socket = .{ .fd = pair[1] } });

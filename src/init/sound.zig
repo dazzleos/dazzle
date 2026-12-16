@@ -70,6 +70,7 @@ pub fn start() ?linux.pid_t {
 const Stream = struct {
     fd: linux.fd_t,
     source: mixer.Source,
+    latency: stream.Latency = .smooth,
     /// The bytes of a frame read in part.
     partial: [4]u8 = undefined,
     partial_len: usize = 0,
@@ -132,6 +133,10 @@ const Output = union(enum) {
 const Bluetooth = struct {
     fd: linux.fd_t,
     rate: u32,
+    /// How soon what is sent must be heard (as the streams ask): said to
+    /// the process playing to the device, which keeps what waits to go
+    /// over the air short for `.low`.
+    latency: stream.Latency,
     /// The rest of a frame sent in part (sent before any more).
     tail: [4]u8 = undefined,
     tail_len: usize = 0,
@@ -143,7 +148,7 @@ const Bluetooth = struct {
     /// than the bytes themselves).
     const buffer_bytes = 8192;
 
-    fn open() ?Bluetooth {
+    fn open(latency: stream.Latency) ?Bluetooth {
         const fd = sys.ipc.connectTo(audio.bluetooth_socket) catch return null;
         // The rate it plays at, said first.
         var r: [4]u8 = undefined;
@@ -157,11 +162,13 @@ const Bluetooth = struct {
         _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.SNDBUF, std.mem.asBytes(&size), @sizeOf(i32));
         _ = linux.shutdown(fd, linux.SHUT.RD);
         const rate = std.mem.readInt(u32, &r, .little);
-        if (rate < 8000 or rate > 96000) {
+        // The latency, said before the sound.
+        const said = linux.sendto(fd, &[1]u8{@intFromEnum(latency)}, 1, linux.MSG.NOSIGNAL, null, 0);
+        if (rate < 8000 or rate > 96000 or linux.errno(said) != .SUCCESS) {
             sys.close(fd);
             return null;
         }
-        return .{ .fd = fd, .rate = rate };
+        return .{ .fd = fd, .rate = rate, .latency = latency };
     }
 
     /// As many of `frames` as the socket takes, at `volume` (whole frames).
@@ -272,6 +279,7 @@ const Manager = struct {
                 if (f.revents != 0) read(c);
             }
             m.followBluetooth();
+            m.followLatency();
             m.keepSettings();
             m.tellSettings();
             if (m.out == null and m.anyPlaying()) {
@@ -291,6 +299,27 @@ const Manager = struct {
             m.dropGone();
             m.letGo();
         }
+    }
+
+    /// Low if any stream asks for it.
+    fn latency(m: *const Manager) stream.Latency {
+        for (m.streams) |slot| if (slot) |c| if (c.latency == .low) return .low;
+        return .smooth;
+    }
+
+    /// Bluetooth played to again, saying the latency the streams now ask
+    /// for (the process playing to it takes the new connection in place
+    /// of the old, without stopping).
+    fn followLatency(m: *Manager) void {
+        const o = if (m.out) |*o| o else return;
+        // Nothing playing: let go of soon, not worth connecting again for.
+        if (o.* != .bluetooth or !m.anyPlaying()) return;
+        const wanted = m.latency();
+        if (o.bluetooth.latency == wanted) return;
+        const b = Bluetooth.open(wanted) orelse return;
+        sys.close(o.bluetooth.fd);
+        o.bluetooth = b;
+        print("dazzle: sound: Bluetooth played to with {s} latency\n", .{@tagName(wanted)});
     }
 
     fn anyPlaying(m: *const Manager) bool {
@@ -321,7 +350,7 @@ const Manager = struct {
             sys.close(pair[0]);
             return m.server.fail(call, "failed", "out of memory");
         };
-        c.* = .{ .fd = pair[0], .source = .{ .rate = play.rate } };
+        c.* = .{ .fd = pair[0], .source = .{ .rate = play.rate }, .latency = play.latency };
         slot.* = c;
         m.quiet_since = null;
         m.server.reply(call, stream.Playing{ .socket = .{ .fd = pair[1] } });
@@ -390,7 +419,7 @@ const Manager = struct {
             return;
         };
         var out: Output = if (dev.kind == .bluetooth)
-            .{ .bluetooth = Bluetooth.open() orelse return m.cannotOpen(&dev) }
+            .{ .bluetooth = Bluetooth.open(m.latency()) orelse return m.cannotOpen(&dev) }
         else
             .{ .card = alsa.PcmOutput.openWith(dev.card, dev.pcm_device, card_rate, timing) orelse return m.cannotOpen(&dev) };
         m.failed_at = null;
