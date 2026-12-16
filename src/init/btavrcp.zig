@@ -3,7 +3,8 @@
 //! keyboard's are. Run in the device's A2DP process (bta2dp.zig): AVCTP
 //! opened to the device, and each PASS THROUGH command it sends (a button
 //! pressed, or let go) accepted and passed to a uhid device of its own, a
-//! consumer control, whose keys the kernel makes KEY_PLAYCD and the like.
+//! consumer control, whose keys the kernel makes KEY_PLAY, KEY_PAUSE and
+//! the like.
 //! Anything else asked of Dazzle is not implemented, as AV/C allows.
 
 const std = @import("std");

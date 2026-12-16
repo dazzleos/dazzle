@@ -68,7 +68,9 @@ pub const MediaKey = enum(u8) {
         return switch (code) {
             164 => .play_pause,
             200, 207 => .play,
-            201 => .pause,
+            // KEY_PAUSECD; and KEY_PAUSE, which a consumer control's
+            // Pause (a Bluetooth speaker's button) is made.
+            201, 119 => .pause,
             166 => .stop,
             163 => .next,
             165 => .previous,
@@ -202,6 +204,8 @@ const testing = std.testing;
 test "media keys: the keys, and an app sent them" {
     try testing.expectEqual(MediaKey.play_pause, MediaKey.of(164).?);
     try testing.expectEqual(MediaKey.next, MediaKey.of(163).?);
+    try testing.expectEqual(MediaKey.pause, MediaKey.of(119).?);
+    try testing.expectEqual(MediaKey.play, MediaKey.of(207).?);
     try testing.expect(MediaKey.of(30) == null);
     var name_buf: [40]u8 = undefined;
     const name = try std.fmt.bufPrint(&name_buf, "test-{d}", .{linux.getpid()});
