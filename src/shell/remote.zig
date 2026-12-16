@@ -68,14 +68,20 @@
 //!                                   Settings' Software source page sets)
 //!
 //!
-//! And one POST:
+//! And two with a body:
 //!
-//!     /run[?args=]                  runs the program in the request's body
+//!     POST /run[?args=]             runs the program in the request's body
 //!                                   (with the arguments, space separated),
 //!                                   for up to a minute, and answers with
 //!                                   its exit status and output; it runs
 //!                                   apart from the shell, which goes on
 //!                                   (so it may ask the shell things)
+//!     PUT /install?app=motu         installs the app in the request's body
+//!                                   (its archive, as built: <app>.tar.xz),
+//!                                   replacing it if it is there; it is
+//!                                   not checked against the store (the
+//!                                   code is trusted, as for /run), and
+//!                                   the store's next version replaces it
 //!
 //! A wrong code (or none) gets 403. The shell carries out each command
 //! (`Server.accept` gives it), and answers (`Request.respond`).
@@ -83,6 +89,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 const sys = @import("sys");
+const store = @import("store");
 
 /// What a request asks for.
 pub const Command = union(enum) {
@@ -191,8 +198,8 @@ pub const Server = struct {
             if (linux.errno(n) != .SUCCESS or n == 0) break;
             len += n;
         }
-        if (std.mem.startsWith(u8, out.buf[0..len], "POST ")) {
-            runUploaded(out, out.buf[0..len], s.code orelse 0);
+        if (std.mem.startsWith(u8, out.buf[0..len], "POST ") or std.mem.startsWith(u8, out.buf[0..len], "PUT ")) {
+            uploaded(out, out.buf[0..len], s.code orelse 0);
             return false;
         }
         switch (parse(out.buf[0..len], s.code orelse 0, &out.text_buf)) {
@@ -215,23 +222,39 @@ const run_path = sys.system.user_dir ++ "/.remote-run";
 const run_seconds = 60;
 const run_max_output = 1 << 20;
 
-/// POST /run: saves the request's body (after `head`, the text read so far)
-/// as a program, runs it, and answers with its exit status and output.
-/// That is done by a process of its own (a runner, forked), so the shell
-/// goes on meanwhile: the program can ask the shell things. The program is
-/// the runner's child, so the shell (reaping its own) does not take its
-/// exit status.
-fn runUploaded(r: *Request, head: []const u8, code: u32) void {
+/// The largest app archive PUT /install takes.
+const install_max = 128 << 20;
+
+/// What a request with a body is for.
+const Upload = enum { run, install };
+
+/// The upload a request's method and path ask for, if any.
+fn uploadOf(method: []const u8, path: []const u8) ?Upload {
+    if (std.mem.eql(u8, method, "POST") and std.mem.eql(u8, path, "/run")) return .run;
+    if (std.mem.eql(u8, method, "PUT") and std.mem.eql(u8, path, "/install")) return .install;
+    return null;
+}
+
+/// POST /run and PUT /install: the request's body (after `head`, the text
+/// read so far) taken by a process of its own (a runner, forked), so the
+/// shell goes on meanwhile.
+///
+/// POST /run saves it as a program, runs it, and answers with its exit
+/// status and output: the program can ask the shell things. It is the
+/// runner's child, so the shell (reaping its own) does not take its exit
+/// status. PUT /install unpacks it as the app: the shell, watching the
+/// apps' folder, sees it come.
+fn uploaded(r: *Request, head: []const u8, code: u32) void {
     const line_end = std.mem.indexOf(u8, head, "\r\n") orelse return r.respond("400 Bad Request", "text/plain", "Not a request this understands\n");
     var parts = std.mem.tokenizeScalar(u8, head[0..line_end], ' ');
-    _ = parts.next();
+    const method = parts.next() orelse "";
     const target = parts.next() orelse "";
     const q = std.mem.indexOfScalar(u8, target, '?');
     const path = target[0 .. q orelse target.len];
     const query = if (q) |i| target[i + 1 ..] else "";
     const given = std.fmt.parseInt(u32, param(query, "code") orelse "", 10) catch 0;
     if (code == 0 or given != code) return r.respond("403 Forbidden", "text/plain", "The code is wrong\n");
-    if (!std.mem.eql(u8, path, "/run")) return r.respond("404 Not Found", "text/plain", "No such command\n");
+    const upload = uploadOf(method, path) orelse return r.respond("404 Not Found", "text/plain", "No such command\n");
 
     const body_at = (std.mem.indexOf(u8, head, "\r\n\r\n") orelse return r.respond("400 Bad Request", "text/plain", "No body\n")) + 4;
     const length = contentLength(head[0..body_at]) orelse return r.respond("411 Length Required", "text/plain", "No Content-Length\n");
@@ -242,11 +265,39 @@ fn runUploaded(r: *Request, head: []const u8, code: u32) void {
         sys.close(r.fd);
         return;
     }
-    run(r, head, body_at, length, query);
+    switch (upload) {
+        .run => run(r, head, body_at, length, query),
+        .install => install(r, head, body_at, length, query),
+    }
     linux.exit_group(0);
 }
 
-/// The runner's part of `runUploaded`.
+/// The runner's part of PUT /install.
+fn install(r: *Request, head: []const u8, body_at: usize, length: usize, query: []const u8) void {
+    var name_buf: [64]u8 = undefined;
+    const name = decode(param(query, "app") orelse "", &name_buf) orelse "";
+    if (name.len == 0) return r.respond("400 Bad Request", "text/plain", "Which app? (?app=)\n");
+    if (length > install_max) return r.respond("413 Content Too Large", "text/plain", "The app is too big\n");
+    const gpa = std.heap.page_allocator;
+    const archive = gpa.alloc(u8, length) catch return r.respond("500 Internal Server Error", "text/plain", "No memory for the app\n");
+    defer gpa.free(archive);
+    var got: usize = @min(head.len - body_at, length);
+    @memcpy(archive[0..got], head[body_at..][0..got]);
+    while (got < length) {
+        const n = linux.read(r.fd, archive[got..].ptr, length - got);
+        if (linux.errno(n) != .SUCCESS or n == 0) break;
+        got += n;
+    }
+    if (got < length) return r.respond("400 Bad Request", "text/plain", "The app was cut short\n");
+    store.unpack(gpa, archive, sys.system.apps_dir, name) catch |err| {
+        var buf: [128]u8 = undefined;
+        return r.respond("400 Bad Request", "text/plain", std.fmt.bufPrint(&buf, "Cannot install {s}: {s}\n", .{ name, @errorName(err) }) catch "Cannot install it\n");
+    };
+    var buf: [128]u8 = undefined;
+    r.respond("200 OK", "text/plain", std.fmt.bufPrint(&buf, "installed {s}\n", .{name}) catch "installed\n");
+}
+
+/// The runner's part of POST /run.
 fn run(r: *Request, head: []const u8, body_at: usize, length: usize, query: []const u8) void {
     // the program, as sent
     var path_buf: [64]u8 = undefined;
@@ -515,6 +566,14 @@ pub fn keyFor(c: u8) ?struct { code: u32, shift: bool } {
 pub const key_left_shift = 42;
 
 const testing = std.testing;
+
+test "uploads: POST /run and PUT /install, and nothing else" {
+    try testing.expectEqual(@as(?Upload, .run), uploadOf("POST", "/run"));
+    try testing.expectEqual(@as(?Upload, .install), uploadOf("PUT", "/install"));
+    try testing.expectEqual(@as(?Upload, null), uploadOf("PUT", "/run"));
+    try testing.expectEqual(@as(?Upload, null), uploadOf("POST", "/install"));
+    try testing.expectEqual(@as(?Upload, null), uploadOf("PUT", "/status"));
+}
 
 test "requests are read with their code, and others turned away" {
     var buf: [64]u8 = undefined;
