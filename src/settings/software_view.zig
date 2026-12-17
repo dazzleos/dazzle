@@ -684,8 +684,21 @@ fn softwareIcon(cx: *kete.BuildContext, image: ?*const gfx.Image) kete.Widget {
     return softwareIconOr(cx, image, .apps);
 }
 
-/// An entry's icon: its own, or a language pack's (which has none).
+/// An entry's icon: its own, or a language pack's: its language's
+/// character on a tile.
 fn entryIcon(cx: *kete.BuildContext, image: ?*const gfx.Image, app: store.App) kete.Widget {
+    if (image == null) if (locale.packSymbol(app.language)) |symbol| {
+        const t = &cx.ui.theme;
+        return cx.make(kete.SizedBox{ .width = 64, .height = 64, .child = cx.make(kete.RoundedBox{
+            .color = t.primary_container,
+            .radius = .all(14),
+            .child = cx.make(kete.Align{ .child = cx.make(kete.Text{
+                .text = symbol,
+                .style = .{ .size = 38, .color = t.on_primary_container },
+                .wrap = false,
+            }) }),
+        }) });
+    };
     return softwareIconOr(cx, image, if (app.language.len > 0) .language else .apps);
 }
 
@@ -1080,7 +1093,7 @@ test "what downloads shows how far it has got: a bar when its size is known, the
     try testing.expect(!view.overflows(u.root.?));
 }
 
-test "a language pack is listed as an app is, with the language's icon" {
+test "a language pack is listed as an app is, with its language's character as its icon" {
     const f = try font.Font.init(@embedFile("FiraSans-Regular.ttf"));
     const u = try kete.ui.WindowUi.create(testing.allocator, testing.io, &f);
     defer u.destroy();
@@ -1095,7 +1108,7 @@ test "a language pack is listed as an app is, with the language's icon" {
     u.root.?.state(Settings.State).software.tab = .available;
     u.frame(1920, 960, 1, settings);
     const row = view.up(view.findText(u.root.?, "Japanese language support").?, kete.Pressable).?;
-    try testing.expect(view.findIcon(row, .language) != null);
+    try testing.expect(view.findText(row, "あ") != null);
     // Its page: Install, as an app's.
     view.click(u, row);
     u.frame(1920, 960, 2, settings);

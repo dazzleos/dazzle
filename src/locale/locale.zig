@@ -906,6 +906,26 @@ pub fn capital(c: u21) u21 {
     };
 }
 
+/// The character that stands for language pack `code` (as its icon): one
+/// written in that language and no other Dazzle has. (Here, so the cut
+/// down fonts have them.)
+pub fn packSymbol(code: []const u8) ?[]const u8 {
+    const symbols = [_]struct { []const u8, []const u8 }{
+        .{ "ja", "あ" }, // hiragana
+        .{ "zh", "汉" }, // simplified (Japanese writes 漢)
+        .{ "ko", "한" }, // Hangul
+        .{ "ru", "Ы" }, // not Ukrainian's
+    };
+    for (symbols) |s| if (std.mem.eql(u8, s[0], code)) return s[1];
+    return null;
+}
+
+test packSymbol {
+    try std.testing.expectEqualStrings("あ", packSymbol("ja").?);
+    try std.testing.expectEqualStrings("Ы", packSymbol("ru").?);
+    try std.testing.expect(packSymbol("en") == null);
+}
+
 /// `chars`'s characters (it is UTF-8).
 fn codepoints(comptime chars: []const u8) [std.unicode.utf8CountCodepoints(chars) catch unreachable]u21 {
     var out: [std.unicode.utf8CountCodepoints(chars) catch unreachable]u21 = undefined;
