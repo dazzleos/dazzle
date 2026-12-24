@@ -83,8 +83,10 @@
 //!                                   code is trusted, as for /run), and
 //!                                   the store's next version replaces it
 //!
-//! A wrong code (or none) gets 403. The shell carries out each command
-//! (`Server.accept` gives it), and answers (`Request.respond`).
+//! A wrong code (or none) gets 403, and after a few in a row every
+//! request does for a while, so the code cannot be guessed through. The
+//! shell carries out each command (`Server.accept` gives it), and answers
+//! (`Request.respond`).
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -157,9 +159,18 @@ pub const Request = struct {
     }
 };
 
+/// Wrong codes in a row before requests are turned away for a while, and
+/// for how long. Without this the six-digit code is a short afternoon's
+/// guessing for anyone on the network; with it, years.
+const wrong_codes_allowed = 5;
+const lockout_ns = 5 * std.time.ns_per_s;
+
 pub const Server = struct {
     listener: ?linux.fd_t = null,
     code: ?u32 = null,
+    /// Wrong codes since the last right one, and when the last came.
+    wrong: u32 = 0,
+    wrong_at: u64 = 0,
 
     /// Listening while `setting` says it is on (with its code); not
     /// otherwise. Returns whether that changed.
@@ -172,6 +183,7 @@ pub const Server = struct {
                 break :blk null;
             };
             if (s.listener != null) sys.print("dazzle-shell: remote control on, port {d}\n", .{sys.remote.port});
+            s.wrong = 0;
         } else if (setting.code == null) if (s.listener) |fd| {
             sys.close(fd);
             s.listener = null;
@@ -198,11 +210,18 @@ pub const Server = struct {
             if (linux.errno(n) != .SUCCESS or n == 0) break;
             len += n;
         }
-        if (std.mem.startsWith(u8, out.buf[0..len], "POST ") or std.mem.startsWith(u8, out.buf[0..len], "PUT ")) {
-            uploaded(out, out.buf[0..len], s.code orelse 0);
+        // Guessing the code is answered before anything else is read from
+        // the request, and only so often (`wrong_codes_allowed`).
+        const code = s.code orelse 0;
+        if (code == 0 or s.guessing(out.buf[0..len], code)) {
+            out.respond("403 Forbidden", "text/plain", "The code is wrong\n");
             return false;
         }
-        switch (parse(out.buf[0..len], s.code orelse 0, &out.text_buf)) {
+        if (std.mem.startsWith(u8, out.buf[0..len], "POST ") or std.mem.startsWith(u8, out.buf[0..len], "PUT ")) {
+            uploaded(out, out.buf[0..len], code);
+            return false;
+        }
+        switch (parse(out.buf[0..len], code, &out.text_buf)) {
             .command => |c| {
                 out.command = c;
                 return true;
@@ -213,7 +232,34 @@ pub const Server = struct {
         }
         return false;
     }
+
+    /// Whether this request is to be turned away: its code is wrong, or
+    /// too many wrong ones have come lately. A right one clears the count.
+    fn guessing(s: *Server, text: []const u8, code: u32) bool {
+        const now = sys.nowNs();
+        const locked = s.wrong >= wrong_codes_allowed and now -% s.wrong_at < lockout_ns;
+        const given = codeOf(text) orelse 0;
+        if (!locked and given == code) {
+            s.wrong = 0;
+            return false;
+        }
+        s.wrong +|= 1;
+        s.wrong_at = now;
+        if (s.wrong == wrong_codes_allowed)
+            sys.print(sys.log_warning ++ "dazzle-shell: remote control: {d} wrong codes in a row, turning requests away for {d} s at a time\n", .{ wrong_codes_allowed, lockout_ns / std.time.ns_per_s });
+        return true;
+    }
 };
+
+/// The `code` in a request's query string, if it carries one.
+fn codeOf(text: []const u8) ?u32 {
+    const line_end = std.mem.indexOf(u8, text, "\r\n") orelse return null;
+    var parts = std.mem.tokenizeScalar(u8, text[0..line_end], ' ');
+    _ = parts.next() orelse return null; // the method
+    const target = parts.next() orelse return null;
+    const q = std.mem.indexOfScalar(u8, target, '?') orelse return null;
+    return std.fmt.parseInt(u32, param(target[q + 1 ..], "code") orelse return null, 10) catch null;
+}
 
 /// Where an uploaded program is kept while it runs (with its runner's
 /// process ID after it).
@@ -643,6 +689,24 @@ test "text is typed with US keys" {
     try testing.expectEqual(@as(u32, 52), keyFor('.').?.code);
     try testing.expectEqual(@as(u32, 9), keyFor('*').?.code);
     try testing.expect(keyFor(0x7f) == null);
+}
+
+test "the code is guessed only so often" {
+    var s: Server = .{ .code = 123456 };
+    const right = "GET /status?code=123456 HTTP/1.1\r\n\r\n";
+    const wrong = "GET /status?code=111111 HTTP/1.1\r\n\r\n";
+    try testing.expectEqual(@as(?u32, 123456), codeOf(right));
+    try testing.expectEqual(@as(?u32, null), codeOf("GET /status HTTP/1.1\r\n\r\n"));
+
+    // The right code goes through, however often; a wrong one never does.
+    for (0..3) |_| try testing.expect(!s.guessing(right, s.code.?));
+    for (0..wrong_codes_allowed) |_| try testing.expect(s.guessing(wrong, s.code.?));
+    // Too many in a row: even the right code waits.
+    try testing.expect(s.guessing(right, s.code.?));
+    // Once the wait is over it goes through again, and clears the count.
+    s.wrong_at -%= lockout_ns;
+    try testing.expect(!s.guessing(right, s.code.?));
+    try testing.expectEqual(@as(u32, 0), s.wrong);
 }
 
 test "a request's Content-Length" {
