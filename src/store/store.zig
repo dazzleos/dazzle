@@ -12,8 +12,10 @@
 //!
 //! * Downloading (the catalogue, or an app) is done over HTTPS by a child
 //!   process (`Job`), so the window goes on meanwhile. It trusts the
-//!   authorities in /os/certs (Mozilla's) and the `Dazzle Test CA` used by
-//!   `dazzle-serve`, and needs the clock set (the network manager sets it).
+//!   authorities in /os/certs (Mozilla's), and needs the clock set (the
+//!   network manager sets it). A build made with `-Dtest-ca` also trusts
+//!   the `Dazzle Test CA` that `dazzle-serve` signs with; that key is
+//!   public, so a build to be given out never does.
 //! * Installing checks the archive's size, SHA-256 and Ed25519 signature
 //!   against the catalogue (using the built-in public key and any extra
 //!   public keys subscribed in `/data/apps/.keys`), unpacks it into a hidden
@@ -31,6 +33,10 @@ const linux = std.os.linux;
 const sys = @import("sys");
 const build_info = @import("build_info");
 pub const tls_server = @import("tls_server.zig");
+/// Whether the `Dazzle Test CA` is trusted besides the authorities in
+/// /os/certs: only a build told to (`-Dtest-ca`, for testing against
+/// `dazzle-serve`), and the tests here, which serve over it.
+const trust_test_ca = build_info.test_ca or @import("builtin").is_test;
 pub const Ed25519 = std.crypto.sign.Ed25519;
 
 pub const apps_dir = sys.system.apps_dir;
@@ -624,7 +630,10 @@ pub const Client = struct {
             // look not yet valid.
             if (now.toSeconds() < 1_700_000_000) return error.ClockNotSet;
             client.ca_bundle.addCertsFromFilePathAbsolute(c.gpa, io, now, ca_file) catch {};
-            tls_server.addTestCa(&client.ca_bundle, c.gpa, now.toSeconds()) catch {};
+            // The test CA's key is Dazzle's own repository's: a build that
+            // trusts it takes software from anyone who can answer for the
+            // server, so only a build asked to (`-Dtest-ca`) does.
+            if (trust_test_ca) tls_server.addTestCa(&client.ca_bundle, c.gpa, now.toSeconds()) catch {};
             if (client.ca_bundle.map.count() == 0) return error.CertificateIssuerNotFound;
             client.now = now;
             c.certs_loaded = true;

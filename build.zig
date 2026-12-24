@@ -378,6 +378,7 @@ fn addModules(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     info.addOption(u64, "commit_time", gitCommitTime(b));
     info.addOption([]const u8, "apps_url", appsUrl(b));
     info.addOption([]const u8, "signing_key", signingKey(b).public_hex);
+    info.addOption(bool, "test_ca", testCa(b));
     const build_info = info.createModule();
     const store = b.createModule(.{
         .root_source_file = b.path("src/store/store.zig"),
@@ -541,6 +542,20 @@ fn addShaderImports(m: *std.Build.Module, shaders: []const ShaderBlob, owner: Sh
     for (shaders) |s| if (s.owner == owner) {
         m.addAnonymousImport(b.fmt("{s}.shader", .{s.name}), .{ .root_source_file = s.program });
     };
+}
+
+/// Whether the system trusts the `Dazzle Test CA` that `dazzle-serve`
+/// signs with (`-Dtest-ca`). Its key is this repository's, so a build
+/// that trusts it takes software from anyone who can answer for the
+/// server: only for testing against `scripts/zig build serve`, never for
+/// a build to be given out.
+fn testCa(b: *std.Build) bool {
+    const State = struct {
+        var on: ?bool = null;
+    };
+    if (State.on) |o| return o;
+    State.on = b.option(bool, "test-ca", "Trust the Dazzle Test CA dazzle-serve signs with (for testing only: its key is public)") orelse false;
+    return State.on.?;
 }
 
 /// Where Settings downloads the system's updates, the app catalogue and

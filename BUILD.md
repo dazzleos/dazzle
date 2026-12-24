@@ -45,6 +45,11 @@ scripts/zig build serve      # serve zig-out/os and zig-out/apps over HTTPS
 scripts/zig build qemu       # boot in QEMU, as a Pi Zero
 ```
 
+`dazzle-serve` signs for the server with the `Dazzle Test CA`, whose key
+is in this repository: build the system with `-Dtest-ca` to trust it (for
+testing only — a build that trusts it takes software from anyone who can
+answer for the server, so a build to be given out never does).
+
 `scripts/zig build qemu -Dqemu-board=pi3b` boots as another board
 (`pi1a+`, `pi2b`, `pi3b` or `pi3a+`). QEMU cannot show the display: it is
 for checking the kernel, init and the network, with the log on the serial
