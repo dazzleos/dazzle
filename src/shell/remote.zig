@@ -238,8 +238,10 @@ pub const Server = struct {
     fn guessing(s: *Server, text: []const u8, code: u32) bool {
         const now = sys.nowNs();
         const locked = s.wrong >= wrong_codes_allowed and now -% s.wrong_at < lockout_ns;
-        const given = codeOf(text) orelse 0;
-        if (!locked and given == code) {
+        // The right code waits out a lockout, but does not add to it: one
+        // computer guessing does not shut the owner out for good.
+        if ((codeOf(text) orelse 0) == code) {
+            if (locked) return true;
             s.wrong = 0;
             return false;
         }
