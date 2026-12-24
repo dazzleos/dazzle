@@ -200,18 +200,23 @@ fn ntfs(r: ReadAt, boot: *const [512]u8) ?Volume {
         @memcpy(rec[end - 2 .. end], rec[usa + i * 2 ..][0..2]);
     }
     var at: usize = std.mem.readInt(u16, rec[20..22], .little);
+    // The sizes and offsets below are the record's own, so they are added
+    // as 64 bits: added as they are they would wrap, letting a made-up
+    // one past the checks and the reads outside `rec`.
     while (at + 24 <= len) {
         const kind = std.mem.readInt(u32, rec[at..][0..4], .little);
         const size = std.mem.readInt(u32, rec[at + 4 ..][0..4], .little);
-        if (kind == 0xffff_ffff or size < 24 or at + size > len) break;
+        const end = @as(u64, at) + size;
+        if (kind == 0xffff_ffff or size < 24 or end > len) break;
         // $VOLUME_NAME, kept in the record itself.
         if (kind == 0x60 and rec[at + 8] == 0) {
             const value_len = std.mem.readInt(u32, rec[at + 16 ..][0..4], .little);
-            const value_at = at + std.mem.readInt(u16, rec[at + 20 ..][0..2], .little);
-            if (value_at + value_len <= at + size) v.setLabelUtf16(rec[value_at .. value_at + value_len]);
+            const value_at = @as(u64, at) + std.mem.readInt(u16, rec[at + 20 ..][0..2], .little);
+            const value_end = value_at + value_len;
+            if (value_end <= end) v.setLabelUtf16(rec[@intCast(value_at)..@intCast(value_end)]);
             break;
         }
-        at += size;
+        at = @intCast(end);
     }
     return v;
 }
@@ -363,6 +368,37 @@ test "NTFS: $Volume's name, with the record's check values put back" {
     const v = probe(img.reader()).?;
     try testing.expectEqual(Kind.ntfs, v.kind);
     try testing.expectEqualStrings("Data", v.label());
+}
+
+test "NTFS: a name reaching past its attribute is not read" {
+    var bytes: [64 * 1024]u8 = @splat(0);
+    @memcpy(bytes[3..11], "NTFS    ");
+    put16(&bytes, 11, 512);
+    bytes[13] = 8;
+    std.mem.writeInt(u64, bytes[48..56], 2, .little);
+    bytes[64] = @bitCast(@as(i8, -10));
+    const rec = 2 * 8 * 512 + 3 * 1024;
+    const r = bytes[rec..][0..1024];
+    @memcpy(r[0..4], "FILE");
+    put16(r, 4, 48);
+    put16(r, 6, 3);
+    put16(r, 20, 56);
+    put32(r, 56, 0x60);
+    put32(r, 60, 40);
+    // A length that would run off the end of the record (and, added to the
+    // offset as 32 bits, would wrap back into it).
+    put32(r, 56 + 16, 0xffff_fff0);
+    put16(r, 56 + 20, 24);
+    put32(r, 96, 0xffff_ffff);
+    put16(r, 48, 0x1234);
+    put16(r, 50, 0);
+    put16(r, 52, 0);
+    put16(r, 510, 0x1234);
+    put16(r, 1022, 0x1234);
+    const img: Image = .{ .bytes = &bytes };
+    const v = probe(img.reader()).?;
+    try testing.expectEqual(Kind.ntfs, v.kind);
+    try testing.expectEqualStrings("", v.label());
 }
 
 test "ext4, and nothing" {

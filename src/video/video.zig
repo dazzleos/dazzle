@@ -250,10 +250,13 @@ pub const Stream = struct {
             var at: usize = 0;
             const step = s.nal_length_size;
             while (at + step <= raw.len) {
-                const nal_len: usize = switch (step) {
+                // The length is the file's own, and a four-byte one spans
+                // the whole of a 32-bit address: it is kept and checked as
+                // 64 bits, or adding it would wrap past these checks.
+                const nal_len: u64 = switch (step) {
                     1 => raw[at],
                     2 => std.mem.readInt(u16, raw[at..][0..2], .big),
-                    3 => (@as(usize, raw[at]) << 16) | (@as(usize, raw[at + 1]) << 8) | raw[at + 2],
+                    3 => (@as(u32, raw[at]) << 16) | (@as(u32, raw[at + 1]) << 8) | raw[at + 2],
                     4 => std.mem.readInt(u32, raw[at..][0..4], .big),
                     else => return error.InvalidVideo,
                 };
@@ -261,11 +264,12 @@ pub const Stream = struct {
                 if (nal_len == 0) continue;
                 if (at + nal_len > raw.len) break;
                 if (pos + 4 + nal_len > out.len) return error.BufferTooSmall;
+                const n: usize = @intCast(nal_len);
                 @memcpy(out[pos..][0..4], &[_]u8{ 0, 0, 0, 1 });
                 pos += 4;
-                @memcpy(out[pos..][0..nal_len], raw[at..][0..nal_len]);
-                pos += nal_len;
-                at += nal_len;
+                @memcpy(out[pos..][0..n], raw[at..][0..n]);
+                pos += n;
+                at += n;
             }
             return pos;
         }
@@ -648,17 +652,17 @@ fn parseStbl(
     const stsc = stsc_box orelse return error.InvalidVideo;
     if (stsc.len < 8) return error.InvalidVideo;
     const stsc_count = std.mem.readInt(u32, stsc[4..8], .big);
-    if (stsc_count == 0 or stsc.len < 8 + @as(usize, stsc_count) * 12) return error.InvalidVideo;
+    if (stsc_count == 0 or stsc.len < 8 + @as(u64, stsc_count) * 12) return error.InvalidVideo;
 
     const chunk_count: usize = if (stco_box) |co| blk: {
         if (co.len < 8) return error.InvalidVideo;
         const c = std.mem.readInt(u32, co[4..8], .big);
-        if (co.len < 8 + @as(usize, c) * 4) return error.InvalidVideo;
+        if (co.len < 8 + @as(u64, c) * 4) return error.InvalidVideo;
         break :blk c;
     } else if (co64_box) |co| blk: {
         if (co.len < 8) return error.InvalidVideo;
         const c = std.mem.readInt(u32, co[4..8], .big);
-        if (co.len < 8 + @as(usize, c) * 8) return error.InvalidVideo;
+        if (co.len < 8 + @as(u64, c) * 8) return error.InvalidVideo;
         break :blk c;
     } else return error.InvalidVideo;
     if (chunk_count == 0) return error.InvalidVideo;
@@ -961,17 +965,17 @@ fn parseAudioStbl(gpa: std.mem.Allocator, file_size: u64, stbl: []const u8, mdhd
     const stsc = stsc_box orelse return error.InvalidAudio;
     if (stsc.len < 8) return error.InvalidAudio;
     const stsc_count = std.mem.readInt(u32, stsc[4..8], .big);
-    if (stsc_count == 0 or stsc.len < 8 + @as(usize, stsc_count) * 12) return error.InvalidAudio;
+    if (stsc_count == 0 or stsc.len < 8 + @as(u64, stsc_count) * 12) return error.InvalidAudio;
 
     const chunk_count: usize = if (stco_box) |co| blk: {
         if (co.len < 8) return error.InvalidAudio;
         const c = std.mem.readInt(u32, co[4..8], .big);
-        if (co.len < 8 + @as(usize, c) * 4) return error.InvalidAudio;
+        if (co.len < 8 + @as(u64, c) * 4) return error.InvalidAudio;
         break :blk c;
     } else if (co64_box) |co| blk: {
         if (co.len < 8) return error.InvalidAudio;
         const c = std.mem.readInt(u32, co[4..8], .big);
-        if (co.len < 8 + @as(usize, c) * 8) return error.InvalidAudio;
+        if (co.len < 8 + @as(u64, c) * 8) return error.InvalidAudio;
         break :blk c;
     } else return error.InvalidAudio;
     if (chunk_count == 0) return error.InvalidAudio;

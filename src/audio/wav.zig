@@ -132,8 +132,10 @@ pub fn parseHeader(bytes: []const u8) ?Header {
             };
         }
 
-        const padded = @as(usize, chunk_size) + (@as(usize, chunk_size) & 1);
-        pos = std.math.add(usize, payload_start, padded) catch return null;
+        // The size is the file's own and spans the whole of a 32-bit
+        // address: padding it to the next even byte is done as 64 bits.
+        const padded = @as(u64, chunk_size) + (chunk_size & 1);
+        pos = std.math.cast(usize, payload_start + padded) orelse return null;
     }
     return null;
 }

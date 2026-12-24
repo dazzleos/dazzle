@@ -428,13 +428,15 @@ const Inbox = struct {
 };
 
 /// Where the last frame that starts in `bytes` (whole frames from its
-/// start) starts.
+/// start) starts. The lengths here have not been checked yet (`parseFrame`
+/// does that, and ends the connection over one): added as 64 bits, so that
+/// a made-up one cannot wrap and walk this backwards, round and round.
 fn lastFrameStart(bytes: []const u8) usize {
     var at: usize = 0;
     while (at + 4 <= bytes.len) {
-        const after = at + 4 + std.mem.readInt(u32, bytes[at..][0..4], .little);
+        const after = @as(u64, at) + 4 + std.mem.readInt(u32, bytes[at..][0..4], .little);
         if (after >= bytes.len) break;
-        at = after;
+        at = @intCast(after);
     }
     return at;
 }
@@ -1013,6 +1015,14 @@ test "frames, whole and in parts; shown as text" {
     // Too long to be a frame.
     var bad: [8]u8 = @splat(0xff);
     try testing.expectError(error.Invalid, parseFrame(&bad));
+}
+
+test "a made-up frame length does not walk the frame search round and round" {
+    // A length of its own (4), then one that would wrap back to the start.
+    var bytes: [16]u8 = @splat(0);
+    std.mem.writeInt(u32, bytes[0..4], 4, .little);
+    std.mem.writeInt(u32, bytes[8..12], ~@as(u32, 0) - 11, .little);
+    try std.testing.expectEqual(@as(usize, 8), lastFrameStart(&bytes));
 }
 
 test "a service and its clients: calls answered out of order, errors, events" {
