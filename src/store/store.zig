@@ -18,15 +18,18 @@
 //!   public, so a build to be given out never does.
 //! * Installing checks the archive's size, SHA-256 and Ed25519 signature
 //!   against the catalogue (using the built-in public key and any extra
-//!   public keys subscribed in `/data/apps/.keys`), unpacks it into a hidden
-//!   folder in /data/apps (only the app's own folder, no links), and renames
-//!   it into place: replacing an installed copy, if there is one.
+//!   public keys the system manager keeps, a custom server's), unpacks it
+//!   into a hidden folder in /data/apps (only the app's own folder, no
+//!   links), and renames it into place: replacing an installed copy, if
+//!   there is one.
 //! * Removing renames the app's folder out of sight, then deletes it.
 //!
 //! /data/apps is the user's (made with /data, when setup prepares the
 //! card), so the apps need no privileges for this. The catalogue last
 //! downloaded is kept there as .catalogue.json, to list the apps without a
-//! network.
+//! network. The extra keys are not: they say what the system manager will
+//! install as the system, so it keeps them where only it writes (see
+//! `keys_file`), and Settings asks it to set them.
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -53,10 +56,17 @@ pub const icon_size = 64;
 pub const default_url = "https://github.com/dazzleos/store/releases/latest/download";
 pub const max_url_len = 255;
 pub const server_file = apps_dir ++ "/.server";
-pub const keys_file = apps_dir ++ "/.keys";
-pub const key_hex_len = Ed25519.PublicKey.encoded_length * 2;
+/// The keys trusted besides the built-in one, as the system manager keeps
+/// them: everyone reads them from there, and only it writes them (they say
+/// what it will install as the system, so they are not the user's to set
+/// — see `sys.system.software_keys_file`).
+pub const keys_file = sys.system.software_keys_file;
+pub const key_hex_len = sys.system.key_hex_len;
 pub const sig_hex_len = Ed25519.Signature.encoded_length * 2;
-pub const max_keys = 16;
+pub const max_keys = sys.system.max_keys;
+comptime {
+    std.debug.assert(key_hex_len == Ed25519.PublicKey.encoded_length * 2);
+}
 pub const default_signing_key: []const u8 = build_info.signing_key;
 pub const default_seed: [32]u8 = "dazzle-signing-key-seed-00000001".*;
 /// The apps' catalogue, as last downloaded.
@@ -374,7 +384,8 @@ pub fn validPublicKey(text: []const u8) ?[key_hex_len]u8 {
     return out;
 }
 
-/// User-subscribed Ed25519 public keys (stored in `/data/apps/.keys`).
+/// The Ed25519 public keys trusted besides the built-in one, as the
+/// system manager keeps them (`keys_file`).
 pub const KeyList = struct {
     keys: [max_keys][key_hex_len]u8 = undefined,
     len: usize = 0,
@@ -433,28 +444,8 @@ pub fn loadKeysFrom(path: [:0]const u8) KeyList {
     return list;
 }
 
-/// Where software comes from: the official store (`url` null), or a
-/// custom server (an `https://` URL) and its key (`key`: 64 hex digits, or
-/// "" for none), trusted with the built-in one. Errors if they are not.
-pub fn setSource(url: ?[]const u8, key: []const u8) !void {
-    var list: KeyList = .{};
-    if (url) |u| {
-        const valid = parseHttpsUrl(u) orelse return error.NotAnHttpsUrl;
-        if (key.len > 0) {
-            var hex: [key_hex_len]u8 = undefined;
-            _ = parsePublicKey(key, &hex) orelse return error.NotAKey;
-            _ = list.add(&hex);
-        }
-        saveServerUrl(valid);
-    } else saveServerUrl(null);
-    saveKeys(&list);
-}
-
-pub fn saveKeys(list: *const KeyList) void {
-    _ = linux.mkdir(apps_dir, 0o755);
-    saveKeysTo(keys_file, list);
-}
-
+/// Writes a key list to `path`. The manager writes the one the system
+/// goes by; this is for a list of one's own (the tests').
 pub fn saveKeysTo(path: [:0]const u8, list: *const KeyList) void {
     if (list.len == 0) {
         _ = linux.unlink(path);
@@ -471,20 +462,11 @@ pub fn saveKeysTo(path: [:0]const u8, list: *const KeyList) void {
     sys.files.writeNew(path, buf[0..pos]) catch {};
 }
 
-pub fn subscribeKey(text: []const u8) bool {
-    _ = linux.mkdir(apps_dir, 0o755);
-    return subscribeKeyAt(keys_file, text);
-}
-
 pub fn subscribeKeyAt(path: [:0]const u8, text: []const u8) bool {
     var list = loadKeysFrom(path);
     if (!list.add(text)) return false;
     saveKeysTo(path, &list);
     return true;
-}
-
-pub fn unsubscribeKey(text: []const u8) void {
-    unsubscribeKeyAt(keys_file, text);
 }
 
 pub fn unsubscribeKeyAt(path: [:0]const u8, text: []const u8) void {

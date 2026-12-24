@@ -72,12 +72,13 @@ top:
 /boot/        the card's FAT boot partition (read-only): firmware,
               config.txt, and the two OS slots (slot-a/ and slot-b/)
 /data/        the card's ext4 data partition, created on first boot:
-  system/     system settings (hostname, locale, network), and the log of
-              this start and the one before (log, log.previous)
+  system/     system settings (hostname, locale, network), the signing
+              keys trusted besides the built-in one (software-keys), and
+              the log of this start and the one before (log, log.previous)
   user/       user files and folders
   apps/       installed apps (/data/apps/<name>/<name>), cached catalogue,
               icons, audio and appearance preferences (.sound, .appearance),
-              custom software server (.server), and signing keys (.keys)
+              and the custom software server (.server)
   update/     staging directory for OS updates
 /media/       mounted USB drives, one directory per drive label
 /dev /proc /sys
@@ -142,9 +143,18 @@ icon, size, SHA-256 and Ed25519 signature. At build time, `mkcatalogue` and
 `DAZZLE_SIGNING_KEY`), and the corresponding public key is compiled into
 `build_info.signing_key`. Settings' Software page can also point at a custom
 `https://` software server (`/data/apps/.server`, or served locally via
-`scripts/zig build serve`) and subscribe additional Ed25519 public keys
-(`/data/apps/.keys`). Because `/data/apps` is owned by the Dazzle user,
-installing and removing apps requires no root privileges.
+`scripts/zig build serve`) and subscribe additional Ed25519 public keys.
+Because `/data/apps` is owned by the Dazzle user, installing and removing
+apps requires no root privileges.
+
+The extra keys are the system manager's, in `/data/system/software-keys`:
+they decide what the manager, as root, will install as the system, so they
+are kept where only it writes. Settings and remote control ask it to set
+them (`software_keys`); everyone else reads them. They were once in
+`/data/apps/.keys`, which the Dazzle user can write — a program running as
+the user could add a key of its own and have an update it signed installed
+as the system. A file left there is removed, and a custom server's key has
+to be given again.
 
 ### Apps in repositories of their own
 

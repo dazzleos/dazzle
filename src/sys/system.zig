@@ -39,6 +39,14 @@
 //!                              shell turns to it at once, and the boot
 //!                              screen from the next start
 //!     log_server(on)           serve the log over HTTP, or not (settings)
+//!     software_keys(keys)      the public keys trusted besides the
+//!                              built-in one, a custom software server's
+//!                              (settings, and the shell for remote
+//!                              control's /source): kept in
+//!                              /data/system/software-keys, written before
+//!                              the request is answered. The manager keeps
+//!                              them because they say what it will install
+//!                              as the system.
 //!     parental_on(password, limits)
 //!                              turn parental controls on (settings), the
 //!                              password to unlock from now on
@@ -120,6 +128,21 @@ pub fn logServerChosen() bool {
     const text = sys.readFile(log_server_file, &buf) orelse return false;
     return std.mem.eql(u8, std.mem.trim(u8, text, " \n"), "on");
 }
+
+/// The Ed25519 public keys trusted besides the built-in one, 64 hex
+/// digits each, one a line: a custom software server's. The manager
+/// writes it (`software_keys`), as it gates what the manager will install
+/// as the system; everyone else only reads it.
+pub const software_keys_file = "/data/system/software-keys";
+/// Where the keys were kept before: the apps' folder, which the user can
+/// write, so a program running as the user could add its own and have the
+/// manager install what it signed. Removed when it is found (the key has
+/// to be given again, in Settings).
+pub const old_software_keys_file = apps_dir ++ "/.keys";
+/// A public key as hex, and the most that are kept.
+pub const key_hex_len = 64;
+pub const max_keys = 16;
+
 /// The log of the last start that did not work (an OS slot tried, whose
 /// shell did not run): see init's bootlog.zig. Anyone's to read.
 pub const failed_start_log = "/data/system/start-failed.log";
@@ -368,6 +391,9 @@ pub const Request = union(enum) {
     orientation: struct { port: Port, orientation: Orientation },
     /// Serve the log over HTTP, or not.
     log_server: bool,
+    /// The keys trusted besides the built-in one (a custom software
+    /// server's), replacing those kept.
+    software_keys: SoftwareKeys,
     parental_on: struct { password: parental.Password, limits: parental.Limits },
     parental_off: parental.Password,
     parental_bonus: struct { password: parental.Password, minutes: u16 },
@@ -380,6 +406,7 @@ pub const Request = union(enum) {
             .boot => |slot| slot == 'a' or slot == 'b',
             .video_memory => |mib| std.mem.indexOfScalar(u16, &video_memory_sizes, mib) != null,
             .update => |u| hex(&u.sha256) and hex(&u.signature),
+            .software_keys => |k| k.valid(),
             .parental_on => |on| on.password.valid() and on.limits.valid(),
             .parental_off => |password| password.valid(),
             .parental_bonus => |b| b.password.valid() and b.minutes > 0 and b.minutes <= parental.Limits.most_minutes,
@@ -405,6 +432,8 @@ pub const Request = union(enum) {
             // Remote control's (for trying setup).
             .setup_again => client == .shell,
             .boot, .video_memory, .orientation, .log_server, .parental_on, .parental_bonus => client == .settings,
+            // The shell too: remote control's /source sets the key.
+            .software_keys => client == .settings or client == .shell,
             // The shell's lock screen unlocks.
             .parental_off => client == .settings or client == .shell,
             .locale => client == .setup or client == .settings,
@@ -558,6 +587,59 @@ pub const Hostname = struct {
     }
 };
 
+/// The public keys trusted besides the built-in one (`software_keys_file`),
+/// as a request carries them: 64 hex digits each, one a line, none for
+/// only the built-in key.
+pub const SoftwareKeys = struct {
+    buf: [max_keys * (key_hex_len + 1)]u8 = @splat(0),
+    len: u16 = 0,
+
+    pub fn slice(k: *const SoftwareKeys) []const u8 {
+        return k.buf[0..k.len];
+    }
+
+    /// The keys in `text` (whitespace between them), or null if any is
+    /// not a key, or there are too many.
+    pub fn parse(text: []const u8) ?SoftwareKeys {
+        var k: SoftwareKeys = .{};
+        var n: usize = 0;
+        var words = std.mem.tokenizeAny(u8, text, " \t\r\n");
+        while (words.next()) |word| : (n += 1) {
+            if (n >= max_keys or word.len != key_hex_len) return null;
+            const from = k.len;
+            for (word) |c| {
+                if (!std.ascii.isHex(c)) return null;
+                k.buf[k.len] = std.ascii.toLower(c);
+                k.len += 1;
+            }
+            if (!isPublicKey(k.buf[from..k.len])) return null;
+            k.buf[k.len] = '\n';
+            k.len += 1;
+        }
+        return k;
+    }
+
+    /// Whether what came over the socket is keys as `parse` makes them.
+    pub fn valid(k: SoftwareKeys) bool {
+        if (k.len > k.buf.len) return false;
+        const again = parse(k.buf[0..k.len]) orelse return false;
+        return again.len == k.len and std.mem.eql(u8, again.slice(), k.buf[0..k.len]);
+    }
+};
+
+/// Whether `hex` (64 hex digits) is an Ed25519 public key worth trusting:
+/// a point on the curve, and not one of the few of small order (which
+/// every signature would verify against).
+fn isPublicKey(hex: []const u8) bool {
+    const Ed25519 = std.crypto.sign.Ed25519;
+    var bytes: [Ed25519.PublicKey.encoded_length]u8 = undefined;
+    _ = std.fmt.hexToBytes(&bytes, hex) catch return false;
+    _ = Ed25519.PublicKey.fromBytes(bytes) catch return false;
+    const p = std.crypto.ecc.Edwards25519.fromBytes(bytes) catch return false;
+    p.clearCofactor().rejectIdentity() catch return false;
+    return true;
+}
+
 /// Parental controls, as the report says them (see `sys.parental`).
 pub const Parental = struct {
     on: bool = false,
@@ -658,6 +740,47 @@ pub fn askAt(path: []const u8, request: Request, timeout_ms: u64) ?Report {
 pub const Subscription = sys.ipc.Subscription(Report, socket_path, service, "status");
 
 const testing = std.testing;
+
+test "software keys: real public keys, and only so many" {
+    const Ed25519 = std.crypto.sign.Ed25519;
+    const kp = Ed25519.KeyPair.generateDeterministic("software-keys-test-seed-00000001".*) catch unreachable;
+    var hex: [key_hex_len]u8 = undefined;
+    _ = std.fmt.bufPrint(&hex, "{x}", .{&kp.public_key.toBytes()}) catch unreachable;
+
+    const one = SoftwareKeys.parse(&hex).?;
+    try testing.expectEqualStrings(&hex, std.mem.trimEnd(u8, one.slice(), "\n"));
+    try testing.expect(one.valid());
+    // No key: only the built-in one is trusted.
+    try testing.expectEqual(@as(u16, 0), SoftwareKeys.parse("").?.len);
+    try testing.expect((SoftwareKeys{}).valid());
+    // Not hex, the wrong length, or not a point on the curve (00..00 has
+    // order 4, 0100..00 is the identity: every signature verifies
+    // against them).
+    try testing.expect(SoftwareKeys.parse("nope") == null);
+    try testing.expect(SoftwareKeys.parse(&@as([key_hex_len]u8, @splat('0'))) == null);
+    try testing.expect(SoftwareKeys.parse("01" ++ &@as([key_hex_len - 2]u8, @splat('0'))) == null);
+    // More than it keeps.
+    var many: [max_keys + 1][key_hex_len + 1]u8 = undefined;
+    for (&many) |*line| {
+        @memcpy(line[0..key_hex_len], &hex);
+        line[key_hex_len] = '\n';
+    }
+    try testing.expect(SoftwareKeys.parse(std.mem.sliceAsBytes(&many)) == null);
+
+    // What came over the socket is checked as what `parse` makes: a
+    // length past the buffer, or bytes that are not keys, are refused.
+    var bad: SoftwareKeys = .{ .len = 3 };
+    bad.buf[0..3].* = "abc".*;
+    try testing.expect(!bad.valid());
+    try testing.expect(!(SoftwareKeys{ .len = 9999 }).valid());
+
+    // Settings sets them, and the shell for remote control's /source.
+    try testing.expect(Request.allowedFor(.{ .software_keys = .{} }, .settings));
+    try testing.expect(Request.allowedFor(.{ .software_keys = .{} }, .shell));
+    try testing.expect(!Request.allowedFor(.{ .software_keys = .{} }, .setup));
+    try testing.expect(Request.valid(.{ .software_keys = one }));
+    try testing.expect(!Request.valid(.{ .software_keys = bad }));
+}
 
 test "hostnames" {
     try testing.expectEqualStrings("awesome-elephant", Hostname.parse("awesome-elephant").?.slice());

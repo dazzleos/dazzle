@@ -1030,13 +1030,26 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                     .source => |set| {
                         if (set) |s| {
                             const official = std.mem.eql(u8, s.url, "official");
-                            store.setSource(if (official) null else s.url, if (official) "" else s.key) catch |err| {
-                                req.respond("400 Bad Request", "text/plain", switch (err) {
-                                    error.NotAnHttpsUrl => "Give an https:// URL (or \"official\")\n",
-                                    error.NotAKey => "Give a 64-character hex Ed25519 public key\n",
-                                });
+                            const url: ?[]const u8 = if (official) null else store.parseHttpsUrl(s.url) orelse {
+                                req.respond("400 Bad Request", "text/plain", "Give an https:// URL (or \"official\")\n");
                                 continue;
                             };
+                            const keys = if (official) sys.system.SoftwareKeys{} else sys.system.SoftwareKeys.parse(s.key) orelse {
+                                req.respond("400 Bad Request", "text/plain", "Give a 64-character hex Ed25519 public key\n");
+                                continue;
+                            };
+                            // The keys are the system manager's to keep:
+                            // asked of it before this looks elsewhere.
+                            if (sys.system.ask(.{ .software_keys = keys }, 3000)) |r| {
+                                if (r.denied) {
+                                    req.respond("403 Forbidden", "text/plain", "Not allowed\n");
+                                    continue;
+                                }
+                            } else {
+                                req.respond("503 Service Unavailable", "text/plain", "The system did not answer\n");
+                                continue;
+                            }
+                            store.saveServerUrl(url);
                             updates.checkNow();
                         }
                         var url_buf: [store.max_url_len]u8 = undefined;

@@ -354,11 +354,12 @@ fn run(init: std.process.Init, first_page: ?view.Page, first_gpio: bool) !void {
             dirty = true;
         }
         if (actions.software_key) |*k| {
-            // The custom server's key alone (or none).
-            var list: store.KeyList = .{};
-            if (k.slice().len > 0) _ = list.add(k.slice());
-            store.saveKeys(&list);
-            subscribed_keys = store.loadKeys();
+            // The custom server's key alone (or none). The system manager
+            // keeps them, since they say what it will install as the
+            // system; it has written them by the time it answers.
+            if (sys.system.SoftwareKeys.parse(k.slice())) |keys| {
+                if (sys.system.ask(.{ .software_keys = keys }, 3000) != null) subscribed_keys = store.loadKeys();
+            }
             actions.software_key = null;
             dirty = true;
         }

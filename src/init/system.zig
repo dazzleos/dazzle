@@ -168,6 +168,7 @@ const Manager = struct {
         m.sizeVideoMemory();
         m.report.locale = locale.load();
         m.report.log_server = proto.logServerOn();
+        dropOldSoftwareKeys();
         // The last update did not work (and the system before is running).
         if (storage.exists(trial.failed_marker)) {
             m.report.update = .failed;
@@ -272,6 +273,7 @@ const Manager = struct {
             },
             .orientation => |o| m.setOrientation(o.port, o.orientation),
             .log_server => |on| m.setLogServer(on),
+            .software_keys => |k| Manager.setSoftwareKeys(k),
             .parental_on => |r| if (m.parental_loaded) {
                 m.parental.enable(r.password.slice(), r.limits, parental.freshSalt());
                 m.parental.usage.roll(m.parentalLocal().day);
@@ -389,6 +391,24 @@ const Manager = struct {
         sys.close(@intCast(fd));
         if (linux.errno(n) != .SUCCESS or n != data.len) return;
         _ = linux.rename(tmp, parental.file);
+    }
+
+    /// Keeps the public keys trusted besides the built-in one (a custom
+    /// software server's). They are the manager's because they say what it
+    /// will install as the system, so they are kept where only it can
+    /// write: /data/system, so not before setup has made it. Written
+    /// before the request is answered, so whoever asked can read them
+    /// back at once.
+    fn setSoftwareKeys(keys: proto.SoftwareKeys) void {
+        dropOldSoftwareKeys();
+        if (!storage.exists(proto.config_dir)) return;
+        if (keys.len == 0) {
+            _ = linux.unlink(proto.software_keys_file);
+            print("dazzle: system: only the built-in software key is trusted\n", .{});
+            return;
+        }
+        writeFile(proto.software_keys_file, keys.slice());
+        print("dazzle: system: {d} software key(s) trusted besides the built-in one\n", .{std.mem.count(u8, keys.slice(), "\n")});
     }
 
     /// Serves the log over HTTP, or stops: keeps the setting and tells the
@@ -700,6 +720,16 @@ const Manager = struct {
         m.finished = true;
     }
 };
+
+/// Removes the keys left where the apps' folder used to keep them. They
+/// are not taken over: the user can write that folder, so a program
+/// running as the user could have put its own there, and the manager
+/// installs what these keys sign. A custom server's key is given again in
+/// Settings.
+fn dropOldSoftwareKeys() void {
+    if (linux.errno(linux.unlink(proto.old_software_keys_file)) != .SUCCESS) return;
+    print(sys.log_warning ++ "dazzle: system: dropped the keys in {s} (the apps' folder is the user's): give a custom server's key again in Settings\n", .{proto.old_software_keys_file});
+}
 
 /// Writes a small root-owned file.
 fn writeFile(path: [*:0]const u8, data: []const u8) void {
