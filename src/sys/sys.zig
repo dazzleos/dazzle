@@ -332,8 +332,12 @@ pub fn ignoreBrokenPipes() void {
 
 /// Like `dropPrivileges`, but keeps the given capabilities and no others.
 pub fn dropPrivilegesKeeping(caps: []const Capability) Error!void {
-    const pr_set_keepcaps = 8;
-    if (caps.len > 0) _ = try check(linux.prctl(pr_set_keepcaps, 1, 0, 0, 0));
+    // First of all: no privileges beyond these, ever. A program run from
+    // here on gets nothing from being setuid or from capabilities of its
+    // own. It cannot be turned off again, and every child keeps it
+    // through fork and exec, so the apps the shell starts have it too.
+    _ = try check(linux.prctl(@intFromEnum(linux.PR.SET_NO_NEW_PRIVS), 1, 0, 0, 0));
+    if (caps.len > 0) _ = try check(linux.prctl(@intFromEnum(linux.PR.SET_KEEPCAPS), 1, 0, 0, 0));
     const no_groups = [_]linux.gid_t{};
     _ = try check(linux.setgroups(0, &no_groups));
     _ = try check(linux.setgid(user.gid));
@@ -486,6 +490,28 @@ test "a child is held by a handle, which says it has gone even to another reaper
         try std.testing.expect(try check(linux.fcntl(c.fd, linux.F.GETFD, 0)) & fd_cloexec != 0);
         _ = c.wait();
     }
+}
+
+test "dropping privileges refuses new ones first of all, and children keep it" {
+    var c = (try Child.start()) orelse {
+        // A test does not run as root, so the drop itself fails partway;
+        // what matters is that the refusal is already in place by then,
+        // and that it cannot be undone.
+        dropPrivilegesKeeping(&.{}) catch {};
+        const on = check(linux.prctl(@intFromEnum(linux.PR.GET_NO_NEW_PRIVS), 0, 0, 0, 0)) catch 0;
+        if (on != 1) linux.exit(1);
+        // A child of its own has it too, without asking.
+        const grandchild = (Child.start() catch linux.exit(1)) orelse {
+            const still = check(linux.prctl(@intFromEnum(linux.PR.GET_NO_NEW_PRIVS), 0, 0, 0, 0)) catch 0;
+            linux.exit(if (still == 1) 0 else 1);
+        };
+        switch (grandchild.wait() orelse Child.Exit{ .code = 1 }) {
+            .code => |code| linux.exit(code),
+            .signal => linux.exit(1),
+        }
+    };
+    defer c.release();
+    try std.testing.expectEqual(Child.Exit{ .code = 0 }, c.wait().?);
 }
 
 /// The space on the filesystem holding `path`, in bytes, and its type.
