@@ -648,7 +648,6 @@ pub const Client = struct {
     /// has to fit in memory: it fails once more than `size` bytes come, or
     /// if fewer than `size` do. On failure the file is removed.
     pub fn downloadToFile(c: *Client, url: []const u8, path: [:0]const u8, size: u64) !void {
-        const client = try c.prepare(url);
         _ = linux.unlink(path);
         const fd = try sys.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true });
         var ok = false;
@@ -657,6 +656,27 @@ pub const Client = struct {
             if (!ok) _ = linux.unlink(path);
         }
         _ = linux.fchmod(fd, 0o644);
+        try c.downloadInto(url, fd, size);
+        ok = true;
+    }
+
+    /// Downloads `url` into a file with no name at all in `dir`, and
+    /// hands back the only way to it there is.
+    ///
+    /// What is checked and what is unpacked must be the same bytes. A
+    /// file with a name could be written to by anything else that can
+    /// write the folder, between the checking and the unpacking, and the
+    /// mapping it is read through would show that: with no name there is
+    /// nothing to open and nothing to swap.
+    pub fn downloadUnnamed(c: *Client, url: []const u8, dir: [:0]const u8, size: u64) !linux.fd_t {
+        const fd = try sys.open(dir, .{ .ACCMODE = .RDWR, .TMPFILE = true, .DIRECTORY = true, .CLOEXEC = true });
+        errdefer sys.close(fd);
+        try c.downloadInto(url, fd, size);
+        return fd;
+    }
+
+    fn downloadInto(c: *Client, url: []const u8, fd: linux.fd_t, size: u64) !void {
+        const client = try c.prepare(url);
         var buf: [64 * 1024]u8 = undefined;
         var fw: FileWriter = .{ .fd = fd, .limit = size, .interface = .{ .vtable = &.{ .drain = FileWriter.drain }, .buffer = &buf } };
         const result = client.fetch(.{
@@ -671,7 +691,6 @@ pub const Client = struct {
         fw.interface.flush() catch return fw.failure orelse error.WriteFailed;
         if (fw.written != size) return error.WrongSize;
         _ = try sys.check(linux.fsync(fd));
-        ok = true;
     }
 };
 
@@ -1048,11 +1067,9 @@ fn downloadAndInstall(client: *Client, gpa: std.mem.Allocator, base_url: []const
     if (app.size > max_download) return error.TooBig;
     const url = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ app.baseOr(base_url), app.file });
     defer gpa.free(url);
-    var path_buf: [256]u8 = undefined;
-    const path = try std.mem.printSentinel(&path_buf, "{s}/.download-{s}", .{ apps_dir, app.name }, 0);
-    try client.downloadToFile(url, path, app.size);
-    defer _ = linux.unlink(path);
-    const archive = try sys.files.Mapped.open(path);
+    const fd = try client.downloadUnnamed(url, apps_dir, app.size);
+    defer sys.close(fd);
+    const archive = try sys.files.Mapped.ofFd(fd);
     defer archive.close();
     try verify(archive.data, app);
     try unpack(gpa, archive.data, apps_dir, app.name);
@@ -1791,3 +1808,40 @@ test "installed apps the catalogue does not have are listed, with titles from th
     try testing.expectEqualStrings("Notes", extra[1].title);
 }
 
+
+test "a download no one else can reach is still there to be read" {
+    var dir_buf: [64]u8 = undefined;
+    const dir = try std.fmt.bufPrintSentinel(&dir_buf, "/tmp/dazzle-unnamed-test-{d}", .{linux.getpid()}, 0);
+    sys.files.removeTree(dir);
+    _ = try sys.check(linux.mkdir(dir, 0o755));
+    defer sys.files.removeTree(dir);
+
+    // The same opening `downloadUnnamed` makes: a file in the folder with
+    // no name in it.
+    const fd = try sys.open(dir, .{ .ACCMODE = .RDWR, .TMPFILE = true, .DIRECTORY = true, .CLOEXEC = true });
+    defer sys.close(fd);
+    const bytes = "an archive, as it were";
+    try testing.expectEqual(bytes.len, linux.write(fd, bytes, bytes.len));
+
+    // Nothing in the folder to open, so nothing to put something else in
+    // the way of.
+    const listing = try sys.open(dir, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true });
+    defer sys.close(listing);
+    var ents: [1024]u8 = undefined;
+    var named: usize = 0;
+    const n = linux.getdents64(listing, &ents, ents.len);
+    try testing.expect(linux.errno(n) == .SUCCESS);
+    var at: usize = 0;
+    while (at < n) {
+        const d: *align(1) linux.dirent64 = @ptrCast(&ents[at]);
+        const name = std.mem.sliceTo(@as([*:0]u8, @ptrCast(&d.name)), 0);
+        if (!std.mem.eql(u8, name, ".") and !std.mem.eql(u8, name, "..")) named += 1;
+        at += d.reclen;
+    }
+    try testing.expectEqual(@as(usize, 0), named);
+
+    // And it reads back through the one handle there is.
+    const mapped = try sys.files.Mapped.ofFd(fd);
+    defer mapped.close();
+    try testing.expectEqualStrings(bytes, mapped.data);
+}

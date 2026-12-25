@@ -60,6 +60,12 @@ pub const Mapped = struct {
     pub fn open(path: [:0]const u8) sys.Error!Mapped {
         const fd = try sys.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
         defer sys.close(fd);
+        return ofFd(fd);
+    }
+
+    /// The same for a file already open: for one with no name, which
+    /// nothing else can get at, there is no other way in.
+    pub fn ofFd(fd: linux.fd_t) sys.Error!Mapped {
         var stx: linux.Statx = undefined;
         _ = try sys.check(linux.statx(fd, "", linux.AT.EMPTY_PATH, .{ .SIZE = true }, &stx));
         const len: usize = @intCast(stx.size);
