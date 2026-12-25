@@ -29,6 +29,11 @@ pub fn extract(gpa: std.mem.Allocator, archive: []const u8, root: []const u8, de
             .end = 0,
         },
     };
+    var dest_buf: [512]u8 = undefined;
+    const dest_z = std.mem.printSentinel(&dest_buf, "{s}", .{dest}, 0) catch return error.BadArchive;
+    const dest_fd = try sys.open(dest_z, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true });
+    defer sys.close(dest_fd);
+
     var file_name_buf: [256]u8 = undefined;
     var link_name_buf: [256]u8 = undefined;
     var it: std.tar.Iterator = .init(&xz_reader.interface, .{ .file_name_buffer = &file_name_buf, .link_name_buffer = &link_name_buf });
@@ -39,15 +44,17 @@ pub fn extract(gpa: std.mem.Allocator, archive: []const u8, root: []const u8, de
             if (f.kind != .directory) return error.BadArchive;
             continue;
         }
-        var path_buf: [512]u8 = undefined;
-        const path = std.mem.printSentinel(&path_buf, "{s}/{s}", .{ dest, rel }, 0) catch return error.BadArchive;
+        const at = try entryDir(dest_fd, rel);
+        defer if (at.fd != dest_fd) sys.close(at.fd);
+        var base_buf: [256]u8 = undefined;
+        const base = std.mem.printSentinel(&base_buf, "{s}", .{at.name}, 0) catch return error.BadArchive;
         switch (f.kind) {
-            .directory => switch (linux.errno(linux.mkdir(path, 0o755))) {
+            .directory => switch (linux.errno(linux.mkdirat(at.fd, base, 0o755))) {
                 .SUCCESS, .EXIST => {},
                 else => |e| return sys.errorFromErrno(e),
             },
             .file => {
-                const fd = try sys.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true });
+                const fd = try openBeneath(at.fd, base, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true }, 0o644);
                 defer sys.close(fd);
                 _ = linux.fchmod(fd, if (f.mode & 0o100 != 0) 0o755 else 0o644);
                 var w_buf: [16 * 1024]u8 = undefined;
@@ -103,6 +110,54 @@ const XzReader = struct {
         return n;
     }
 };
+
+/// openat2's `struct open_how`: how to open a name, and how far the
+/// kernel may go looking for it.
+const How = extern struct {
+    flags: u64 align(8) = 0,
+    mode: u64 = 0,
+    resolve: u64 = 0,
+};
+
+/// Not out of the folder the search starts in, and not through a
+/// symbolic link at all. Together they make the folder a bound the
+/// kernel keeps, rather than one the names are trusted to respect.
+const resolve_beneath = 0x08 | 0x04;
+
+/// Opens `name`, a single name and never a path, in `dir`. The kernel
+/// refuses it if it is a symbolic link, or would lead anywhere but
+/// inside `dir`, so nothing an archive names can reach out of the folder
+/// being unpacked into — not even by a link that was there first.
+fn openBeneath(dir: linux.fd_t, name: [*:0]const u8, flags: linux.O, mode: u64) sys.Error!linux.fd_t {
+    var how: How = .{ .flags = @as(u32, @bitCast(flags)), .mode = mode, .resolve = resolve_beneath };
+    const rc = linux.syscall4(.openat2, @bitCast(@as(isize, dir)), @intFromPtr(name), @intFromPtr(&how), @sizeOf(How));
+    return @intCast(try sys.check(rc));
+}
+
+/// Where an entry goes: the folder its last name sits in, making the
+/// folders on the way, and that name. Each step opens one name in the
+/// folder before it, so a symbolic link anywhere along the way stops the
+/// unpacking instead of leading it somewhere else. The folder is `root`
+/// itself when the entry sits straight in it, and otherwise is the
+/// caller's to close.
+fn entryDir(root: linux.fd_t, rel: []const u8) sys.Error!struct { fd: linux.fd_t, name: []const u8 } {
+    var dir = root;
+    errdefer if (dir != root) sys.close(dir);
+    var rest = rel;
+    while (std.mem.indexOfScalar(u8, rest, '/')) |slash| {
+        var name_buf: [256]u8 = undefined;
+        const part = std.mem.printSentinel(&name_buf, "{s}", .{rest[0..slash]}, 0) catch return error.InvalidArgument;
+        switch (linux.errno(linux.mkdirat(dir, part, 0o755))) {
+            .SUCCESS, .EXIST => {},
+            else => |e| return sys.errorFromErrno(e),
+        }
+        const sub_fd = try openBeneath(dir, part, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
+        if (dir != root) sys.close(dir);
+        dir = sub_fd;
+        rest = rest[slash + 1 ..];
+    }
+    return .{ .fd = dir, .name = rest };
+}
 
 /// `name` relative to the folder `root` ("" for the folder itself); null
 /// if it is not in it, or has "." or ".." in it.
@@ -164,4 +219,44 @@ test "only what is in the archive's folder" {
     try testing.expect(inside("os/../etc", "os") == null);
     try testing.expect(inside("os//x", "os") == null);
     try testing.expect(inside("os/./x", "os") == null);
+}
+
+test "nothing is unpacked through a link that was put there first" {
+    var root_buf: [64]u8 = undefined;
+    const root_path = try std.fmt.bufPrintSentinel(&root_buf, "/tmp/dazzle-archive-test-{d}", .{linux.getpid()}, 0);
+    sys.files.removeTree(root_path);
+    _ = try sys.check(linux.mkdir(root_path, 0o755));
+    defer sys.files.removeTree(root_path);
+    const root = try sys.open(root_path, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true });
+    defer sys.close(root);
+
+    // Somewhere else entirely, and a link in the folder pointing at it:
+    // what another program running as the user could leave there while
+    // an app is being unpacked.
+    var away_buf: [64]u8 = undefined;
+    const away = try std.fmt.bufPrintSentinel(&away_buf, "/tmp/dazzle-archive-away-{d}", .{linux.getpid()}, 0);
+    sys.files.removeTree(away);
+    _ = try sys.check(linux.mkdir(away, 0o755));
+    defer sys.files.removeTree(away);
+    _ = try sys.check(linux.symlinkat(away, root, "elsewhere"));
+
+    // Through the link: refused, as a folder on the way and as the name
+    // being written.
+    try testing.expectError(error.Unexpected, entryDir(root, "elsewhere/taken"));
+    try testing.expectError(error.Exists, openBeneath(root, "elsewhere", .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true }, 0o644));
+
+    // A folder of its own: made, stepped into, and written in.
+    const at = try entryDir(root, "its own/deeper/file");
+    defer sys.close(at.fd);
+    try testing.expectEqualStrings("file", at.name);
+    const fd = try openBeneath(at.fd, "file", .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true }, 0o644);
+    sys.close(fd);
+    var made_buf: [128]u8 = undefined;
+    const made = try std.fmt.bufPrintSentinel(&made_buf, "{s}/its own/deeper/file", .{root_path}, 0);
+    try testing.expect(linux.errno(linux.access(made, linux.F_OK)) == .SUCCESS);
+
+    // And nothing reached the place the link pointed at.
+    var taken_buf: [128]u8 = undefined;
+    const taken = try std.fmt.bufPrintSentinel(&taken_buf, "{s}/taken", .{away}, 0);
+    try testing.expect(linux.errno(linux.access(taken, linux.F_OK)) != .SUCCESS);
 }
