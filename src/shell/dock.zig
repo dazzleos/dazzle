@@ -296,8 +296,16 @@ pub const App = struct {
     picture: ?*Picture = null,
     /// Its icon, from <program>.icon: without a picture.
     icon: ?icons.Icon = null,
-    /// Its process, while it runs.
-    pid: ?linux.pid_t = null,
+    /// Its process, while it runs, held by a handle on the process
+    /// itself: the shell reaps every child it has, so the number alone
+    /// would not stay the app's (see `sys.Child`).
+    child: ?sys.Child = null,
+
+    /// Its process's number, while it runs. For finding its windows,
+    /// which the shell knows by the number their client connected with.
+    pub fn pid(a: *const App) ?linux.pid_t {
+        return if (a.child) |c| c.pid else null;
+    }
 
     fn color(a: *const App) u32 {
         return palette[std.hash.Fnv1a_32.hash(a.name) % palette.len];
@@ -409,7 +417,7 @@ pub fn freeApps(gpa: std.mem.Allocator, apps: []App) void {
 pub fn rescan(gpa: std.mem.Allocator, old: []App, dir_path: []const u8, builtin: []const []const u8) ![]App {
     const new = try findApps(gpa, dir_path, builtin);
     for (new) |*app| for (old) |o| {
-        if (std.mem.eql(u8, app.name, o.name)) app.pid = o.pid;
+        if (std.mem.eql(u8, app.name, o.name)) app.child = o.child;
     };
     return new;
 }
@@ -1118,7 +1126,7 @@ pub const Dock = struct {
                     .turn = r.turn,
                     .look = if (app) |ap| .of(ap) else e.gone,
                     .hover = e.app != null and d.hover == e.app.?,
-                    .running = if (app) |ap| ap.pid != null else false,
+                    .running = if (app) |ap| ap.child != null else false,
                     .k = e.k,
                     .scale = d.scale,
                     .theme = d.theme,
@@ -1532,7 +1540,7 @@ test "icons and the status box are in a row in a box, and clicks find the apps" 
     // Hovering changes the picture; a running app gets a dot.
     try testing.expect(d.pointerAt(r1.x + 1, r1.y + 1, 0));
     try testing.expect(!d.pointerAt(r1.x + 2, r1.y + 2, 0));
-    apps[0].pid = 42;
+    apps[0].child = .{ .fd = -1, .pid = 42 };
     d.network = .ethernet;
     d.volume = .{ .volume = 75, .muted = false };
     d.draw();

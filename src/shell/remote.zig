@@ -307,9 +307,12 @@ fn uploaded(r: *Request, head: []const u8, code: u32) void {
     const body_at = (std.mem.indexOf(u8, head, "\r\n\r\n") orelse return r.respond("400 Bad Request", "text/plain", "No body\n")) + 4;
     const length = contentLength(head[0..body_at]) orelse return r.respond("411 Length Required", "text/plain", "No Content-Length\n");
 
-    const runner = linux.fork();
-    if (linux.errno(runner) != .SUCCESS) return r.respond("500 Internal Server Error", "text/plain", "Cannot fork\n");
-    if (runner != 0) {
+    const runner = sys.Child.start() catch
+        return r.respond("500 Internal Server Error", "text/plain", "Cannot fork\n");
+    if (runner) |child| {
+        // The shell reaps it, as it reaps every child it has: no handle
+        // on it is wanted here.
+        sys.close(child.fd);
         sys.close(r.fd);
         return;
     }
@@ -387,20 +390,17 @@ fn run(r: *Request, head: []const u8, body_at: usize, length: usize, query: []co
 
     var pipe_fds: [2]linux.fd_t = undefined;
     if (linux.errno(linux.pipe2(&pipe_fds, .{ .CLOEXEC = true })) != .SUCCESS) return r.respond("500 Internal Server Error", "text/plain", "No pipe\n");
-    const pid_rc = linux.fork();
-    if (linux.errno(pid_rc) != .SUCCESS) {
+    const child = (sys.Child.start() catch {
         sys.close(pipe_fds[0]);
         sys.close(pipe_fds[1]);
         return r.respond("500 Internal Server Error", "text/plain", "Cannot fork\n");
-    }
-    if (pid_rc == 0) {
+    }) orelse {
         _ = linux.dup2(pipe_fds[1], 1);
         _ = linux.dup2(pipe_fds[1], 2);
         const envp = [_:null]?[*:0]const u8{"HOME=/"};
         _ = linux.execve(path, &argv, &envp);
         linux.exit(127);
-    }
-    const pid: linux.pid_t = @intCast(pid_rc);
+    };
     sys.close(pipe_fds[1]);
 
     // its output, until it ends or its time is up
@@ -423,17 +423,16 @@ fn run(r: *Request, head: []const u8, body_at: usize, length: usize, query: []co
             output.appendSlice(std.heap.page_allocator, chunk[0..@min(n, run_max_output - output.items.len)]) catch {};
     }
     sys.close(pipe_fds[0]);
-    if (timed_out) _ = linux.kill(pid, linux.SIG.KILL);
-    var status: u32 = 0;
-    _ = linux.wait4(pid, @ptrCast(&status), 0, null);
+    if (timed_out) child.signal(.KILL);
+    const ended = child.wait();
 
     var summary_buf: [64]u8 = undefined;
     const summary = if (timed_out)
         "timed out\n"
-    else if (linux.W.IFEXITED(status))
-        std.fmt.bufPrint(&summary_buf, "exit {d}\n", .{linux.W.EXITSTATUS(status)}) catch ""
-    else
-        std.fmt.bufPrint(&summary_buf, "signal {d}\n", .{linux.W.TERMSIG(status)}) catch "";
+    else if (ended) |how| switch (how) {
+        .code => |code| std.fmt.bufPrint(&summary_buf, "exit {d}\n", .{code}) catch "",
+        .signal => |sig| std.fmt.bufPrint(&summary_buf, "signal {d}\n", .{@intFromEnum(sig)}) catch "",
+    } else "ended\n";
     output.insertSlice(std.heap.page_allocator, 0, summary) catch {};
     r.respond("200 OK", "text/plain; charset=utf-8", output.items);
 }

@@ -389,7 +389,7 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
     print("dazzle-shell: listening on {s}\n", .{path});
     took.step(.rest);
 
-    var setup_pid: ?linux.pid_t = if (in_setup) blk: {
+    var setup_app: ?sys.Child = if (in_setup) blk: {
         var setup_buf: [512]u8 = undefined;
         break :blk spawn(try sys.appFile(&setup_buf, "dazzle-setup"), null, runtime_dir);
     } else null;
@@ -452,13 +452,13 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
     var apps_pending: dock_mod.AppsWatch.Changes = .{};
     watchChildren();
     while (true) {
-        if (child_exited.swap(false, .monotonic) and reapChildren(apps, &setup_pid) and dock_shown) {
+        if (child_exited.swap(false, .monotonic) and reapChildren(apps, &setup_app) and dock_shown) {
             dock.draw();
             showDock(&renderer, &dock);
             panels_damaged = true;
         }
         // Setup has finished (or stopped): the dock comes.
-        if (!dock_shown and setup_pid == null) {
+        if (!dock_shown and setup_app == null) {
             dock_shown = true;
             print("dazzle-shell: setup finished\n", .{});
             // Setup made /data/apps, and may have installed apps there.
@@ -985,16 +985,16 @@ fn run(init: std.process.Init.Minimal, io: std.Io) !void {
                         const found = for (apps) |*a| {
                             if (std.mem.eql(u8, a.name, want.app)) break a;
                         } else null;
-                        const pid = if (found) |a| a.pid else null;
-                        if (pid == null) {
+                        const running = if (found) |a| a.child else null;
+                        if (running == null) {
                             req.respond("404 Not Found", "text/plain", "Not running\n");
                         } else if (want.force) {
-                            _ = linux.kill(pid.?, .KILL);
+                            running.?.signal(.KILL);
                             req.respond("200 OK", "text/plain", "ok\n");
                         } else {
                             // Each of its windows asked to close, as its
                             // close button does.
-                            for (server.toplevels.items) |t| if (t.xdg.surface) |surf| if (surf.client.pid == pid.?) server.closeToplevel(t);
+                            for (server.toplevels.items) |t| if (t.xdg.surface) |surf| if (surf.client.pid == running.?.pid) server.closeToplevel(t);
                             req.respond("200 OK", "text/plain", "ok\n");
                         }
                     },
@@ -2172,13 +2172,13 @@ const MediaTarget = struct {
     /// The app, if it is still running.
     fn app(t: *const MediaTarget, apps: []dock_mod.App) ?*dock_mod.App {
         if (t.name_len == 0) return null;
-        for (apps) |*a| if (std.mem.eql(u8, a.name, t.name_buf[0..t.name_len])) return if (a.pid != null) a else null;
+        for (apps) |*a| if (std.mem.eql(u8, a.name, t.name_buf[0..t.name_len])) return if (a.child != null) a else null;
         return null;
     }
 
     /// The app whose process `pid` is, playing: the keys are its.
     fn played(t: *MediaTarget, apps: []dock_mod.App, pid: linux.pid_t) void {
-        for (apps) |*a| if (a.pid == pid and a.name.len <= t.name_buf.len) {
+        for (apps) |*a| if (a.pid() == pid and a.name.len <= t.name_buf.len) {
             @memcpy(t.name_buf[0..a.name.len], a.name);
             t.name_len = a.name.len;
             return;
@@ -2231,7 +2231,7 @@ fn shellCall(service: *sys.ipc.Server, call: sys.ipc.Server.Call, apps: []dock_m
 /// argument), or raises it and tells it `what` if it is already running.
 /// Returns whether it was started (the dock then shows it running).
 fn openAt(app: *dock_mod.App, what: ?[]const u8, server: *server_mod.Server, runtime_dir: ?[:0]const u8) bool {
-    if (app.pid) |pid| {
+    if (app.pid()) |pid| {
         _ = server.raise(pid);
         if (what) |w| {
             var path_buf: [96]u8 = undefined;
@@ -2242,7 +2242,7 @@ fn openAt(app: *dock_mod.App, what: ?[]const u8, server: *server_mod.Server, run
     var arg_buf: [80]u8 = undefined;
     const arg: ?[*:0]const u8 = if (what) |w| (std.mem.printSentinel(&arg_buf, "{s}", .{w}, 0) catch return false).ptr else null;
     print("dazzle-shell: opening {s}{s}{s}\n", .{ app.name, if (what != null) " at " else "", what orelse "" });
-    app.pid = spawn(app.path, arg, runtime_dir);
+    app.child = spawn(app.path, arg, runtime_dir);
     return true;
 }
 
@@ -2380,8 +2380,8 @@ fn remoteStatus(gpa: std.mem.Allocator, out: *std.ArrayList(u8), server: *const 
         try out.print(gpa, "  {s}", .{a.name});
         // Its version, if it is installed (not built in).
         if (store.installedVersion(sys.system.apps_dir, a.name)) |v| try out.print(gpa, " {s}", .{v.commit()});
-        if (a.pid != null) try out.print(gpa, " (running)", .{});
-        if (a.pid) |pid| if (perf_mod.drmMemoryOf(pid)) |b| try out.print(gpa, ", {d} MB of video memory", .{b / (1024 * 1024)});
+        if (a.child != null) try out.print(gpa, " (running)", .{});
+        if (a.pid()) |pid| if (perf_mod.drmMemoryOf(pid)) |b| try out.print(gpa, ", {d} MB of video memory", .{b / (1024 * 1024)});
         try out.print(gpa, "\n", .{});
     }
     // The screen reader, and what it last said.
@@ -2591,10 +2591,10 @@ fn activateApp(
     runtime_dir: ?[:0]const u8,
     panels_damaged: *bool,
 ) void {
-    if (app.pid) |pid| {
+    if (app.pid()) |pid| {
         if (!server.raise(pid)) print("dazzle-shell: {s} has no window yet\n", .{app.label});
     } else {
-        app.pid = spawn(app.path, null, runtime_dir);
+        app.child = spawn(app.path, null, runtime_dir);
         dock.draw();
         showDock(renderer, dock);
         panels_damaged.* = true;
@@ -2604,23 +2604,21 @@ fn activateApp(
 /// Starts a client program. Dazzle's apps find the shell on
 /// /os/sockets/wayland-0;
 /// with a runtime directory (run elsewhere) they are told where it is.
-fn spawn(program: [*:0]const u8, arg: ?[*:0]const u8, runtime_dir: ?[:0]const u8) ?linux.pid_t {
+fn spawn(program: [*:0]const u8, arg: ?[*:0]const u8, runtime_dir: ?[:0]const u8) ?sys.Child {
     var env_buf: [160]u8 = undefined;
     const runtime_env: ?[*:0]const u8 = if (runtime_dir) |dir| (std.mem.printSentinel(&env_buf, "XDG_RUNTIME_DIR={s}", .{dir}, 0) catch return null).ptr else null;
-    const rc = linux.fork();
-    if (linux.errno(rc) != .SUCCESS) {
-        print(sys.log_error ++ "dazzle-shell: cannot start {s}: fork failed\n", .{program});
+    const child = (sys.Child.start() catch |why| {
+        print(sys.log_error ++ "dazzle-shell: cannot start {s} ({s})\n", .{ program, @errorName(why) });
         return null;
-    }
-    if (rc != 0) {
-        print("dazzle-shell: started {s} (pid {d})\n", .{ program, rc });
-        return @intCast(rc);
-    }
-    const argv = [_:null]?[*:0]const u8{ program, arg };
-    const envp = if (runtime_env) |r| [_:null]?[*:0]const u8{ "HOME=/", "WAYLAND_DISPLAY=wayland-0", r } else [_:null]?[*:0]const u8{ "HOME=/", null, null };
-    const err = linux.errno(linux.execve(program, &argv, &envp));
-    print(sys.log_warning ++ "dazzle-shell: cannot run {s} ({s})\n", .{ program, @tagName(err) });
-    linux.exit(127);
+    }) orelse {
+        const argv = [_:null]?[*:0]const u8{ program, arg };
+        const envp = if (runtime_env) |r| [_:null]?[*:0]const u8{ "HOME=/", "WAYLAND_DISPLAY=wayland-0", r } else [_:null]?[*:0]const u8{ "HOME=/", null, null };
+        const err = linux.errno(linux.execve(program, &argv, &envp));
+        print(sys.log_warning ++ "dazzle-shell: cannot run {s} ({s})\n", .{ program, @tagName(err) });
+        linux.exit(127);
+    };
+    print("dazzle-shell: started {s} (pid {d})\n", .{ program, child.pid });
+    return child;
 }
 
 /// The surfaces that can be seen (windows, their subsurfaces and popups),
@@ -2695,18 +2693,22 @@ fn watchChildren() void {
 }
 
 /// Reaps exited clients. Returns whether one was an app (which the dock
-/// then shows as not running); the setup app's ending clears `setup_pid`.
-fn reapChildren(apps: []dock_mod.App, setup_pid: *?linux.pid_t) bool {
+/// then shows as not running); the setup app's ending clears `setup_app`.
+fn reapChildren(apps: []dock_mod.App, setup_app: *?sys.Child) bool {
     var app_exited = false;
     while (true) {
         var status: u32 = 0;
         const rc = linux.wait4(-1, @ptrCast(&status), linux.W.NOHANG, null);
         if (linux.errno(rc) != .SUCCESS or rc == 0) return app_exited;
-        for (apps) |*app| if (app.pid == @as(linux.pid_t, @intCast(rc))) {
-            app.pid = null;
+        for (apps) |*app| if (app.pid() == @as(linux.pid_t, @intCast(rc))) {
+            app.child.?.release();
+            app.child = null;
             app_exited = true;
         };
-        if (setup_pid.* == @as(linux.pid_t, @intCast(rc))) setup_pid.* = null;
+        if (setup_app.*) |*c| if (c.pid == @as(linux.pid_t, @intCast(rc))) {
+            c.release();
+            setup_app.* = null;
+        };
         if (linux.W.IFEXITED(status)) {
             print("dazzle-shell: client {d} exited with status {d}\n", .{ rc, linux.W.EXITSTATUS(status) });
         } else if (linux.W.IFSIGNALED(status)) {
