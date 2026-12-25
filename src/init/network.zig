@@ -58,7 +58,8 @@ pub fn start() ?linux.pid_t {
 const Slot = struct {
     ifc: ipv4.Interface,
     addressing: proto.Addressing = .dhcp,
-    dhcp_pid: ?linux.pid_t = null,
+    /// The process asking for an address, while one is asking.
+    dhcp: ?sys.Child = null,
 
     /// Gives the adapter its address as chosen.
     fn apply(s: *Slot, named: bool) void {
@@ -69,20 +70,20 @@ const Slot = struct {
                 print(sys.log_warning ++ "dazzle: network: cannot set {s}'s address ({s})\n", .{ i.name(), @errorName(err) });
             },
             .dhcp => if (named) {
-                const rc = linux.fork();
-                if (linux.errno(rc) != .SUCCESS) return print(sys.log_warning ++ "dazzle: network: cannot start DHCP on {s}\n", .{i.name()});
-                if (rc == 0) ipv4.runDhcp(i.name());
-                s.dhcp_pid = @intCast(rc);
+                s.dhcp = (sys.Child.start() catch {
+                    return print(sys.log_warning ++ "dazzle: network: cannot start DHCP on {s}\n", .{i.name()});
+                }) orelse ipv4.runDhcp(i.name());
             },
         }
     }
 
     fn stopDhcp(s: *Slot) void {
-        const pid = s.dhcp_pid orelse return;
-        _ = linux.kill(pid, .TERM);
-        var status: u32 = 0;
-        _ = linux.wait4(pid, @ptrCast(&status), 0, null);
-        s.dhcp_pid = null;
+        if (s.dhcp) |*child| {
+            child.signal(.TERM);
+            _ = child.wait();
+            child.release();
+            s.dhcp = null;
+        }
     }
 };
 

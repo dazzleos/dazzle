@@ -81,7 +81,8 @@ const Join = struct {
     pending_eapol_len: u16 = 0,
     pending_eapol_src: [6]u8 = @splat(0),
     started_ns: u64 = 0,
-    dhcp_pid: ?linux.pid_t = null,
+    /// The process asking for an address, while one is asking.
+    dhcp: ?sys.Child = null,
     /// When to try again after losing the connection (or, joining, after
     /// the access point dropped it: `rejoins` times so far).
     retry_at: ?u64 = null,
@@ -716,11 +717,12 @@ pub const Manager = struct {
 
     fn stopDhcp(m: *Manager) void {
         const j = &(m.join orelse return);
-        const pid = j.dhcp_pid orelse return;
-        _ = linux.kill(pid, .TERM);
-        var status: u32 = 0;
-        _ = linux.wait4(pid, @ptrCast(&status), 0, null);
-        j.dhcp_pid = null;
+        if (j.dhcp) |*child| {
+            child.signal(.TERM);
+            _ = child.wait();
+            child.release();
+            j.dhcp = null;
+        }
     }
 
     /// The handshake is done (or the network is open): get an address.
@@ -739,10 +741,7 @@ pub const Manager = struct {
             },
             .dhcp => {
                 m.setState(.addressing);
-                const rc = linux.fork();
-                if (linux.errno(rc) != .SUCCESS) return m.fail(.rejected);
-                if (rc == 0) ipv4.runDhcp(name);
-                j.dhcp_pid = @intCast(rc);
+                j.dhcp = (sys.Child.start() catch return m.fail(.rejected)) orelse ipv4.runDhcp(name);
             },
         }
     }

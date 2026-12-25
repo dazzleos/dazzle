@@ -232,7 +232,9 @@ fn save(s: *Store) bool {
 /// A process setting a device up (and, for an LE one, passing its reports
 /// on), and what it has said so far.
 const Child = struct {
-    pid: linux.pid_t,
+    /// The process talking to the device, held by a handle: its number
+    /// alone could come to mean another process (see `sys.Child`).
+    child: sys.Child,
     address: Address,
     out: ?linux.fd_t,
     said: [16 + 2 * bthid.max_descriptor + 64]u8 = undefined,
@@ -808,9 +810,7 @@ const Manager = struct {
     }
 
     fn drop(m: *Manager, a: Address) void {
-        if (m.childOf(a)) |c| {
-            _ = linux.kill(c.pid, .TERM);
-        }
+        if (m.childOf(a)) |c| c.child.signal(.TERM);
         m.forgetKept(a);
     }
 
@@ -842,13 +842,11 @@ const Manager = struct {
         @memcpy(name, k.device.name());
         const hid = k.hid;
         const kind = k.device.kind;
-        const rc = linux.fork();
-        if (linux.errno(rc) != .SUCCESS) {
+        const child = (sys.Child.start() catch {
             sys.close(fds[0]);
             sys.close(fds[1]);
             return;
-        }
-        if (rc == 0) {
+        }) orelse {
             // Nothing of the manager's but its pipe (and the kernel log,
             // which it prints to).
             var fd: linux.fd_t = 3;
@@ -864,9 +862,9 @@ const Manager = struct {
                 linux.exit(0);
             }
             bthid.runClassicSetup(a, name, fds[1]);
-        }
+        };
         sys.close(fds[1]);
-        slot.* = .{ .pid = @intCast(rc), .address = a, .out = fds[0] };
+        slot.* = .{ .child = child, .address = a, .out = fds[0] };
     }
 
     /// What a child has said: its device's HID record, that it is set up,
@@ -935,25 +933,24 @@ const Manager = struct {
         };
     }
 
+    /// Lets go of the children whose device has gone: each is asked
+    /// through its own handle, so no number is matched against anything.
     fn reap(m: *Manager) void {
-        while (true) {
-            var status: i32 = 0;
-            const rc = linux.wait4(-1, &status, linux.W.NOHANG, null);
-            if (linux.errno(rc) != .SUCCESS or rc == 0) return;
-            for (&m.children) |*c| if (c.*) |*ch| if (ch.pid == @as(linux.pid_t, @intCast(rc))) {
-                m.heard(ch);
-                if (ch.out) |fd| sys.close(fd);
-                if (ch.address.eql(m.pairing.address) and m.pairing.state == .connecting) {
-                    m.pairing.state = .failed;
-                    // Connected unpaired, and not even that: not kept.
-                    if (m.pairing_new) if (m.store.find(ch.address)) |k| if (k.link_key == null and k.ltk[0] == null and k.ltk[1] == null) m.forgetKept(ch.address);
-                }
-                if (m.store.find(ch.address)) |k| if (ch.address.isLe() or k.device.kind == .audio) {
-                    k.device.connected = false;
-                };
-                c.* = null;
+        for (&m.children) |*c| if (c.*) |*ch| if (ch.child.ended()) {
+            _ = ch.child.wait();
+            ch.child.release();
+            m.heard(ch);
+            if (ch.out) |fd| sys.close(fd);
+            if (ch.address.eql(m.pairing.address) and m.pairing.state == .connecting) {
+                m.pairing.state = .failed;
+                // Connected unpaired, and not even that: not kept.
+                if (m.pairing_new) if (m.store.find(ch.address)) |k| if (k.link_key == null and k.ltk[0] == null and k.ltk[1] == null) m.forgetKept(ch.address);
+            }
+            if (m.store.find(ch.address)) |k| if (ch.address.isLe() or k.device.kind == .audio) {
+                k.device.connected = false;
             };
-        }
+            c.* = null;
+        };
     }
 
     /// A classic device's channels, as it opens them: the control channel
@@ -1416,7 +1413,7 @@ test "a connected device's battery, as its process says, is reported" {
     var fds: [2]linux.fd_t = undefined;
     _ = try sys.check(linux.pipe2(&fds, .{ .CLOEXEC = true, .NONBLOCK = true }));
     defer sys.close(fds[1]);
-    m.children[0] = .{ .pid = 1, .address = a, .out = fds[0] };
+    m.children[0] = .{ .child = .{ .fd = -1, .pid = 1 }, .address = a, .out = fds[0] };
     defer if (m.children[0].?.out) |fd| sys.close(fd);
     try testing.expect(m.report().battery[0] == null);
     // (300 is no percentage, x no number: both ignored.)
