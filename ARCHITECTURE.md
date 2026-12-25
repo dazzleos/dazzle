@@ -81,6 +81,7 @@ top:
               and the custom software server (.server)
   update/     staging directory for OS updates
 /media/       mounted USB drives, one directory per drive label
+              (nosuid, nodev, noexec: a drive holds files, not programs)
 /dev /proc /sys
 ```
 

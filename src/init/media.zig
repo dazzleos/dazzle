@@ -177,7 +177,12 @@ const Manager = struct {
             .exfat, .ntfs => std.mem.printSentinel(&options_buf, "uid={d},gid={d},fmask=0133,dmask=0022", .{ sys.user.uid, sys.user.gid }, 0) catch null,
             .ext => null,
         };
-        const flags = linux.MS.NOSUID | linux.MS.NODEV | linux.MS.NOATIME;
+        // Nothing on a drive someone brings is run, however its files are
+        // marked: a drive is for the user's files, and Dazzle's programs
+        // live in /data/apps. FAT, exFAT and NTFS have no execute bits of
+        // their own to begin with (the masks above), but an ext drive
+        // carries whatever was written to it somewhere else.
+        const flags = linux.MS.NOSUID | linux.MS.NODEV | linux.MS.NOEXEC | linux.MS.NOATIME;
         _ = sys.check(linux.mount(dev_path, path, vol.kind.fsType(), flags, if (options) |o| @intFromPtr(o.ptr) else 0)) catch |err| {
             print(sys.log_warning ++ "dazzle: media: cannot mount {s} ({s}) at {s}: {s}\n", .{ dev_path, vol.kind.fsType(), path, @errorName(err) });
             _ = linux.rmdir(path);
