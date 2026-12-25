@@ -81,7 +81,7 @@ fn handledBy(abi: u32) u64 {
 /// It cannot be undone, and it cannot be loosened later: a second call
 /// only narrows what the first allowed.
 pub fn holdTo(allowed: []const Allowance) sys.Error!void {
-    const abi = version() orelse return error.NoDevice;
+    const abi = version() orelse return error.Unsupported;
     const handled = handledBy(abi);
     const RulesetAttr = extern struct {
         handled_access_fs: u64 align(8),

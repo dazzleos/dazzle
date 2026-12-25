@@ -242,7 +242,7 @@ test "nothing is unpacked through a link that was put there first" {
 
     // Through the link: refused, as a folder on the way and as the name
     // being written.
-    try testing.expectError(error.Unexpected, entryDir(root, "elsewhere/taken"));
+    try testing.expectError(error.SymbolicLink, entryDir(root, "elsewhere/taken"));
     try testing.expectError(error.Exists, openBeneath(root, "elsewhere", .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true }, 0o644));
 
     // A folder of its own: made, stepped into, and written in.

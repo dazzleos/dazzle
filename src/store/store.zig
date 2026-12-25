@@ -1089,6 +1089,9 @@ pub fn describe(err: anyerror) []const u8 {
         error.ConnectionRefused, error.NetworkUnreachable, error.ConnectionTimedOut, error.ConnectionResetByPeer => "the server could not be reached (is the network up?)",
         error.CertificateIssuerNotFound, error.TlsCertificateNotVerified, error.CertificateExpired, error.CertificateNotYetValid => "the server's certificate could not be trusted",
         error.OutOfMemory => "there was not enough memory",
+        error.NoSpace => "there is no room left on the card",
+        error.ReadOnly => "it could not be written to",
+        error.TooManyFiles => "the computer had no file handle left",
         else => @errorName(err),
     };
 }

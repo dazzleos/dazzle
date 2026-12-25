@@ -70,6 +70,27 @@ pub const Error = error{
     NotFound,
     InvalidArgument,
     OutOfMemory,
+    /// No room left where it is being written, which is not the same as
+    /// no memory and does not send anyone to the same place to fix it.
+    NoSpace,
+    /// Mounted so that nothing can be written to it (/boot, and a drive
+    /// someone brings).
+    ReadOnly,
+    /// A symbolic link where one is not followed, or a path through too
+    /// many of them.
+    SymbolicLink,
+    /// A path that would leave the folder it is searched from, which is
+    /// how the kernel refuses one under RESOLVE_BENEATH; or a rename from
+    /// one filesystem to another.
+    DifferentFilesystem,
+    NotADirectory,
+    IsADirectory,
+    NameTooLong,
+    /// This process, or the computer, has no descriptor left to give.
+    TooManyFiles,
+    /// The kernel has nothing to do this with: a feature it was built
+    /// without, or a call it does not have.
+    Unsupported,
     Busy,
     TimedOut,
     /// Something of that name is there already.
@@ -83,7 +104,16 @@ pub fn errorFromErrno(e: linux.E) Error {
         .NODEV, .NXIO => error.NoDevice,
         .NOENT => error.NotFound,
         .INVAL => error.InvalidArgument,
-        .NOMEM, .NOSPC => error.OutOfMemory,
+        .NOMEM => error.OutOfMemory,
+        .NOSPC, .DQUOT => error.NoSpace,
+        .ROFS => error.ReadOnly,
+        .LOOP => error.SymbolicLink,
+        .XDEV => error.DifferentFilesystem,
+        .NOTDIR => error.NotADirectory,
+        .ISDIR => error.IsADirectory,
+        .NAMETOOLONG => error.NameTooLong,
+        .MFILE, .NFILE => error.TooManyFiles,
+        .NOSYS => error.Unsupported,
         .BUSY => error.Busy,
         .TIME, .TIMEDOUT => error.TimedOut,
         .EXIST => error.Exists,
@@ -202,6 +232,16 @@ fn clockTime(clock: linux.CLOCK) linux.kernel_timespec {
         linux.SYS.clock_gettime;
     _ = linux.syscall2(sys_nr, @intFromEnum(clock), @intFromPtr(&ts));
     return ts;
+}
+
+test "no room left is not the computer being out of memory" {
+    // /dev/full answers every write with ENOSPC, the one a full card
+    // gives. It used to come back as OutOfMemory, so Software told anyone
+    // whose card was full that there was not enough memory and sent them
+    // looking in the wrong place.
+    const fd = open("/dev/full", .{ .ACCMODE = .WRONLY, .CLOEXEC = true }) catch return;
+    defer close(fd);
+    try std.testing.expectError(error.NoSpace, check(linux.write(fd, "x", 1)));
 }
 
 test "the time of day, and setting a file's times" {
