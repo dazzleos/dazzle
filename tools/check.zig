@@ -4,9 +4,12 @@
 //!         Fails, naming the Ubuntu/Debian packages to install, if any
 //!         program is missing from PATH.
 //!     check config <fragment> <.config>
-//!         Fails if an option the fragment sets to y did not make it into
-//!         the final kernel configuration (because a dependency is missing),
-//!         or one it turns off is set after all.
+//!         Fails if an option the fragment sets did not reach the final
+//!         kernel configuration with that value (because a dependency is
+//!         missing, or something else chose otherwise), or one it turns
+//!         off is set after all. A size, a name and a list of modules
+//!         count as much as a y: silently not taking effect is the thing
+//!         to catch.
 //!     check sha256 <file> <hex digest> ...
 //!         Fails (and deletes the file, so it is downloaded again) if a
 //!         file's SHA-256 digest is not the expected one.
@@ -103,7 +106,7 @@ fn checkConfig(init: std.process.Init, args: []const [:0]const u8) !bool {
             };
             continue;
         }
-        if (!std.mem.startsWith(u8, line, "CONFIG_") or !std.mem.endsWith(u8, line, "=y")) continue;
+        if (!std.mem.startsWith(u8, line, "CONFIG_") or std.mem.indexOfScalar(u8, line, '=') == null) continue;
         var found = false;
         var cl = std.mem.splitScalar(u8, config, '\n');
         while (cl.next()) |c| if (std.mem.eql(u8, c, line)) {
@@ -111,7 +114,7 @@ fn checkConfig(init: std.process.Init, args: []const [:0]const u8) !bool {
             break;
         };
         if (!found) {
-            std.debug.print("error: {s} is not set in the final kernel config (a dependency is missing)\n", .{line});
+            std.debug.print("error: {s} did not reach the final kernel config (a dependency is missing, or something else chose the value)\n", .{line});
             ok = false;
         }
     }
