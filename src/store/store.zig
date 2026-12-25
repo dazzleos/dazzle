@@ -881,7 +881,10 @@ pub const Job = struct {
     pub const Kind = enum { catalogue, install, update_all, os_check, os_download };
 
     kind: Kind,
-    pid: linux.pid_t,
+    /// The process doing the work, held by a handle: the shell reaps
+    /// every child it has, this one among them, so its number alone
+    /// would not stay its own (see `sys.Child`).
+    child: sys.Child,
     /// When it started (it is stopped if it takes too long: a server that
     /// stops answering would otherwise hold up the next).
     started: u64,
@@ -907,17 +910,12 @@ pub const Job = struct {
         const map = linux.mmap(null, std.heap.page_size_min, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED, .ANONYMOUS = true }, -1, 0);
         const shared: ?*Shared = if (linux.errno(map) == .SUCCESS) @ptrFromInt(map) else null;
         if (shared) |s| s.* = .{};
-        const rc = linux.fork();
-        switch (linux.errno(rc)) {
-            .SUCCESS => {},
-            else => |e| {
-                sys.close(fds[0]);
-                sys.close(fds[1]);
-                if (shared) |s| _ = linux.munmap(@ptrCast(s), std.heap.page_size_min);
-                return sys.errorFromErrno(e);
-            },
-        }
-        if (rc == 0) {
+        const child = (sys.Child.start() catch |err| {
+            sys.close(fds[0]);
+            sys.close(fds[1]);
+            if (shared) |s| _ = linux.munmap(@ptrCast(s), std.heap.page_size_min);
+            return err;
+        }) orelse {
             sys.close(fds[0]);
             shared_out = shared;
             @call(.auto, work, args) catch |err| {
@@ -933,9 +931,9 @@ pub const Job = struct {
             // Done: said so (what says nothing, crashed or was killed).
             _ = linux.write(fds[1], done_mark.ptr, done_mark.len);
             linux.exit(0);
-        }
+        };
         sys.close(fds[1]);
-        var j: Job = .{ .kind = kind, .pid = @intCast(rc), .started = sys.nowNs(), .result = fds[0], .shared = shared };
+        var j: Job = .{ .kind = kind, .child = child, .started = sys.nowNs(), .result = fds[0], .shared = shared };
         j.name_len = @min(job_name.len, j.name_buf.len);
         @memcpy(j.name_buf[0..j.name_len], job_name[0..j.name_len]);
         return j;
@@ -990,6 +988,7 @@ pub const Job = struct {
 
     /// Lets go of what it was followed with (once it is over).
     pub fn release(j: *Job) void {
+        j.child.release();
         sys.close(j.result);
         if (j.shared) |s| _ = linux.munmap(@ptrCast(s), std.heap.page_size_min);
         j.shared = null;
@@ -997,18 +996,17 @@ pub const Job = struct {
 
     /// If the job has finished: null if it worked, else why not (in `buf`).
     pub fn finished(j: *Job, buf: []u8) ??[]const u8 {
-        var status: u32 = 0;
-        const rc = linux.wait4(j.pid, @ptrCast(&status), linux.W.NOHANG, null);
-        if (linux.errno(rc) == .SUCCESS and rc == 0) {
+        if (!j.child.ended()) {
             if (sys.nowNs() -| j.started < timeLimit(j.kind)) return null;
-            _ = linux.kill(j.pid, .KILL);
-            _ = linux.wait4(j.pid, @ptrCast(&status), 0, null);
+            j.child.signal(.KILL);
+            _ = j.child.wait();
             j.release();
             return @as(?[]const u8, "it took too long");
         }
         // (Its status may be gone: the shell's reaper may have had it. What
         // it said is what counts: done, why it failed, or nothing at all
         // if it crashed.)
+        _ = j.child.wait();
         const n = sys.check(linux.read(j.result, buf.ptr, buf.len)) catch 0;
         j.release();
         if (n == 0) return @as(?[]const u8, "it stopped");
@@ -1104,9 +1102,8 @@ pub const Store = struct {
 
     pub fn setBaseUrl(s: *Store, base_url: []const u8) void {
         if (s.job) |*j| if (j.kind == .catalogue) {
-            var status: u32 = 0;
-            _ = linux.kill(j.pid, .KILL);
-            _ = linux.wait4(j.pid, @ptrCast(&status), 0, null);
+            j.child.signal(.KILL);
+            _ = j.child.wait();
             j.release();
             s.job = null;
         };
@@ -1460,7 +1457,7 @@ test "a job: done, failed (and why), or crashed; even if something else reaped i
             if (reaped_first) {
                 // As the shell's reaper does.
                 var status: u32 = 0;
-                _ = linux.wait4(j.pid, @ptrCast(&status), 0, null);
+                _ = linux.wait4(j.child.pid, @ptrCast(&status), 0, null);
             }
             var buf: [160]u8 = undefined;
             var got: ??[]const u8 = null;

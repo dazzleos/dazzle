@@ -73,9 +73,8 @@ pub const Updater = struct {
 
     pub fn setBaseUrl(u: *Updater, base_url: []const u8) void {
         if (u.job) |*j| if (j.kind == .os_check) {
-            var wstatus: u32 = 0;
-            _ = linux.kill(j.pid, .KILL);
-            _ = linux.wait4(j.pid, @ptrCast(&wstatus), 0, null);
+            j.child.signal(.KILL);
+            _ = j.child.wait();
             j.release();
             u.job = null;
         };
