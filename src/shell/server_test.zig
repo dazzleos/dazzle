@@ -369,6 +369,40 @@ test "a client maps a window, gets frame callbacks and buffer releases" {
     try testing.expect(st.server.topWindow() == null);
 }
 
+test "a pool bigger than the file it is on is refused" {
+    var pair: [2]linux.fd_t = undefined;
+    try testing.expectEqual(@as(usize, 0), linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &pair));
+    var renderer: FakeRenderer = .{};
+    const st = try testing.allocator.create(ServerThread);
+    defer testing.allocator.destroy(st);
+    st.* = .{ .server = .init(testing.allocator, renderer.backend(), .{ .x = 0, .y = 40, .width = 800, .height = 560 }), .fd = pair[0] };
+    defer st.server.deinit();
+    const thread = try std.Thread.spawn(.{}, ServerThread.run, .{st});
+
+    const d = try client.Display.fromFd(testing.allocator, pair[1]);
+    var state: State = .{};
+    var globals: client.Globals = .{};
+    const registry = try globals.fetch(d);
+    const shm = (try globals.bind(registry, p.wl_shm.name, 1, .{ .ptr = &state, .handler = State.shmEvent })).?;
+    try d.roundtrip();
+
+    // A file of one page, with a megabyte of pool claimed on it. Mapping
+    // that much says nothing is wrong; reading the pixels at the end of
+    // it would have taken the shell down (SIGBUS), so the pool is turned
+    // away as the file it cannot be.
+    const memfd: linux.fd_t = @intCast(linux.memfd_create("short", 0));
+    try testing.expectEqual(@as(usize, 0), linux.ftruncate(memfd, 4096));
+    const pool = try d.newObject(null);
+    var m = try shm.request(p.wl_shm.request.create_pool);
+    m.uint(pool.id).fd(memfd).int(1024 * 1024).end();
+    try testing.expectError(error.ServerError, d.roundtrip());
+    try testing.expectEqual(@as(u32, p.wl_shm.err.invalid_fd), d.error_code);
+
+    d.disconnect();
+    thread.join();
+    try testing.expectEqual(@as(usize, 0), st.server.clients.items.len);
+}
+
 // --- Native app windows ----------------------------------------------------------
 
 const vc4 = @import("vc4");

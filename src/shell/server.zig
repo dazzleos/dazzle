@@ -5217,9 +5217,31 @@ pub const Server = struct {
     }
 };
 
+/// Maps `size` bytes of a client's pool, or nothing if the file it is on
+/// cannot hold them. The size is the client's word for it, and mapping
+/// goes past the end of a file without complaint; it is reading there
+/// that fails (SIGBUS), which would be the shell reading a window's
+/// pixels, and the end of the session with it. So the file is measured
+/// first, and a pool bigger than the file it sits on is refused.
+///
+/// This is what the client said when it handed the file over. A client
+/// bent on it can still cut the file short once the pool is mapped; only
+/// sealing (`F_SEAL_SHRINK`, which clients would have to ask for) or
+/// taking SIGBUS in hand would answer that.
 fn mapPool(fd: linux.fd_t, size: usize) ?[]align(std.heap.page_size_min) u8 {
+    if (!holds(fd, size)) return null;
     const rc = linux.mmap(null, size, .{ .READ = true }, .{ .TYPE = .SHARED }, fd, 0);
     if (linux.errno(rc) != .SUCCESS) return null;
     const ptr: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(rc);
     return ptr[0..size];
+}
+
+/// Whether `size` bytes can be read from `fd`, which is to say it is at
+/// least that big. (A client that seals its file against shrinking keeps
+/// this true for as long as the pool lasts; one that does not can still
+/// cut the file short afterwards, which no measuring here can prevent.)
+fn holds(fd: linux.fd_t, size: usize) bool {
+    var stx: linux.Statx = undefined;
+    if (linux.errno(linux.statx(fd, "", linux.AT.EMPTY_PATH, .{ .SIZE = true }, &stx)) != .SUCCESS) return false;
+    return stx.size >= size;
 }
