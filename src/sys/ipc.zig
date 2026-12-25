@@ -525,12 +525,18 @@ fn send(gpa: std.mem.Allocator, fd: linux.fd_t, kind: Kind, id: u32, name: []con
 // --- Services ----------------------------------------------------------------
 
 /// Who a client is: its process (as the kernel says, when it connected),
-/// and the program it runs.
+/// and the program it runs. No program is named unless it is certainly
+/// the caller's, so a service that goes by the program (most do) turns
+/// a caller it cannot be sure of away.
 pub const Peer = struct {
     pid: linux.pid_t = 0,
     uid: linux.uid_t = 0,
     program_buf: [128]u8 = undefined,
     program_len: u8 = 0,
+
+    /// SO_PEERPIDFD (Linux 6.5): a handle on the very process that
+    /// connected, whatever has become of its number since.
+    const so_peerpidfd = 77;
 
     pub fn program(p: *const Peer) []const u8 {
         return p.program_buf[0..p.program_len];
@@ -545,11 +551,36 @@ pub const Peer = struct {
         if (linux.errno(linux.getsockopt(fd, linux.SOL.SOCKET, linux.SO.PEERCRED, @ptrCast(&cred), &len)) != .SUCCESS) return p;
         p.pid = cred.pid;
         p.uid = cred.uid;
+        // A number is all a pid is: the process that connected can have
+        // ended and another taken its number, and /proc/<pid>/exe be that
+        // one's program — a program of its own, named as one the service
+        // trusts. So the process itself is held while its program is
+        // read, and the program kept only if it was still there
+        // afterwards: it was then there throughout, so its number was
+        // never free to be given away, and what was read is its own.
+        var pidfd: i32 = -1;
+        var fd_len: linux.socklen_t = @sizeOf(i32);
+        const held = linux.errno(linux.getsockopt(fd, linux.SOL.SOCKET, so_peerpidfd, @ptrCast(&pidfd), &fd_len)) == .SUCCESS;
+        defer if (held) sys.close(pidfd);
         var path_buf: [32]u8 = undefined;
         const path = std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}/exe", .{cred.pid}, 0) catch return p;
         const n = sys.check(linux.readlink(path.ptr, &p.program_buf, p.program_buf.len)) catch return p;
+        // Gone, so what was read may be another program's: unnamed.
+        // (A kernel without the handle leaves the pid to be trusted;
+        // Dazzle's own is far past 6.5.)
+        if (held and !stillThere(pidfd)) return p;
         p.program_len = @intCast(n);
         return p;
+    }
+
+    /// Whether the process `pidfd` holds is still there. Signal 0 sends
+    /// nothing: it says whether there is a process to send it to, and
+    /// being refused the right to (`PERM`) says so just as well.
+    fn stillThere(pidfd: linux.fd_t) bool {
+        return switch (linux.errno(linux.pidfd_send_signal(pidfd, @enumFromInt(0), null, 0))) {
+            .SUCCESS, .PERM => true,
+            else => false,
+        };
     }
 };
 
@@ -1023,6 +1054,26 @@ test "a made-up frame length does not walk the frame search round and round" {
     std.mem.writeInt(u32, bytes[0..4], 4, .little);
     std.mem.writeInt(u32, bytes[8..12], ~@as(u32, 0) - 11, .little);
     try std.testing.expectEqual(@as(usize, 8), lastFrameStart(&bytes));
+}
+
+test "the process a caller's program is read from is held, and seen to have gone" {
+    // Ours, which is there: what /proc says of it is its own.
+    const own: linux.fd_t = @intCast(sys.check(linux.pidfd_open(linux.getpid(), 0)) catch return error.SkipZigTest);
+    defer sys.close(own);
+    try std.testing.expect(Peer.stillThere(own));
+
+    // One of its own that ends. Held from before it did, so there is a
+    // handle on it either way; once it has been reaped its number is free
+    // for another program, and the handle says so.
+    const rc = linux.fork();
+    try std.testing.expectEqual(.SUCCESS, linux.errno(rc));
+    const pid: linux.pid_t = @intCast(rc);
+    if (pid == 0) linux.exit(0);
+    const child: linux.fd_t = @intCast(try sys.check(linux.pidfd_open(pid, 0)));
+    defer sys.close(child);
+    var status: i32 = 0;
+    while (linux.errno(linux.wait4(pid, &status, 0, null)) == .INTR) {}
+    try std.testing.expect(!Peer.stillThere(child));
 }
 
 test "a service and its clients: calls answered out of order, errors, events" {
