@@ -2601,6 +2601,58 @@ fn activateApp(
     }
 }
 
+/// Holds an installed app to its own files, before its program runs.
+/// An app from /data/apps may reach its own folder, the user's files and
+/// whatever drives are mounted, the system to read from and run, and the
+/// devices it draws and listens with. Not another app's folder, not
+/// /data/system (where the keys saying what may be installed are kept),
+/// not the boot partition, and nothing it could run out of the user's
+/// own files.
+///
+/// Dazzle's own programs, which run from /os, are not held this way: the
+/// apps are the part of the computer Dazzle did not write. Settings and
+/// setup also write the settings kept beside the apps, which an app only
+/// reads.
+///
+/// If the kernel has no Landlock, or the bound cannot be set, the app
+/// starts as it did before and the log says so: a computer whose apps do
+/// not start would be worse than one whose apps are as free as they were
+/// yesterday.
+fn holdApp(program: []const u8) void {
+    const in_apps = sys.system.apps_dir ++ "/";
+    if (!std.mem.startsWith(u8, program, in_apps)) return;
+    const end = std.mem.indexOfScalarPos(u8, program, in_apps.len, '/') orelse return;
+    var dir_buf: [96]u8 = undefined;
+    const dir = std.mem.printSentinel(&dir_buf, "{s}", .{program[0..end]}, 0) catch return;
+
+    const sandbox = sys.sandbox;
+    const A = sandbox.Access;
+    // Read and change, but never run: a program in the user's files, or
+    // on a drive, is not something an app may start.
+    const files = A.read_file | A.read_dir | A.writing | A.refer | A.truncate;
+    const allowed = [_]sandbox.Allowance{
+        // Its own program, which it is about to run, and its own files.
+        .{ .path = dir, .access = A.reading | A.writing | A.refer | A.truncate },
+        // The system: its fonts and certificates to read, its programs to
+        // run (an app may open another), its sockets to reach the shell by.
+        .{ .path = "/os", .access = A.reading },
+        .{ .path = "/dev", .access = A.device },
+        .{ .path = "/proc", .access = A.read_file | A.read_dir },
+        .{ .path = "/sys", .access = A.read_file | A.read_dir },
+        .{ .path = sys.system.user_dir, .access = files },
+        .{ .path = sys.media.media_dir, .access = files },
+        // The appearance and sound settings, which every app follows and
+        // only Settings writes. Single files, so the rest of what is kept
+        // beside the apps stays out of reach.
+        .{ .path = dock_mod.appearance_file, .access = A.read_file },
+        .{ .path = audio.settings_file, .access = A.read_file },
+    };
+    sandbox.holdTo(&allowed) catch |err| {
+        print(sys.log_warning ++ "dazzle-shell: {s} runs unbounded: {s}\n", .{ program, @errorName(err) });
+        return;
+    };
+}
+
 /// Starts a client program. Dazzle's apps find the shell on
 /// /os/sockets/wayland-0;
 /// with a runtime directory (run elsewhere) they are told where it is.
@@ -2611,6 +2663,7 @@ fn spawn(program: [*:0]const u8, arg: ?[*:0]const u8, runtime_dir: ?[:0]const u8
         print(sys.log_error ++ "dazzle-shell: cannot start {s} ({s})\n", .{ program, @errorName(why) });
         return null;
     }) orelse {
+        holdApp(std.mem.sliceTo(program, 0));
         const argv = [_:null]?[*:0]const u8{ program, arg };
         const envp = if (runtime_env) |r| [_:null]?[*:0]const u8{ "HOME=/", "WAYLAND_DISPLAY=wayland-0", r } else [_:null]?[*:0]const u8{ "HOME=/", null, null };
         const err = linux.errno(linux.execve(program, &argv, &envp));
