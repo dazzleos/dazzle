@@ -49,13 +49,19 @@ pub const Dictionary = struct {
         const n_entries = std.mem.readInt(u32, dict[8..12], .little);
         const n_ids = std.mem.readInt(u32, dict[12..16], .little);
         const strings_len = std.mem.readInt(u32, dict[16..20], .little);
-        const entries_end = 20 + @as(usize, n_entries) * entry_size;
-        if (dict.len != entries_end + strings_len + n_ids) return error.NotADictionary;
-        if (conn.len != 8 + @as(usize, n_ids) * n_ids or !std.mem.eql(u8, conn[0..4], "DZJC") or std.mem.readInt(u32, conn[4..8], .little) != n_ids) return error.NotAMatrix;
+        // The counts are the file's own, and the file is the user's: added
+        // and multiplied as they are they would wrap on a 32-bit computer,
+        // and a made-up count pass for the entries that are really there,
+        // leaving `entry` to read past them. As 64 bits they cannot, so a
+        // count that got through is the one the file holds.
+        const entries_end = 20 + @as(u64, n_entries) * entry_size;
+        if (entries_end + strings_len + n_ids != dict.len) return error.NotADictionary;
+        if (8 + @as(u64, n_ids) * n_ids != conn.len or !std.mem.eql(u8, conn[0..4], "DZJC") or std.mem.readInt(u32, conn[4..8], .little) != n_ids) return error.NotAMatrix;
+        const end: usize = @intCast(entries_end);
         return .{
-            .entries = dict[20..entries_end],
-            .strings = dict[entries_end..][0..strings_len],
-            .joins = dict[entries_end + strings_len ..],
+            .entries = dict[20..end],
+            .strings = dict[end..][0..strings_len],
+            .joins = dict[end + strings_len ..],
             .conn = conn[8..],
             .n_ids = n_ids,
             .n_entries = n_entries,
@@ -64,11 +70,9 @@ pub const Dictionary = struct {
 
     pub fn entry(d: *const Dictionary, i: usize) Entry {
         const e = d.entries[i * entry_size ..][0..entry_size];
-        const r_off = std.mem.readInt(u32, e[0..4], .little);
-        const s_off = std.mem.readInt(u32, e[4..8], .little);
         return .{
-            .reading = d.strings[r_off..][0..e[8]],
-            .surface = d.strings[s_off..][0..e[9]],
+            .reading = d.string(std.mem.readInt(u32, e[0..4], .little), e[8]),
+            .surface = d.string(std.mem.readInt(u32, e[4..8], .little), e[9]),
             .lid = std.mem.readInt(u16, e[10..12], .little),
             .rid = std.mem.readInt(u16, e[12..14], .little),
             .cost = std.mem.readInt(u16, e[14..16], .little),
@@ -77,7 +81,16 @@ pub const Dictionary = struct {
 
     fn readingOf(d: *const Dictionary, i: usize) []const u8 {
         const e = d.entries[i * entry_size ..][0..entry_size];
-        return d.strings[std.mem.readInt(u32, e[0..4], .little)..][0..e[8]];
+        return d.string(std.mem.readInt(u32, e[0..4], .little), e[8]);
+    }
+
+    /// A reading or how a word is written, where an entry says it is in
+    /// the strings; nothing, if that is not inside them. Where the entries
+    /// are is the file's length over again, so `entry` is sure of them,
+    /// but what they point at is only what they say.
+    fn string(d: *const Dictionary, off: u32, len: u8) []const u8 {
+        if (@as(u64, off) + len > d.strings.len) return "";
+        return d.strings[off..][0..len];
     }
 
     /// The entries read as `reading`: their indices, cheapest first.
@@ -345,6 +358,50 @@ const testing = std.testing;
 
 fn testDictionary() !Dictionary {
     return Dictionary.init(@embedFile("ja.dict"), @embedFile("ja.conn"));
+}
+
+/// The smallest dictionary there can be: one entry, read "a", written
+/// "b", in four bytes of strings; and its matrix.
+fn tinyDictionary() struct { dict: [41]u8, conn: [9]u8 } {
+    var dict: [41]u8 = @splat(0);
+    dict[0..4].* = "DZJA".*;
+    std.mem.writeInt(u32, dict[4..8], 1, .little); // the version
+    std.mem.writeInt(u32, dict[8..12], 1, .little); // one entry
+    std.mem.writeInt(u32, dict[12..16], 1, .little); // one part of speech
+    std.mem.writeInt(u32, dict[16..20], 4, .little); // four bytes of strings
+    std.mem.writeInt(u32, dict[20..24], 0, .little); // read from 0
+    std.mem.writeInt(u32, dict[24..28], 1, .little); // written from 1
+    dict[28] = 1; // a byte each
+    dict[29] = 1;
+    dict[36..40].* = "abcd".*;
+    var conn: [9]u8 = @splat(0);
+    conn[0..4].* = "DZJC".*;
+    std.mem.writeInt(u32, conn[4..8], 1, .little);
+    return .{ .dict = dict, .conn = conn };
+}
+
+test "a made-up dictionary is not read past" {
+    const tiny = tinyDictionary();
+    const d = try Dictionary.init(&tiny.dict, &tiny.conn);
+    try testing.expectEqualStrings("a", d.entry(0).reading);
+    try testing.expectEqualStrings("b", d.entry(0).surface);
+
+    // A reading the strings do not reach: nothing, not whatever is at
+    // that distance from them.
+    var past = tiny.dict;
+    std.mem.writeInt(u32, past[20..24], 4, .little);
+    try testing.expectEqualStrings("", (try Dictionary.init(&past, &tiny.conn)).entry(0).reading);
+    std.mem.writeInt(u32, past[20..24], ~@as(u32, 0), .little);
+    try testing.expectEqualStrings("", (try Dictionary.init(&past, &tiny.conn)).entry(0).reading);
+
+    // A count of entries whose size wraps on a 32-bit computer, so that
+    // the length left over is the one the file really has: taken as it
+    // comes, the entries would be none and every one of the 268 million
+    // it claims read from past them.
+    var wrapped = tiny.dict;
+    std.mem.writeInt(u32, wrapped[8..12], 1 << 28, .little);
+    std.mem.writeInt(u32, wrapped[16..20], 20, .little);
+    try testing.expectError(error.NotADictionary, Dictionary.init(&wrapped, &tiny.conn));
 }
 
 test "sentences converted, a phrase at a time" {
