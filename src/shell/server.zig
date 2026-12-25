@@ -703,9 +703,19 @@ pub const Client = struct {
             c.postError(p.wl_display.id, p.wl_display.err.invalid_object, "invalid new object ID {d}", .{id});
             return error.ProtocolError;
         }
+        // Far more than a window ever wants, and far less than the memory
+        // of the computer: a client cannot ask for objects until there is
+        // nothing left for the rest of the screen.
+        if (c.objects.count() >= max_objects) {
+            c.postError(p.wl_display.id, p.wl_display.err.no_memory, "too many objects", .{});
+            return error.ProtocolError;
+        }
         try c.objects.put(c.server.gpa, id, object);
     }
 };
+
+/// The most objects one client may have at once.
+const max_objects = 10_000;
 
 const FrameCallback = struct { client: *Client, id: u32 };
 const PresentationFeedback = struct { client: *Client, id: u32, surface: ?*Surface = null };
