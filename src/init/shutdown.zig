@@ -56,13 +56,13 @@ pub fn request(kind: Kind) void {
 /// restarts or turns off. The shutdown screen fades in from the shell's
 /// last frame (see splash.zig): the shell (`shell`) is stopped first, and
 /// alone, so it can leave it.
-pub fn now(kind: Kind, shell: ?linux.pid_t) noreturn {
+pub fn now(kind: Kind, shell: ?sys.Child) noreturn {
     print("dazzle: {s}: stopping everything\n", .{if (kind == .restart) "restarting" else "turning off"});
     const screen = splash.startShutdown(if (kind == .restart) "Restarting" else "Turning off");
     const keep: linux.pid_t = if (screen) |s| s.pid else 0;
-    if (shell) |pid| {
-        _ = linux.kill(pid, .TERM);
-        waitFor(pid, 4000);
+    if (shell) |child| {
+        child.signal(.TERM);
+        waitFor(child, 4000);
     }
     signalOthers(.TERM, keep);
     if (!reapOthers(keep, 3000)) {
@@ -79,13 +79,14 @@ pub fn now(kind: Kind, shell: ?linux.pid_t) noreturn {
     while (true) _ = linux.pause();
 }
 
-/// Waits (`timeout_ms` at most) for child `pid` to stop, and reaps it.
-fn waitFor(pid: linux.pid_t, timeout_ms: u32) void {
+/// Waits (`timeout_ms` at most) for the child to stop, and reaps it.
+fn waitFor(child: sys.Child, timeout_ms: u32) void {
     var waited: u32 = 0;
     while (waited < timeout_ms) : (waited += 20) {
-        var status: u32 = 0;
-        const rc = linux.wait4(pid, @ptrCast(&status), linux.W.NOHANG, null);
-        if (linux.errno(rc) != .SUCCESS or rc != 0) return;
+        if (child.ended()) {
+            _ = child.wait();
+            return;
+        }
         sys.sleepMs(20);
     }
 }

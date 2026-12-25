@@ -82,7 +82,7 @@ fn steady(old: ?i64, new: ?i64) ?i64 {
 /// finish setting up), `slot` which OS slot is running, `setup_done`
 /// whether setup has finished, and `log_server` is the log server's
 /// process.
-pub fn start(card: bool, mounted: bool, slot: ?u8, setup_done: bool, log_server: ?linux.pid_t) ?linux.pid_t {
+pub fn start(card: bool, mounted: bool, slot: ?u8, setup_done: bool, log_server: ?sys.Child) ?linux.pid_t {
     const rc = linux.fork();
     switch (linux.errno(rc)) {
         .SUCCESS => if (rc != 0) return @intCast(rc),
@@ -98,11 +98,9 @@ pub fn start(card: bool, mounted: bool, slot: ?u8, setup_done: bool, log_server:
     };
     sys.ignoreBrokenPipes();
     var m: Manager = .{ .report = .{ .storage = if (mounted) .ready else if (card) .unprepared else .none, .slot = if (card) slot orelse 'a' else null }, .finished = setup_done };
-    // The log server, by a handle that cannot come to mean another process.
-    if (log_server) |pid| {
-        const fd = linux.pidfd_open(pid, 0);
-        if (linux.errno(fd) == .SUCCESS) m.log_server = @intCast(fd);
-    }
+    // The log server's own handle, inherited through the fork: it cannot
+    // come to mean another process, whatever became of its number.
+    if (log_server) |child| m.log_server = child.fd;
     m.run() catch |err| print("dazzle: system: {s}\n", .{@errorName(err)});
     linux.exit(1);
 }

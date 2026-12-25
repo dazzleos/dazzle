@@ -476,6 +476,16 @@ test "a child is held by a handle, which says it has gone even to another reaper
         try std.testing.expect(c.ended());
         try std.testing.expect(c.wait() == null);
     }
+    // The handle is the starter's own and no one else's: a process forked
+    // from it has it too (the system manager is given the log server's
+    // that way), but a program run with exec does not.
+    {
+        var c = (try Child.start()) orelse linux.exit(0);
+        defer c.release();
+        const fd_cloexec = 1;
+        try std.testing.expect(try check(linux.fcntl(c.fd, linux.F.GETFD, 0)) & fd_cloexec != 0);
+        _ = c.wait();
+    }
 }
 
 /// The space on the filesystem holding `path`, in bytes, and its type.

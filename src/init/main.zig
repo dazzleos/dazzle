@@ -89,7 +89,7 @@ pub fn main() void {
     const network_pid = network.start();
     // Bluetooth keyboards and mice.
     const bluetooth_pid = bluetooth.start();
-    const log_server_pid = logserver.start();
+    const log_server = logserver.start();
     const devices_pid = devices.start();
     grantGpuAccess();
     const media_pid = media.start();
@@ -101,7 +101,7 @@ pub fn main() void {
     // else), and the system manager prepares the card and names the
     // computer for it. It also makes the second OS slot, if that is still
     // to be made, and later installs updates.
-    const system_pid = system.start(card.card, card.mounted, card.slot, card.setup_done, log_server_pid);
+    const system_pid = system.start(card.card, card.mounted, card.slot, card.setup_done, log_server);
     if (screen) |s| s.handOver();
     const shell = startShell(!card.setup_done);
     // Trying an update: it has worked if the shell runs. If it cannot,
@@ -117,7 +117,7 @@ pub fn main() void {
             shutdown.now(.restart, null);
         }
     }
-    reapForever(shell.pid, network_pid, bluetooth_pid, devices_pid, media_pid, sound_pid, speech_pid, system_pid, log_server_pid, card, &watchdog);
+    reapForever(shell.child, network_pid, bluetooth_pid, devices_pid, media_pid, sound_pid, speech_pid, system_pid, log_server, card, &watchdog);
 }
 
 fn mountPseudoFilesystems() void {
@@ -305,71 +305,64 @@ fn keepGpuAwake() void {
 
 /// Starts the shell as the Dazzle user. Returns its PID, or null if it
 /// could not be started.
-/// The shell started: its process, and whether its program runs (it was
-/// started, and nothing stopped it before).
-const Started = struct { pid: ?linux.pid_t = null, ran: bool = false };
+/// The shell started: a handle on its process, and whether its program
+/// runs (it was started, and nothing stopped it before).
+const Started = struct { child: ?sys.Child = null, ran: bool = false };
 
 fn startShell(setup: bool) Started {
     // Closed when the shell's program runs (close on exec); written to if
     // it cannot be.
     var told: [2]linux.fd_t = .{ -1, -1 };
     const have_pipe = linux.errno(linux.pipe2(&told, .{ .CLOEXEC = true })) == .SUCCESS;
-    const rc = linux.fork();
-    switch (linux.errno(rc)) {
-        .SUCCESS => {},
-        else => |e| {
-            print(sys.log_error ++ "dazzle: cannot start the shell: fork failed ({s})\n", .{@tagName(e)});
-            if (have_pipe) {
-                sys.close(told[0]);
-                sys.close(told[1]);
-            }
-            return .{};
-        },
-    }
-    if (rc != 0) {
-        const pid: linux.pid_t = @intCast(rc);
-        print("dazzle: started {s} (pid {d}) as uid {d}\n", .{ shell_path, pid, sys.user.uid });
-        // Nothing read (the end closed by running it): it runs.
-        var ran = true;
+    const child = (sys.Child.start() catch |why| {
+        print(sys.log_error ++ "dazzle: cannot start the shell ({s})\n", .{@errorName(why)});
         if (have_pipe) {
-            sys.close(told[1]);
-            var byte: [1]u8 = undefined;
-            while (true) {
-                const n = linux.read(told[0], &byte, 1);
-                if (linux.errno(n) == .INTR) continue;
-                ran = linux.errno(n) == .SUCCESS and n == 0;
-                break;
-            }
             sys.close(told[0]);
+            sys.close(told[1]);
         }
-        return .{ .pid = pid, .ran = ran };
-    }
-
-    // The child. Its output goes to the kernel log: it inherits init's
-    // /dev/kmsg descriptor, since only root may open that for writing.
-    if (have_pipe) sys.close(told[0]);
-    if (sys.kmsgFd()) |kmsg| {
-        _ = linux.dup2(kmsg, 1);
-        _ = linux.dup2(kmsg, 2);
-    }
-    sys.dropPrivileges() catch |err| {
-        print(sys.log_warning ++ "dazzle: cannot drop privileges ({s}); not starting the shell\n", .{@errorName(err)});
+        return .{};
+    }) orelse {
+        // The child. Its output goes to the kernel log: it inherits init's
+        // /dev/kmsg descriptor, since only root may open that for writing.
+        if (have_pipe) sys.close(told[0]);
+        if (sys.kmsgFd()) |kmsg| {
+            _ = linux.dup2(kmsg, 1);
+            _ = linux.dup2(kmsg, 2);
+        }
+        sys.dropPrivileges() catch |err| {
+            print(sys.log_warning ++ "dazzle: cannot drop privileges ({s}); not starting the shell\n", .{@errorName(err)});
+            if (have_pipe) _ = linux.write(told[1], "x", 1);
+            linux.exit(126);
+        };
+        const argv = [_:null]?[*:0]const u8{ shell_path, if (setup) "--setup" else null };
+        const envp = [_:null]?[*:0]const u8{ "HOME=/", "USER=" ++ sys.user.name };
+        const err = linux.errno(linux.execve(shell_path, &argv, &envp));
+        print(sys.log_warning ++ "dazzle: cannot run {s} ({s})\n", .{ shell_path, @tagName(err) });
         if (have_pipe) _ = linux.write(told[1], "x", 1);
-        linux.exit(126);
+        linux.exit(127);
     };
-    const argv = [_:null]?[*:0]const u8{ shell_path, if (setup) "--setup" else null };
-    const envp = [_:null]?[*:0]const u8{ "HOME=/", "USER=" ++ sys.user.name };
-    const err = linux.errno(linux.execve(shell_path, &argv, &envp));
-    print(sys.log_warning ++ "dazzle: cannot run {s} ({s})\n", .{ shell_path, @tagName(err) });
-    if (have_pipe) _ = linux.write(told[1], "x", 1);
-    linux.exit(127);
+    print("dazzle: started {s} (pid {d}) as uid {d}\n", .{ shell_path, child.pid, sys.user.uid });
+    // Nothing read (the end closed by running it): it runs.
+    var ran = true;
+    if (have_pipe) {
+        sys.close(told[1]);
+        var byte: [1]u8 = undefined;
+        while (true) {
+            const n = linux.read(told[0], &byte, 1);
+            if (linux.errno(n) == .INTR) continue;
+            ran = linux.errno(n) == .SUCCESS and n == 0;
+            break;
+        }
+        sys.close(told[0]);
+    }
+    return .{ .child = child, .ran = ran };
 }
 
 /// Waits for child processes, logging how the shell ends and restarting it.
 /// Processes whose parent exits are re-parented to init, so this also
 /// collects those.
-fn reapForever(first_shell_pid: ?linux.pid_t, first_network_pid: ?linux.pid_t, first_bluetooth_pid: ?linux.pid_t, first_devices_pid: ?linux.pid_t, first_media_pid: ?linux.pid_t, first_sound_pid: ?linux.pid_t, first_speech_pid: ?linux.pid_t, first_system_pid: ?linux.pid_t, log_server_pid: ?linux.pid_t, card: storage.Boot, watchdog: *?trial.Watchdog) noreturn {
-    var shell_pid = first_shell_pid;
+fn reapForever(first_shell: ?sys.Child, first_network_pid: ?linux.pid_t, first_bluetooth_pid: ?linux.pid_t, first_devices_pid: ?linux.pid_t, first_media_pid: ?linux.pid_t, first_sound_pid: ?linux.pid_t, first_speech_pid: ?linux.pid_t, first_system_pid: ?linux.pid_t, log_server: ?sys.Child, card: storage.Boot, watchdog: *?trial.Watchdog) noreturn {
+    var shell = first_shell;
     var network_pid = first_network_pid;
     var bluetooth_pid = first_bluetooth_pid;
     var devices_pid = first_devices_pid;
@@ -380,7 +373,7 @@ fn reapForever(first_shell_pid: ?linux.pid_t, first_network_pid: ?linux.pid_t, f
     while (true) {
         var status: u32 = 0;
         const rc = linux.wait4(-1, @ptrCast(&status), 0, null);
-        if (shutdown.requested()) |kind| shutdown.now(kind, shell_pid);
+        if (shutdown.requested()) |kind| shutdown.now(kind, shell);
         switch (linux.errno(rc)) {
             .SUCCESS => {},
             // No children left: wait for signals forever.
@@ -432,7 +425,7 @@ fn reapForever(first_shell_pid: ?linux.pid_t, first_network_pid: ?linux.pid_t, f
             sys.sleepMs(5000);
             // What it did meanwhile (setup, say) is on the card.
             const now = storage.state(card);
-            system_pid = system.start(now.card, now.mounted, now.slot, now.setup_done, log_server_pid);
+            system_pid = system.start(now.card, now.mounted, now.slot, now.setup_done, log_server);
             continue;
         }
         if (watchdog.* != null and pid == watchdog.*.?.pid) {
@@ -445,7 +438,7 @@ fn reapForever(first_shell_pid: ?linux.pid_t, first_network_pid: ?linux.pid_t, f
             watchdog.* = trial.Watchdog.start();
             continue;
         }
-        if (pid != shell_pid) continue;
+        if (shell == null or pid != shell.?.pid) continue;
         if (linux.W.IFEXITED(status)) {
             print(sys.log_error ++ "dazzle: shell exited with status {d}\n", .{linux.W.EXITSTATUS(status)});
         } else if (linux.W.IFSIGNALED(status)) {
@@ -454,7 +447,8 @@ fn reapForever(first_shell_pid: ?linux.pid_t, first_network_pid: ?linux.pid_t, f
         }
         print("dazzle: restarting the shell in 1 s\n", .{});
         sys.sleepMs(1000);
-        shell_pid = startShell(!storage.state(card).setup_done).pid;
+        shell.?.release();
+        shell = startShell(!storage.state(card).setup_done).child;
     }
 }
 

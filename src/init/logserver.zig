@@ -41,17 +41,14 @@ fn ignoreSignal(sig: linux.SIG) void {
     _ = linux.sigaction(sig, &act, null);
 }
 
-/// Forks the log server, returning its process ID (to tell it of the
+/// Forks the log server, returning a handle on it (to tell it of the
 /// setting changing, with SIGHUP). The child never returns.
-pub fn start() ?linux.pid_t {
-    const rc = linux.fork();
-    switch (linux.errno(rc)) {
-        .SUCCESS => if (rc != 0) return @intCast(rc),
-        else => |e| {
-            sys.print(sys.log_error ++ "dazzle: log server: fork failed ({s})\n", .{@tagName(e)});
-            return null;
-        },
-    }
+pub fn start() ?sys.Child {
+    const started = sys.Child.start() catch |err| {
+        sys.print(sys.log_error ++ "dazzle: log server: cannot start it ({s})\n", .{@errorName(err)});
+        return null;
+    };
+    if (started) |child| return child;
     serve() catch |err| sys.print("dazzle: log server: {s}\n", .{@errorName(err)});
     linux.exit(1);
 }
