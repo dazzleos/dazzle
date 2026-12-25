@@ -185,10 +185,15 @@ pub const Conn = struct {
         _ = d.decode(u16); // legacy_version
         _ = d.array(32); // client_random
         const sess_id_len = d.decode(u8);
-        try d.ensure(sess_id_len + 2);
+        // Widened first: a length is the client's, and adding to one in the
+        // width it arrived in wraps (255 + 2 is 1 in a byte), which would
+        // make the decoder sure of fewer bytes than are about to be taken
+        // out of it. Taking them out only asserts, and an assert is not
+        // there in the build that ships.
+        try d.ensure(@as(usize, sess_id_len) + 2);
         const sess_id = d.slice(sess_id_len);
         const suites_len = d.decode(u16);
-        try d.ensure(suites_len + 1);
+        try d.ensure(@as(usize, suites_len) + 1);
         const suites_bytes = d.slice(suites_len);
 
         var chosen_suite: tls.CipherSuite = .AES_128_GCM_SHA256;
@@ -208,7 +213,7 @@ pub const Conn = struct {
         }
 
         const comp_len = d.decode(u8);
-        try d.ensure(comp_len + 2);
+        try d.ensure(@as(usize, comp_len) + 2);
         d.skip(comp_len);
         const exts_len = d.decode(u16);
         var extsd = try d.sub(exts_len);
@@ -537,4 +542,30 @@ fn writeAllFd(fd: linux.fd_t, buf: []const u8) !void {
         if (rc == 0) return error.WriteFailed;
         off += rc;
     }
+}
+
+const testing = std.testing;
+
+test "a length a client sent is not added to in the width it came in" {
+    // A ClientHello saying its session ID is 255 bytes, in a record with
+    // one byte left: added to in a byte, 255 + 2 comes to 1, the decoder
+    // is sure of that one byte, and 255 are then taken out of it.
+    var fds: [2]linux.fd_t = undefined;
+    if (linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &fds)) != .SUCCESS) return error.SystemError;
+    defer _ = linux.close(fds[0]);
+    defer _ = linux.close(fds[1]);
+
+    const body_len = 2 + 32 + 1 + 1; // version, random, the length, one spare
+    var hello: [5 + 4 + body_len]u8 = @splat(0);
+    hello[0] = @intFromEnum(tls.ContentType.handshake);
+    hello[1] = 3;
+    hello[2] = 1;
+    std.mem.writeInt(u16, hello[3..5], 4 + body_len, .big);
+    hello[5] = @intFromEnum(tls.HandshakeType.client_hello);
+    std.mem.writeInt(u24, hello[6..9], body_len, .big);
+    // version and random are zero; the session ID's length is the whole byte.
+    hello[9 + 2 + 32] = 0xff;
+    try testing.expectEqual(hello.len, linux.write(fds[0], &hello, hello.len));
+
+    try testing.expectError(error.TlsDecodeError, Conn.handshake(fds[1], "example.com"));
 }
