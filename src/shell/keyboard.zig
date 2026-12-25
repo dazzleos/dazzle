@@ -117,42 +117,28 @@ fn keysym(comptime c: u21) []const u8 {
     };
 }
 
-/// Where a keymap's file is made if the kernel cannot make one in memory
-/// (it was built without memfd_create): the shell's runtime folder (or
-/// /os/sockets, the Dazzle user's), set when it starts.
-pub var file_dir: ?[:0]const u8 = null;
+/// MFD_NOEXEC_SEAL: the file cannot be run, and cannot be made runnable
+/// (Linux 6.3, and what a file with no flags will mean in time).
+const mfd_noexec_seal = 0x0008;
 
-/// A file holding the layout's keymap, for wl_keyboard.keymap: sealed, so
-/// clients can map it but nobody can change it (or, without memfd_create,
-/// a file with no name in `file_dir`, which only those given it have).
+/// A file holding the layout's keymap, for wl_keyboard.keymap: in memory
+/// and sealed, so clients can map it but no one can change it — not a
+/// client given it, and not the shell after this.
 pub fn keymapFile(k: locale.Keyboard) !linux.fd_t {
     const text = keymap(k);
-    const fd_rc = linux.memfd_create("dazzle-keymap", linux.MFD.CLOEXEC | linux.MFD.ALLOW_SEALING);
-    if (linux.errno(fd_rc) == .SUCCESS) {
-        const fd: linux.fd_t = @intCast(fd_rc);
-        if (writeAll(fd, text)) {
-            const seals = linux.F.SEAL_SEAL | linux.F.SEAL_SHRINK | linux.F.SEAL_GROW | linux.F.SEAL_WRITE;
-            _ = linux.fcntl(fd, linux.F.ADD_SEALS, seals);
-            return fd;
-        } else |why| {
-            // Some kernels' memfd_create gives what cannot be written to:
-            // a file elsewhere, then.
-            _ = linux.close(fd);
-            const fd2 = try unnamedFile(@errorName(why));
-            errdefer _ = linux.close(fd2);
-            writeAll(fd2, text) catch |e| {
-                sys.print(sys.log_warning ++ "dazzle-shell: keymap: cannot write its file: {s}\n", .{@errorName(e)});
-                return error.SystemResources;
-            };
-            return fd2;
-        }
+    const fd_rc = linux.memfd_create("dazzle-keymap", linux.MFD.CLOEXEC | linux.MFD.ALLOW_SEALING | mfd_noexec_seal);
+    if (linux.errno(fd_rc) != .SUCCESS) {
+        sys.print(sys.log_warning ++ "dazzle-shell: keymap: memfd_create: {s}\n", .{@tagName(linux.errno(fd_rc))});
+        return error.SystemResources;
     }
-    const fd = try unnamedFile(@tagName(linux.errno(fd_rc)));
+    const fd: linux.fd_t = @intCast(fd_rc);
     errdefer _ = linux.close(fd);
-    writeAll(fd, text) catch |e| {
-        sys.print(sys.log_warning ++ "dazzle-shell: keymap: cannot write its file: {s}\n", .{@errorName(e)});
+    writeAll(fd, text) catch |why| {
+        sys.print(sys.log_warning ++ "dazzle-shell: keymap: cannot write it: {s}\n", .{@errorName(why)});
         return error.SystemResources;
     };
+    const seals = linux.F.SEAL_SEAL | linux.F.SEAL_SHRINK | linux.F.SEAL_GROW | linux.F.SEAL_WRITE;
+    _ = try sys.check(linux.fcntl(fd, linux.F.ADD_SEALS, seals));
     return fd;
 }
 
@@ -170,27 +156,6 @@ fn writeAll(fd: linux.fd_t, text: []const u8) error{ INVAL, NOSPC, IO, Other }!v
         }
         at += rc;
     }
-}
-
-/// A file with no name in `file_dir`, for a keymap where memfd_create
-/// failed (`why` says how): made with no name (O_TMPFILE), or, where the file
-/// system cannot (the initramfs's), made and its name taken away at once.
-fn unnamedFile(why: []const u8) !linux.fd_t {
-    const dir = file_dir orelse {
-        sys.print(sys.log_warning ++ "dazzle-shell: keymap: memfd_create: {s}, and nowhere else to make it\n", .{why});
-        return error.SystemResources;
-    };
-    const rc = linux.open(dir, .{ .ACCMODE = .RDWR, .TMPFILE = true, .DIRECTORY = true, .CLOEXEC = true }, 0o600);
-    if (linux.errno(rc) == .SUCCESS) return @intCast(rc);
-    var path_buf: [256]u8 = undefined;
-    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/.keymap-{d}", .{ dir, linux.getpid() }, 0) catch return error.SystemResources;
-    const named = linux.open(path, .{ .ACCMODE = .RDWR, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o600);
-    if (linux.errno(named) != .SUCCESS) {
-        sys.print(sys.log_warning ++ "dazzle-shell: keymap: memfd_create: {s}; {s}: {s}\n", .{ why, path, @tagName(linux.errno(named)) });
-        return error.SystemResources;
-    }
-    _ = linux.unlink(path);
-    return @intCast(named);
 }
 
 /// The keymap's modifiers, as wl_keyboard.modifiers masks (XKB's real
