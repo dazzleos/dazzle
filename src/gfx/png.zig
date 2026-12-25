@@ -13,8 +13,14 @@ pub const Decoded = struct {
     height: u32,
 };
 
-/// The most pixels decoded.
-pub const max_pixels = 32 * 1024 * 1024;
+/// The most pixels decoded, and the most memory the decoding asks for.
+/// A Pi has little to spare, and a PNG of a megabyte can ask for
+/// hundreds of times its own size; the pixels on their own do not say
+/// how much, since a row of them costs anything from one byte each to
+/// eight, by the depth and the channels. So both are bounded, and an
+/// image too big for the computer is refused before any of it is read.
+pub const max_pixels = 16 * 1024 * 1024;
+pub const max_bytes = 96 * 1024 * 1024;
 
 /// The PNG of `pixels` (0x__RRGGBB, alpha ignored), `width` by `height`.
 pub fn encode(gpa: std.mem.Allocator, pixels: []const u32, width: u32, height: u32) ![]u8 {
@@ -141,10 +147,16 @@ pub fn decode(gpa: std.mem.Allocator, data: []const u8) Error!Decoded {
     if (!depth_ok) return error.Unsupported;
     if (width == 0 or height == 0) return error.Malformed;
     if (@as(u64, width) * height > max_pixels) return error.TooBig;
+    const bits = channels * depth;
+    // Each row as it comes, and the byte saying how it was filtered.
+    const row_bytes = (@as(u64, width) * bits + 7) / 8 + 1;
+    // What the decoding is about to ask for: four bytes a pixel, and the
+    // rows. Counted in 64 bits, so no size of its own gets past by
+    // wrapping; the sizes below then fit what this has allowed.
+    if (@as(u64, width) * height * 4 + row_bytes * height > max_bytes) return error.TooBig;
     const pixels = try gpa.alloc(u32, @as(usize, width) * height);
     errdefer gpa.free(pixels);
-    const bits = channels * depth;
-    const stride = (@as(usize, width) * bits + 7) / 8;
+    const stride: usize = @intCast(row_bytes - 1);
     // Bytes to the corresponding byte of the pixel before (at least one).
     const bpp = @max(bits / 8, 1);
     const raw = try gpa.alloc(u8, (stride + 1) * height);
@@ -243,6 +255,39 @@ pub fn paeth(a: u8, b: u8, c: u8) u8 {
 }
 
 const testing = std.testing;
+
+/// A PNG's head and its end, with nothing of the image in between.
+fn headOnly(width: u32, height: u32, depth: u8, color: u8) [45]u8 {
+    var buf: [45]u8 = @splat(0);
+    buf[0..8].* = "\x89PNG\r\n\x1a\n".*;
+    std.mem.writeInt(u32, buf[8..12], 13, .big);
+    buf[12..16].* = "IHDR".*;
+    std.mem.writeInt(u32, buf[16..20], width, .big);
+    std.mem.writeInt(u32, buf[20..24], height, .big);
+    buf[24] = depth;
+    buf[25] = color;
+    buf[37..41].* = "IEND".*;
+    return buf;
+}
+
+test "an image too big for the computer is refused before it is read" {
+    const gpa = testing.allocator;
+    // The sizes are read from the head, and what they would ask for
+    // weighed, before any of the image is decoded.
+    const too_many = headOnly(8192, 8192, 8, 6);
+    try testing.expectError(error.TooBig, decode(gpa, &too_many));
+
+    // Few enough pixels, but twelve bytes of them each (16-bit RGBA
+    // rows, and the pixels they become): more memory than a Pi has to
+    // give to one image.
+    const too_deep = headOnly(2048, 4096, 16, 6);
+    try testing.expectError(error.TooBig, decode(gpa, &too_deep));
+
+    // The same pixels at a byte each are little enough to decode: it
+    // gets as far as there being none of them to decode.
+    const same_but_grey = headOnly(2048, 4096, 8, 0);
+    try testing.expectError(error.Malformed, decode(gpa, &same_but_grey));
+}
 
 test "a PNG that decodes to the pixels" {
     const gpa = testing.allocator;
