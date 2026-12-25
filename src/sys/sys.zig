@@ -354,6 +354,130 @@ pub fn dropPrivilegesKeeping(caps: []const Capability) Error!void {
     _ = try check(linux.syscall2(.capset, @intFromPtr(&header), @intFromPtr(&data)));
 }
 
+/// A child process, held by a handle on the process itself rather than by
+/// its number. A number says which process only until the child is reaped,
+/// and whoever started it need not be the one who reaps it: the shell
+/// reaps every child it has, the store's downloads among them. Once a
+/// child is reaped its number is free again, and signalling the number
+/// would reach whatever process has since been given it. A handle cannot
+/// go wrong that way: it means the one process for as long as it is held,
+/// and nothing at all once that process has gone.
+pub const Child = struct {
+    /// The handle on the process: a pidfd, made with the child itself.
+    fd: linux.fd_t,
+    /// The child's number. For saying which process it is, and for
+    /// matching what a reaper of every child hands back; never to
+    /// signal by.
+    pid: linux.pid_t,
+
+    /// How a child ended.
+    pub const Exit = union(enum) {
+        /// It exited, with this status.
+        code: u8,
+        /// A signal ended it.
+        signal: linux.SIG,
+    };
+
+    /// Starts a copy of this process, with a handle on it: the child in
+    /// the process that started it, nothing in the child, so a caller
+    /// reads
+    ///
+    ///     const child = (try sys.Child.start()) orelse doTheWork();
+    ///
+    /// The handle is made along with the process (clone3 and
+    /// CLONE_PIDFD), so there is no moment in which the number is all
+    /// there is.
+    pub fn start() Error!?Child {
+        // struct clone_args as it was first defined (the fields added
+        // since are not wanted, so the kernel is given the first size).
+        const Args = extern struct {
+            flags: u64 align(8),
+            pidfd: u64,
+            child_tid: u64,
+            parent_tid: u64,
+            exit_signal: u64,
+            stack: u64,
+            stack_size: u64,
+            tls: u64,
+        };
+        var fd: linux.fd_t = -1;
+        // No stack of its own and the memory not shared: a fork, which
+        // returns in both processes and 0 in the child. Still a child in
+        // the ordinary way, so SIGCHLD comes when it ends and it can be
+        // reaped as ever.
+        var args: Args = .{
+            .flags = linux.CLONE.PIDFD,
+            .pidfd = @intFromPtr(&fd),
+            .child_tid = 0,
+            .parent_tid = 0,
+            .exit_signal = @intFromEnum(linux.SIG.CHLD),
+            .stack = 0,
+            .stack_size = 0,
+            .tls = 0,
+        };
+        const rc = try check(linux.syscall2(.clone3, @intFromPtr(&args), @sizeOf(Args)));
+        if (rc == 0) return null;
+        return .{ .fd = fd, .pid = @intCast(rc) };
+    }
+
+    /// Sends `sig` to the child, if it is still there to take it.
+    pub fn signal(c: Child, sig: linux.SIG) void {
+        _ = linux.pidfd_send_signal(c.fd, sig, null, 0);
+    }
+
+    /// Whether the child has ended. True once it has, whether or not it
+    /// has been reaped: the handle goes on saying so.
+    pub fn ended(c: Child) bool {
+        var pfd = [_]linux.pollfd{.{ .fd = c.fd, .events = linux.POLL.IN, .revents = 0 }};
+        return linux.poll(&pfd, 1, 0) == 1;
+    }
+
+    /// Waits for the child to end, and reaps it: how it ended, or nothing
+    /// if something else reaped it first (only that reaper was told).
+    pub fn wait(c: Child) ?Exit {
+        var info: linux.siginfo_t = std.mem.zeroes(linux.siginfo_t);
+        if (linux.errno(linux.waitid(.PIDFD, c.fd, &info, linux.W.EXITED, null)) != .SUCCESS) return null;
+        if (info.fields.common.first.piduid.pid == 0) return null;
+        const status = info.fields.common.second.sigchld.status;
+        if (info.code == @intFromEnum(linux.CLD.EXITED)) return .{ .code = @truncate(@as(u32, @bitCast(status))) };
+        return .{ .signal = @enumFromInt(@as(u32, @bitCast(status)) & 0x7f) };
+    }
+
+    /// Lets the handle go: the child itself is left as it is.
+    pub fn release(c: *Child) void {
+        if (c.fd >= 0) close(c.fd);
+        c.fd = -1;
+    }
+};
+
+test "a child is held by a handle, which says it has gone even to another reaper" {
+    // Ends by itself.
+    {
+        var c = (try Child.start()) orelse linux.exit(7);
+        defer c.release();
+        try std.testing.expect(c.pid > 0);
+        try std.testing.expectEqual(Child.Exit{ .code = 7 }, c.wait().?);
+    }
+    // Ended through the handle.
+    {
+        var c = (try Child.start()) orelse while (true) sleepMs(50);
+        defer c.release();
+        c.signal(.KILL);
+        try std.testing.expectEqual(Child.Exit{ .signal = .KILL }, c.wait().?);
+    }
+    // Reaped by something else, as the shell reaps whatever child it has.
+    // The handle still says the child has ended, and waiting on it waits
+    // for nothing rather than for a process that is no longer there.
+    {
+        var c = (try Child.start()) orelse linux.exit(0);
+        defer c.release();
+        var status: u32 = 0;
+        while (linux.errno(linux.wait4(-1, @ptrCast(&status), 0, null)) == .INTR) {}
+        try std.testing.expect(c.ended());
+        try std.testing.expect(c.wait() == null);
+    }
+}
+
 /// The space on the filesystem holding `path`, in bytes, and its type.
 pub const DiskSpace = struct { kind: u32, total: u64, free: u64 };
 
