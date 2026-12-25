@@ -546,11 +546,8 @@ fn iconOf(program: []const u8) ?icons.Icon {
 
 /// "dazzle-demo" is shown as "Demo".
 pub fn label(gpa: std.mem.Allocator, name: []const u8) ![]const u8 {
-    const prefix = "dazzle-";
-    const base = if (std.mem.startsWith(u8, name, prefix) and name.len > prefix.len) name[prefix.len..] else name;
-    const out = try gpa.dupe(u8, base);
-    out[0] = std.ascii.toUpper(out[0]);
-    return out;
+    var buf: [128]u8 = undefined;
+    return gpa.dupe(u8, sys.apps.shownName(name, &buf));
 }
 
 pub const Dock = struct {

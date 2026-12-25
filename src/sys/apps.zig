@@ -1,8 +1,9 @@
 //! Apps and the kinds of files they open. An app (in /data/apps/<name>/)
 //! says which it opens in <name>.handles: MIME types, one a line
 //! ("text/plain"). It is started with the file's path as its argument.
-//! Files asks which app opens a kind of file (`handler`), offers what it
-//! can do with it only if one does, and starts it (`launch`).
+//! Files tells what kind a file is (`mimeOf`), asks which app opens that
+//! kind (`handler`), offers what it can do with it only if one does, and
+//! starts it (`launch`).
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -10,6 +11,70 @@ const sys = @import("sys.zig");
 
 /// The MIME type of plain text.
 pub const text_plain = "text/plain";
+
+/// The kind of a file: by what it holds, where that says plainly what it
+/// is (`head`, its first bytes), and otherwise by the end of its name.
+/// Null for a file of a kind no app is asked about.
+pub fn mimeOf(name: []const u8, head: []const u8) ?[]const u8 {
+    if (byContents(head)) |mime| return mime;
+    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return null;
+    const ext = name[dot + 1 ..];
+    for (by_extension) |pair| {
+        if (std.ascii.eqlIgnoreCase(ext, pair[0])) return pair[1];
+    }
+    return null;
+}
+
+/// What a file says it is in its first bytes.
+fn byContents(head: []const u8) ?[]const u8 {
+    if (std.mem.startsWith(u8, head, "MThd")) return "audio/midi";
+    if (std.mem.startsWith(u8, head, "\x89PNG\r\n\x1a\n")) return "image/png";
+    if (std.mem.startsWith(u8, head, "\xff\xd8\xff")) return "image/jpeg";
+    if (std.mem.startsWith(u8, head, "GIF87a") or std.mem.startsWith(u8, head, "GIF89a")) return "image/gif";
+    if (std.mem.startsWith(u8, head, "%PDF-")) return "application/pdf";
+    if (std.mem.startsWith(u8, head, "OggS")) return "audio/ogg";
+    if (std.mem.startsWith(u8, head, "ID3") or std.mem.startsWith(u8, head, "\xff\xfb")) return "audio/mpeg";
+    if (head.len >= 12 and std.mem.startsWith(u8, head, "RIFF")) {
+        if (std.mem.eql(u8, head[8..12], "WAVE")) return "audio/wav";
+        if (std.mem.eql(u8, head[8..12], "WEBP")) return "image/webp";
+    }
+    return null;
+}
+
+/// The kinds told by the end of a file's name, for those that nothing in
+/// the file itself says.
+const by_extension = [_][2][]const u8{
+    .{ "mid", "audio/midi" },
+    .{ "midi", "audio/midi" },
+    .{ "wav", "audio/wav" },
+    .{ "mp3", "audio/mpeg" },
+    .{ "ogg", "audio/ogg" },
+    .{ "png", "image/png" },
+    .{ "jpg", "image/jpeg" },
+    .{ "jpeg", "image/jpeg" },
+    .{ "gif", "image/gif" },
+    .{ "webp", "image/webp" },
+    .{ "pdf", "application/pdf" },
+    .{ "mp4", "video/mp4" },
+    .{ "txt", text_plain },
+    .{ "md", text_plain },
+    .{ "csv", text_plain },
+    .{ "json", text_plain },
+    .{ "log", text_plain },
+};
+
+/// The name an app is shown by, in `buf`: its program's name without
+/// Dazzle's prefix, with a capital ("dazzle-piano" is "Piano").
+pub fn shownName(program: []const u8, buf: []u8) []const u8 {
+    const prefix = "dazzle-";
+    const base = std.fs.path.basename(program);
+    const without = if (std.mem.startsWith(u8, base, prefix) and base.len > prefix.len) base[prefix.len..] else base;
+    const len = @min(without.len, buf.len);
+    if (len == 0) return "";
+    @memcpy(buf[0..len], without[0..len]);
+    buf[0] = std.ascii.toUpper(buf[0]);
+    return buf[0..len];
+}
 
 /// The program (its path, in `buf`) of an app in /data/apps that opens
 /// files of type `mime`, if one does.
@@ -102,4 +167,28 @@ test "the app that opens a kind of file" {
     try testing.expect(std.mem.endsWith(u8, handlerIn(dir, &out, "image/png").?, "/viewer/viewer"));
     try testing.expect(handlerIn(dir, &out, "audio/ogg") == null);
     try testing.expect(handlerIn("/nonexistent", &out, text_plain) == null);
+}
+
+test "what kind a file is, by what it holds or what it is called" {
+    try testing.expectEqualStrings("audio/midi", mimeOf("Tune 1.mid", "MThd\x00\x00\x00\x06").?);
+    // The name alone, for a file not read (or read as nothing).
+    try testing.expectEqualStrings("audio/midi", mimeOf("Tune 1.MIDI", "").?);
+    try testing.expectEqualStrings("image/png", mimeOf("whatever", "\x89PNG\r\n\x1a\n").?);
+    try testing.expectEqualStrings("audio/wav", mimeOf("a", "RIFF\x24\x08\x00\x00WAVEfmt ").?);
+    try testing.expectEqualStrings("image/webp", mimeOf("a", "RIFF\x24\x08\x00\x00WEBPVP8 ").?);
+    try testing.expectEqualStrings(text_plain, mimeOf("notes.txt", "hello").?);
+    // What it holds comes first: a MIDI file called .txt is still one.
+    try testing.expectEqualStrings("audio/midi", mimeOf("tune.txt", "MThd\x00\x00\x00\x06").?);
+    try testing.expectEqual(null, mimeOf("program", "\x7fELF"));
+    try testing.expectEqual(null, mimeOf("no-extension", ""));
+    try testing.expectEqual(null, mimeOf("", ""));
+}
+
+test "an app is shown by its name, without Dazzle's prefix" {
+    var buf: [64]u8 = undefined;
+    try testing.expectEqualStrings("Piano", shownName("/data/apps/dazzle-piano/dazzle-piano", &buf));
+    try testing.expectEqualStrings("Notes", shownName("notes", &buf));
+    try testing.expectEqualStrings("", shownName("", &buf));
+    var small: [3]u8 = undefined;
+    try testing.expectEqualStrings("Pia", shownName("dazzle-piano", &small));
 }
