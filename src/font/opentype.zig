@@ -21,7 +21,12 @@ pub const missing_glyph: u16 = 0;
 
 fn read(comptime T: type, data: []const u8, offset: usize) Error!T {
     const n = @sizeOf(T);
-    if (offset + n > data.len) return error.Malformed;
+    // Not `offset + n > data.len`. An offset is the font's own, and a GPOS
+    // extension lookup moves the cursor by a 32-bit one, so on a 32-bit
+    // computer it can sit near the top of the word; adding to it there
+    // wraps, the check passes, and the read lands outside the file
+    // entirely. `sub` below has always been written this way.
+    if (offset > data.len or n > data.len - offset) return error.Malformed;
     return std.mem.readInt(T, data[offset..][0..n], .big);
 }
 
@@ -920,6 +925,19 @@ test "outlines stay within the bounding box" {
     var r: Recorder = .{};
     try f.outline(f.glyphIndex(' '), .{}, &r);
     try testing.expectEqual(@as(usize, 0), r.moves);
+}
+
+test "an offset near the top of a word cannot reach past the font" {
+    // What a GPOS extension lookup can do to the cursor, done to the
+    // reader directly: an offset that high wraps when a length is added
+    // to it, and a check that adds first then lets the read land
+    // anywhere at all.
+    const data = "abcdefgh";
+    try testing.expectError(error.Malformed, read(u32, data, std.math.maxInt(usize)));
+    try testing.expectError(error.Malformed, read(u32, data, std.math.maxInt(usize) - 1));
+    try testing.expectError(error.Malformed, read(u32, data, std.math.maxInt(usize) - 3));
+    // The last honest word is still read.
+    try testing.expectEqual(@as(u32, 0x65666768), try read(u32, data, 4));
 }
 
 test "composite glyphs draw their components" {
