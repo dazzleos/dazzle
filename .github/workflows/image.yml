@@ -2,9 +2,10 @@
 # and pull request. On pushes to the default branch, and every day, it
 # publishes them as the "latest" release: README.md's download link, and
 # where Settings downloads the app catalogue (apps.json), the apps and
-# updates (os.json and dazzle-os.tar.xz). A build always takes the
-# Raspberry Pi kernel's latest commit, so the daily one brings installed
-# systems its latest fixes. See ARCHITECTURE.md, Updates.
+# updates (os.json and dazzle-os.tar.xz). The kernel is the commit
+# build.zig names, so the daily build publishes the same kernel until that
+# commit is moved on, which the Kernel workflow does once it has built the
+# kernels with a newer one. See ARCHITECTURE.md, Updates.
 name: Image
 
 on:
@@ -12,7 +13,8 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
-  # Every day, for the kernel's latest fixes.
+  # Every day, so a system that is installed is offered what has been
+  # merged since, the kernel's commit included once it has moved on.
   schedule:
     - cron: '17 3 * * *'
 
@@ -34,11 +36,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu flex bison bc device-tree-compiler
 
-      # The kernel is the Raspberry Pi kernel's latest commit (its default
-      # branch), which the build fetches.
-      - name: Find the latest Raspberry Pi kernel
+      # The kernel is the commit build.zig names, which the build fetches;
+      # it keys the caches below, so they are kept until it moves on.
+      - name: The Raspberry Pi kernel this build names
         id: pins
-        run: echo "linux=$(git ls-remote https://github.com/raspberrypi/linux.git HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
+        run: echo "linux=$(sed -n 's/^const linux_commit = "\([0-9a-f]*\)".*/\1/p' build.zig)" >> "$GITHUB_OUTPUT"
 
       # The kernel is most of a build: keep its source and its build
       # directory, so a new commit only fetches and rebuilds what changed.

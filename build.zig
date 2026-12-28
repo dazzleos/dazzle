@@ -808,10 +808,18 @@ fn exists(b: *std.Build, path: []const u8) bool {
     return true;
 }
 
-/// The Raspberry Pi kernel: the tip of its default branch (a long-term
-/// kernel, with upstream's stable fixes merged in), fetched again at every
-/// build so the system always has the latest fixes.
+/// The Raspberry Pi kernel: a commit of its default branch (a long-term
+/// kernel, with upstream's stable fixes merged in). It is named here and
+/// not taken as whatever the branch has today, so that two builds of a
+/// Dazzle commit are the same kernel, and so that what goes into the image
+/// is a thing someone chose. Git's own hashing is what says the commit
+/// fetched is this one.
+///
+/// Moving it on: `-Dlinux-latest` builds the branch's tip instead and says
+/// what it was, and the Kernel workflow moves this on by itself once it
+/// has built the kernels with the branch's tip.
 const linux_repo = "https://github.com/raspberrypi/linux.git";
+const linux_commit = "ba32401d1a428be5a16e4900d03ec8334f8e5a42"; // Linux 6.18.70
 
 /// The device trees the firmware loads (it picks one by the board, and the
 /// slot's kernel.img or kernel7.img by its CPU). The Pi 1 A and A+, and the
@@ -967,8 +975,9 @@ const Kernel = struct {
 /// incremental building, so this runs every time and is quick when nothing
 /// changed.
 fn addKernel(b: *std.Build) Kernel {
-    const own_tree = b.option([]const u8, "linux", "Linux source tree to build, as it is (default: build/linux-rpi, the Raspberry Pi kernel's default branch, fetched again at every build)");
-    const offline = b.option(bool, "offline", "Do not fetch the latest Raspberry Pi kernel (build what build/linux-rpi has)") orelse false;
+    const own_tree = b.option([]const u8, "linux", "Linux source tree to build, as it is (default: build/linux-rpi, the Raspberry Pi kernel at the commit build.zig names)");
+    const offline = b.option(bool, "offline", "Do not fetch the Raspberry Pi kernel (build what build/linux-rpi has)") orelse false;
+    const latest = b.option(bool, "linux-latest", "Build the tip of the Raspberry Pi kernel's default branch instead of the commit build.zig names, and say what it was") orelse false;
     const linux_dir = own_tree orelse fromRoot(b, "build/linux-rpi");
     const cross = b.option([]const u8, "cross-compile", "The GCC cross compiler prefix for 32-bit ARM kernels (default: arm-linux-gnueabihf-)") orelse "arm-linux-gnueabihf-";
     const cross64 = b.option([]const u8, "cross-compile-arm64", "The GCC cross compiler prefix for the 64-bit ARM kernel (default: aarch64-linux-gnu-)") orelse "aarch64-linux-gnu-";
@@ -990,14 +999,21 @@ fn addKernel(b: *std.Build) Kernel {
             prev.* = &run.step;
         }
     };
-    // The source: the tip of the default branch, cloned or brought up to
-    // date (just that commit, without history).
+    // The source: the commit named above, or the branch's tip when asked
+    // for. Just that commit, without history, and asked for by name, so
+    // nothing else of the branch is downloaded.
     if (own_tree == null) {
+        const want: []const u8 = if (latest) "HEAD" else linux_commit;
         if (!exists(b, linux_dir)) {
-            Chain.add(&last, b.addSystemCommand(&.{ "git", "clone", "--depth", "1", linux_repo, linux_dir }));
-        } else if (!offline) {
-            Chain.add(&last, b.addSystemCommand(&.{ "git", "-C", linux_dir, "fetch", "--depth", "1", "origin", "HEAD" }));
+            Chain.add(&last, b.addSystemCommand(&.{ "git", "init", "-q", linux_dir }));
+            Chain.add(&last, b.addSystemCommand(&.{ "git", "-C", linux_dir, "remote", "add", "origin", linux_repo }));
+        }
+        if (!offline) {
+            Chain.add(&last, b.addSystemCommand(&.{ "git", "-C", linux_dir, "fetch", "-q", "--depth", "1", "origin", want }));
             Chain.add(&last, b.addSystemCommand(&.{ "git", "-C", linux_dir, "reset", "-q", "--hard", "FETCH_HEAD" }));
+            // Asked for the tip: say which commit that turned out to be,
+            // since that is the number this names once it is moved on.
+            if (latest) Chain.add(&last, b.addSystemCommand(&.{ "git", "-C", linux_dir, "log", "-1", "--format=the kernel built is %H (%s)" }));
         }
     }
 

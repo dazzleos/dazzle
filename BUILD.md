@@ -29,10 +29,13 @@ card with Raspberry Pi Imager (Use Custom) or `dd`. It also makes the apps
 (`zig-out/apps`) and the system as an update (`zig-out/os`), signed with
 Ed25519 (`-Dsigning-key=<seed-hex-or-file>` or `DAZZLE_SIGNING_KEY`).
 
-The first build clones the Raspberry Pi kernel into `build/linux-rpi` and
-builds it, which takes a while; later builds redo only what changed. Every
-build fetches the kernel's latest commit; `-Doffline=true` builds what is
-already there.
+The first build fetches the Raspberry Pi kernel into `build/linux-rpi` and
+builds it, which takes a while; later builds redo only what changed. The
+commit is the one `build.zig` names, so the same Dazzle commit builds the
+same kernel; `-Dlinux-latest=true` builds the branch's tip instead and says
+what it was, and `-Doffline=true` builds what is already there. The Kernel
+workflow moves the named commit on when the branch has gone ahead, once it
+has built the kernels with it.
 
 ## Other steps
 

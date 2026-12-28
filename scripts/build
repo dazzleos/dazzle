@@ -39,7 +39,8 @@ fi
 
 echo "${bold}Building Dazzle${plain} ($commit), an SD card image for the Raspberry Pi 1-5:"
 echo "  - the programs (init, the shell and its apps), and the apps' archives"
-echo "  - the Raspberry Pi kernel (its latest commit), ARMv6, ARMv7 and ARM64, from"
+echo "  - the Raspberry Pi kernel (the commit build.zig names), ARMv6, ARMv7 and ARM64,"
+echo "    from"
 echo "    tinyconfig plus kernel/*.config"
 echo "  - the Raspberry Pi firmware $firmware_tag, checked against pinned digests"
 echo "  - the image, zig-out/dazzle.img, and the system as an update, zig-out/os"
