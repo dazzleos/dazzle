@@ -1,0 +1,131 @@
+# Moves the Raspberry Pi kernel that build.zig names on to its default
+# branch's tip, when the branch has gone ahead: it builds all three kernels
+# with the new commit and, only if they build, commits it. So the fixes
+# merged into that branch keep arriving without anyone doing anything, and
+# nothing arrives that has not been built.
+#
+# Building here is the point of it. The configuration is checked to have
+# taken effect (see build.zig), so a kernel commit that drops an option
+# Dazzle sets fails this and is not committed, and the image keeps being
+# published with the kernel that did build.
+#
+# It commits rather than opening a pull request to merge itself, which
+# would be the same thing by a longer road: this organization does not let
+# Actions open one at all. The commit says which kernel commits came with
+# it; `git revert` is how one goes back. See BUILD.md.
+name: Kernel
+
+on:
+  # Every day, a little after the image build.
+  schedule:
+    - cron: '41 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kernel-pin
+
+jobs:
+  pin:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare the named commit with the branch
+        id: look
+        run: |
+          named=$(sed -n 's/^const linux_commit = "\([0-9a-f]*\)".*/\1/p' build.zig)
+          tip=$(git ls-remote https://github.com/raspberrypi/linux.git HEAD | cut -f1)
+          if [ -z "$named" ] || [ -z "$tip" ]; then
+            echo "could not read one of them: named '$named', tip '$tip'" >&2
+            exit 1
+          fi
+          echo "named=$named" >> "$GITHUB_OUTPUT"
+          echo "tip=$tip" >> "$GITHUB_OUTPUT"
+          if [ "$named" = "$tip" ]; then
+            echo "the kernel is the branch's tip ($named)"
+            echo "behind=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "the branch is at $tip, this names $named"
+            echo "behind=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      # What that commit calls itself, for the line beside the number.
+      - name: Read the version at the tip
+        if: steps.look.outputs.behind == 'yes'
+        id: version
+        run: |
+          # Not piped into head: curl would be cut off mid-write and these
+          # steps stop on a failure anywhere in a pipeline.
+          makefile=$(curl -fsSL "https://raw.githubusercontent.com/raspberrypi/linux/${{ steps.look.outputs.tip }}/Makefile")
+          v=$(printf '%s\n' "$makefile" | sed -n '1,5s/^VERSION = //p')
+          p=$(printf '%s\n' "$makefile" | sed -n '1,5s/^PATCHLEVEL = //p')
+          s=$(printf '%s\n' "$makefile" | sed -n '1,5s/^SUBLEVEL = //p')
+          echo "linux=$v.$p.$s" >> "$GITHUB_OUTPUT"
+
+      - name: Install the kernel's build tools
+        if: steps.look.outputs.behind == 'yes'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu flex bison bc
+
+      - name: Cache Zig
+        if: steps.look.outputs.behind == 'yes'
+        uses: actions/cache@v4
+        with:
+          path: build/zig
+          key: zig-${{ runner.os }}-${{ hashFiles('scripts/zig') }}
+      # Restored at whatever commit it was left at: the build fetches the
+      # one it wants into it, which is small beside cloning again. Image
+      # writes these too, and a cache made on the default branch is the
+      # one both of them see.
+      - name: Cache the Linux source
+        if: steps.look.outputs.behind == 'yes'
+        uses: actions/cache@v4
+        with:
+          path: build/linux-rpi
+          key: linux-rpi-source-${{ steps.look.outputs.tip }}
+          restore-keys: linux-rpi-source-
+      - name: Cache the kernel build
+        if: steps.look.outputs.behind == 'yes'
+        uses: actions/cache@v4
+        with:
+          path: build/kernel
+          key: kernel-rpi-${{ runner.os }}-${{ steps.look.outputs.tip }}-${{ hashFiles('kernel/*.config') }}
+          restore-keys: kernel-rpi-${{ runner.os }}-
+
+      - name: Name the tip, and build the kernels with it
+        if: steps.look.outputs.behind == 'yes'
+        env:
+          named: ${{ steps.look.outputs.named }}
+          tip: ${{ steps.look.outputs.tip }}
+          linux: ${{ steps.version.outputs.linux }}
+        run: |
+          sed -i "s/^const linux_commit = \"$named\".*/const linux_commit = \"$tip\"; \/\/ Linux $linux/" build.zig
+          if git diff --quiet build.zig; then
+            echo "build.zig did not change: the line naming the commit may have moved" >&2
+            exit 1
+          fi
+          scripts/zig build kernel
+
+      - name: Commit it, now that it builds
+        if: steps.look.outputs.behind == 'yes'
+        env:
+          named: ${{ steps.look.outputs.named }}
+          tip: ${{ steps.look.outputs.tip }}
+          linux: ${{ steps.version.outputs.linux }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q build.zig \
+            -m "Kernel: Linux $linux" \
+            -m "The Raspberry Pi kernel's default branch has gone ahead of the commit build.zig named, so this names its tip instead, and the fixes merged into it since come with it. All three kernels were built with it before this was committed." \
+            -m "https://github.com/raspberrypi/linux/compare/$named...$tip"
+          # Someone may have pushed while the kernels were building, which
+          # takes a while.
+          git pull -q --rebase origin "$GITHUB_REF_NAME"
+          git push -q origin "HEAD:$GITHUB_REF_NAME"
