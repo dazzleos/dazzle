@@ -68,6 +68,15 @@ jobs:
           key: firmware-${{ hashFiles('build.zig') }}
           restore-keys: firmware-
 
+      # The simulator the image is booted in below, and its own build. The key
+      # covers scripts/boot-test, which is where its commit is named.
+      - name: Cache FauxPi
+        uses: actions/cache@v4
+        with:
+          path: build/fauxpi
+          key: fauxpi-${{ runner.os }}-${{ hashFiles('scripts/boot-test') }}
+          restore-keys: fauxpi-${{ runner.os }}-
+
       - name: Test
         run: scripts/zig build test --summary new
 
@@ -75,6 +84,25 @@ jobs:
         env:
           DAZZLE_SIGNING_KEY: ${{ secrets.DAZZLE_SIGNING_KEY }}
         run: scripts/build
+
+      # Before it is published: the image is booted, and has to get as far as
+      # the shell having a display. A kernel that compiles and an image that
+      # builds can still fail to boot, and nothing else here would notice.
+      - name: Boot the image
+        run: |
+          # Both 32-bit kernels: a Zero runs the ARMv6 one, a 3 B+ the ARMv7.
+          # (The ARM64 kernel is a Pi 5's, which FauxPi does not simulate.)
+          scripts/boot-test zig-out/dazzle.img zero
+          scripts/boot-test zig-out/dazzle.img 3b+
+
+      - name: The boot's serial console
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-test-log
+          path: build/boot-test-*.log
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Compress the image
         run: |

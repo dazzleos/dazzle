@@ -46,6 +46,7 @@ scripts/zig build kernel     # just the kernels
 scripts/zig build serve      # serve zig-out/os and zig-out/apps over HTTPS
                              # (-- --source=motu=../motu/zig-out: and Motu's)
 scripts/zig build qemu       # boot in QEMU, as a Pi Zero
+scripts/boot-test            # boot the image in FauxPi and check it comes up
 ```
 
 `dazzle-serve` signs for the server with the `Dazzle Test CA`, whose key
@@ -57,6 +58,16 @@ answer for the server, so a build to be given out never does).
 (`pi1a+`, `pi2b`, `pi3b` or `pi3a+`). QEMU cannot show the display: it is
 for checking the kernel, init and the network, with the log on the serial
 console and at `http://localhost:8080/`.
+
+`scripts/boot-test` boots `zig-out/dazzle.img` in
+[FauxPi](https://github.com/fauxpi/fauxpi), a Raspberry Pi simulator, and
+waits for the shell to say what display it got — which is the part QEMU
+cannot reach, since it shows no display at all. It takes an image and a
+board (`scripts/boot-test zig-out/dazzle.img 3b+`, for the ARMv7 kernel);
+FauxPi is fetched and built into `build/fauxpi/` the first time, which
+takes a few minutes, and the commit is named in the script. The image's
+own CI boots it this way before publishing it. A simulator is not a Pi,
+so this says the system comes up, not that it works on the hardware.
 
 ## Testing on a Pi
 

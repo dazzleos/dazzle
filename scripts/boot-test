@@ -1,0 +1,100 @@
+#!/bin/sh
+# Boot a Dazzle image and check the system comes up, without a Pi.
+#
+# Usage: scripts/boot-test [<image>] [<board>]    e.g. scripts/boot-test zig-out/dazzle.img 3b+
+#
+# The image defaults to zig-out/dazzle.img and the board to a Pi Zero, which
+# runs the ARMv6 kernel; 3b+ and 4b run the ARMv7 one. (FauxPi has no Pi 5,
+# so the ARM64 kernel cannot be booted here.)
+#
+# The boot is headless and its serial console is read: the test passes once
+# the shell says what display it got, which is as far as a boot goes with
+# nobody at the keys.
+#
+# That line is the point of booting here rather than in QEMU. QEMU cannot show
+# a display, so a boot in it says nothing about the compositor, the GPU or the
+# mode it set; FauxPi (https://github.com/fauxpi/fauxpi) simulates a board's
+# VideoCore, so the shell comes up on a display as it does on a Pi. It is
+# fetched and built into build/fauxpi/ the first time, at the commit named
+# below, and is a simulator rather than the hardware: what passes here still
+# wants a Pi before anyone trusts it.
+#
+# Environment:
+#   BOOT_TEST_TIMEOUT  Seconds to wait for the shell (default 600)
+set -eu
+
+# FauxPi: a commit of its default branch, named here for the same reason the
+# kernel's is (see build.zig) -- so two runs of a Dazzle commit boot in the
+# same simulator, and a change over there cannot turn this red on its own.
+fauxpi_repo=https://github.com/fauxpi/fauxpi.git
+fauxpi_commit=286e80135973777221cdb66cc0d9f1327d0f9365
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+
+image=${1:-zig-out/dazzle.img}
+board=${2:-zero}
+timeout_s=${BOOT_TEST_TIMEOUT:-600}
+
+[ -f "$image" ] || {
+	echo "boot-test: no image at $image (scripts/build makes one)" >&2
+	exit 2
+}
+
+# The simulator, at the commit above. Just that commit, without history.
+dir=build/fauxpi
+if [ ! -d "$dir/.git" ]; then
+	git init -q "$dir"
+	git -C "$dir" remote add origin "$fauxpi_repo"
+fi
+if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)" != "$fauxpi_commit" ]; then
+	echo "boot-test: fetching FauxPi $fauxpi_commit"
+	git -C "$dir" fetch -q --depth 1 origin "$fauxpi_commit"
+	git -C "$dir" reset -q --hard FETCH_HEAD
+fi
+echo "boot-test: building FauxPi"
+(cd "$dir" && scripts/zig build)
+fauxpi=$dir/zig-out/bin/fauxpi
+
+# The boot. The card is read into a temporary file of FauxPi's own, so the
+# image itself is not written to and a second run starts where this one did.
+log=build/boot-test-$board.log
+: > "$log"
+echo "boot-test: booting $image as a $board, up to ${timeout_s}s"
+"$fauxpi" --headless --sd "$image" --model "$board" --uart-stdout >"$log" 2>&1 &
+pid=$!
+# shellcheck disable=SC2064 # $pid is wanted now, not when the trap runs
+trap "kill $pid 2>/dev/null || true" EXIT INT TERM
+
+# What a boot that worked says, last first: the shell reaches this only once
+# it has opened the GPU, found an output and set a mode on it.
+up='dazzle-shell: build .*, display [0-9]*x[0-9]*'
+waited=0
+while [ "$waited" -lt "$timeout_s" ]; do
+	if grep -qE "$up" "$log"; then
+		echo "boot-test: up in ${waited}s --"
+		grep -E "dazzle: starting as init|dazzle: started |$up" "$log"
+		exit 0
+	fi
+	# A simulator that stopped is not going to say it later.
+	kill -0 "$pid" 2>/dev/null || break
+	sleep 1
+	waited=$((waited + 1))
+done
+
+# It may have got there and stopped between the last look and now.
+if grep -qE "$up" "$log"; then
+	echo "boot-test: up, and FauxPi stopped after it --"
+	grep -E "dazzle: starting as init|dazzle: started |$up" "$log"
+	exit 0
+fi
+
+if kill -0 "$pid" 2>/dev/null; then
+	echo "boot-test: the shell had no display after ${timeout_s}s" >&2
+else
+	wait "$pid" 2>/dev/null && status=0 || status=$?
+	echo "boot-test: FauxPi stopped (status $status) before the shell had a display" >&2
+fi
+echo "--- the last of $log ---" >&2
+tail -40 "$log" >&2
+exit 1
