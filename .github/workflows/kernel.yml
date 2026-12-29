@@ -1,13 +1,14 @@
 # Moves the Raspberry Pi kernel that build.zig names on to its default
 # branch's tip, when the branch has gone ahead: it builds all three kernels
-# with the new commit and, only if they build, commits it. So the fixes
-# merged into that branch keep arriving without anyone doing anything, and
-# nothing arrives that has not been built.
+# with the new commit, boots the image it makes, and only then commits it.
+# So the fixes merged into that branch keep arriving without anyone doing
+# anything, and nothing arrives that has not been built and started.
 #
-# Building here is the point of it. The configuration is checked to have
-# taken effect (see build.zig), so a kernel commit that drops an option
-# Dazzle sets fails this and is not committed, and the image keeps being
-# published with the kernel that did build.
+# Building and booting here is the point of it. The configuration is checked
+# to have taken effect (see build.zig), so a kernel commit that drops an
+# option Dazzle sets fails this and is not committed; and a kernel that
+# compiles can still fail to boot, which is what the boot says. Either way
+# the image keeps being published with the kernel that did work.
 #
 # It commits rather than opening a pull request to merge itself, which
 # would be the same thing by a longer road: this organization does not let
@@ -71,7 +72,7 @@ jobs:
         if: steps.look.outputs.behind == 'yes'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu flex bison bc
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu flex bison bc device-tree-compiler
 
       - name: Cache Zig
         if: steps.look.outputs.behind == 'yes'
@@ -97,6 +98,22 @@ jobs:
           path: build/kernel
           key: kernel-rpi-${{ runner.os }}-${{ steps.look.outputs.tip }}-${{ hashFiles('kernel/*.config') }}
           restore-keys: kernel-rpi-${{ runner.os }}-
+      # The image is built and booted below, which wants these two as well.
+      # Keyed as Image keys them, so the pair share what they download.
+      - name: Cache the firmware
+        if: steps.look.outputs.behind == 'yes'
+        uses: actions/cache@v4
+        with:
+          path: build/firmware
+          key: firmware-${{ hashFiles('build.zig') }}
+          restore-keys: firmware-
+      - name: Cache FauxPi
+        if: steps.look.outputs.behind == 'yes'
+        uses: actions/cache@v4
+        with:
+          path: build/fauxpi
+          key: fauxpi-${{ runner.os }}-${{ hashFiles('scripts/boot-test') }}
+          restore-keys: fauxpi-${{ runner.os }}-
 
       - name: Name the tip, and build the kernels with it
         if: steps.look.outputs.behind == 'yes'
@@ -112,7 +129,33 @@ jobs:
           fi
           scripts/zig build kernel
 
-      - name: Commit it, now that it builds
+      # A kernel that compiles is not a kernel that boots: this is the part
+      # that would catch one which took the image down. No signing key is
+      # given, so the image is signed with the built-in seed; it is booted
+      # and thrown away, never published.
+      - name: Build the image with it, and boot it
+        if: steps.look.outputs.behind == 'yes'
+        run: |
+          scripts/build
+          scripts/boot-test zig-out/dazzle.img zero
+          scripts/boot-test zig-out/dazzle.img 3b+
+
+      # Reported, with no say in whether the commit happens: see image.yml.
+      - name: Boot it as a Pi 4
+        if: steps.look.outputs.behind == 'yes'
+        continue-on-error: true
+        run: scripts/boot-test zig-out/dazzle.img 4b
+
+      - name: The boot's serial console
+        if: always() && steps.look.outputs.behind == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-test-log
+          path: build/boot-test-*.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Commit it, now that it builds and boots
         if: steps.look.outputs.behind == 'yes'
         env:
           named: ${{ steps.look.outputs.named }}
@@ -123,7 +166,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -q build.zig \
             -m "Kernel: Linux $linux" \
-            -m "The Raspberry Pi kernel's default branch has gone ahead of the commit build.zig named, so this names its tip instead, and the fixes merged into it since come with it. All three kernels were built with it before this was committed." \
+            -m "The Raspberry Pi kernel's default branch has gone ahead of the commit build.zig named, so this names its tip instead, and the fixes merged into it since come with it. All three kernels were built with it, and the image it makes booted as far as the shell having a display on a Pi Zero and a 3 B+, before this was committed." \
             -m "https://github.com/raspberrypi/linux/compare/$named...$tip"
           # Someone may have pushed while the kernels were building, which
           # takes a while.

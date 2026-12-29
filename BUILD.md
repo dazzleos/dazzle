@@ -35,7 +35,7 @@ commit is the one `build.zig` names, so the same Dazzle commit builds the
 same kernel; `-Dlinux-latest=true` builds the branch's tip instead and says
 what it was, and `-Doffline=true` builds what is already there. The Kernel
 workflow moves the named commit on when the branch has gone ahead, once it
-has built the kernels with it.
+has built the kernels with it and booted the image they are in.
 
 ## Other steps
 
