@@ -95,6 +95,16 @@ jobs:
           scripts/boot-test zig-out/dazzle.img zero
           scripts/boot-test zig-out/dazzle.img 3b+
 
+      # A Pi 4 is a VideoCore VI, which FauxPi is still filling in. The boot
+      # does reach the display and Dazzle opens the V3D render node, but the
+      # kernel's own vc4 driver warns twice on the way and the kernel ends up
+      # tainted, which the two boards above do not. So the board is booted and
+      # the result reported, and it cannot turn this red until that is
+      # finished and the warnings are gone.
+      - name: Boot the image as a Pi 4
+        continue-on-error: true
+        run: scripts/boot-test zig-out/dazzle.img 4b
+
       - name: The boot's serial console
         if: always()
         uses: actions/upload-artifact@v4

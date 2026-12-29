@@ -63,7 +63,10 @@ console and at `http://localhost:8080/`.
 [FauxPi](https://github.com/fauxpi/fauxpi), a Raspberry Pi simulator, and
 waits for the shell to say what display it got — which is the part QEMU
 cannot reach, since it shows no display at all. It takes an image and a
-board (`scripts/boot-test zig-out/dazzle.img 3b+`, for the ARMv7 kernel);
+board (`scripts/boot-test zig-out/dazzle.img 3b+`, for the ARMv7 kernel;
+`4b` for a VideoCore VI, which FauxPi is still filling in — it comes up,
+but the kernel's vc4 driver warns on the way, so CI reports that board
+without letting it fail the build);
 FauxPi is fetched and built into `build/fauxpi/` the first time, which
 takes a few minutes, and the commit is named in the script. The image's
 own CI boots it this way before publishing it. A simulator is not a Pi,
