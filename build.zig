@@ -819,7 +819,7 @@ fn exists(b: *std.Build, path: []const u8) bool {
 /// what it was, and the Kernel workflow moves this on by itself once it
 /// has built the kernels with the branch's tip.
 const linux_repo = "https://github.com/raspberrypi/linux.git";
-const linux_commit = "81aa0c6139463dd22ed1c9b1c7a70016fc2412b1"; // Linux 6.18.70
+const linux_commit = "664804e82bca22c2e318d8b626e5d2b235e73466"; // Linux 6.18.71
 
 /// The device trees the firmware loads (it picks one by the board, and the
 /// slot's kernel.img or kernel7.img by its CPU). The Pi 1 A and A+, and the
